@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>每日复盘报告 · stockgroup</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<p class="demo-banner" role="note">
+  <strong>原型演示数据</strong>
+  三账户总资产、A/B/C/D 分档只数与可交易池只数取自需求文档 12-03 验收基准；
+  挂单价格、股数、当日盈亏为排版用示例值，不是真实成交记录。
+</p>
+
+<div class="app">
+  <!-- ================= 左侧导航 ================= -->
+  <nav class="rail" aria-label="主导航">
+    <div class="rail__brand">
+      <span class="rail__mark">stockgroup</span>
+      <span class="rail__sub">A 股程序化流水线</span>
+    </div>
+
+    <div class="rail__nav">
+      <p class="rail__label" id="nav-daily">每日</p>
+      <a class="rail__link" href="01-复盘报告.html" aria-current="page" aria-describedby="nav-daily">
+        <span class="rail__idx">01</span>复盘报告
+      </a>
+      <a class="rail__link" href="02-选股结果.html"><span class="rail__idx">02</span>选股结果</a>
+
+      <p class="rail__label" id="nav-acct">账户</p>
+      <a class="rail__link" href="03-持仓流水.html"><span class="rail__idx">03</span>持仓与流水</a>
+      <a class="rail__link" href="04-资金曲线.html"><span class="rail__idx">04</span>资金曲线</a>
+
+      <p class="rail__label" id="nav-ops">运行</p>
+      <a class="rail__link" href="05-数据状态.html"><span class="rail__idx">05</span>数据状态与口径</a>
+      <a class="rail__link" href="06-异常待办.html"><span class="rail__idx">06</span>异常与待办</a>
+    </div>
+
+    <div class="rail__foot">
+      原型 v1.0 · 2026-12-05<br>
+      数据口径 2026-12-03
+    </div>
+  </nav>
+
+  <!-- ================= 主区 ================= -->
+  <div class="main">
+    <header class="topbar">
+      <span class="topbar__title">复盘简报</span>
+      <div class="topbar__meta">
+        <span class="badge badge--full">数据完整</span>
+        <span class="badge badge--live">口径 full</span>
+        <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">as_of 2026-12-03</span>
+      </div>
+    </header>
+
+    <main class="page" id="main">
+      <div class="pagehead">
+        <span class="pagehead__kicker">2026-12-03 · 星期四 · 第 33 个交易日</span>
+        <div class="pagehead__row">
+          <h1 class="pagehead__title">当日复盘与次日计划</h1>
+          <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">生成于 20:31 · 流水线 18 分 42 秒</span>
+        </div>
+        <p class="pagehead__dek">
+          三账户合计浮盈 1.06%，当日无成交。可交易池 4,424 只，A 档 14 只。
+          本页每个数字均可由明细 CSV 独立重算。
+        </p>
+      </div>
+
+      <!-- ---------- 结论 ---------- -->
+      <section class="section" aria-labelledby="s1">
+        <div class="section__head">
+          <h2 class="section__title" id="s1"><span class="section__num">01</span>当日结论</h2>
+          <span class="section__note">Chief 独立复核：六项校验全部通过</span>
+        </div>
+
+        <div class="notice notice--ok" role="status">
+          <span class="notice__tag">PASS</span>
+          <span>
+            数据层 8 项断言全部通过，价对账 mismatch = 0，gaps = 0；
+            团队四式（总资产 / 总盈亏 / 累计收益率 / 现金）复算偏差为 0.00 元。
+          </span>
+        </div>
+
+        <div class="metrics" style="margin-top:var(--space-5)">
+          <div class="metric">
+            <div class="metric__label">团队总资产</div>
+            <div class="metric__value">592,122.02</div>
+            <div class="metric__delta flat"><span class="num">+2,122.02</span><span style="font-size:var(--text-xs)">较 12-02</span></div>
+            <div class="metric__foot">三账户合计 · 单位 元</div>
+          </div>
+          <div class="metric">
+            <div class="metric__label">当日盈亏率</div>
+            <div class="metric__value up">+0.36%</div>
+            <div class="metric__delta flat"><span class="num">+2,122.02</span></div>
+            <div class="metric__foot">分母 = 12-02 团队总资产 590,000.00</div>
+          </div>
+          <div class="metric">
+            <div class="metric__label">累计收益率</div>
+            <div class="metric__value up">−1.31%</div>
+            <div class="metric__delta flat"><span class="num">−7,877.98</span></div>
+            <div class="metric__foot">分母恒为初始本金 600,000.00</div>
+          </div>
+          <div class="metric">
+            <div class="metric__label">持仓市值 / 现金</div>
+            <div class="metric__value">356,900.00</div>
+            <div class="metric__delta flat"><span class="num" style="font-size:var(--text-sm)">现金 235,222.02</span></div>
+            <div class="metric__foot">仓位 60.3% · 3 只 / 上限 9 只</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- 逐人四段 ---------- -->
+      <section class="section" aria-labelledby="s2">
+        <div class="section__head">
+          <h2 class="section__title" id="s2"><span class="section__num">02</span>分账户明细</h2>
+          <span class="section__note">每位交易员独立本金 200,000 · 持仓上限 3 只</span>
+        </div>
+
+        <div class="accounts">
+          <article class="account" aria-labelledby="ac1">
+            <div class="account__head">
+              <h3 class="account__name" id="ac1">右侧长期持有</h3>
+              <span class="account__strat">R_S · 手册 v2.1</span>
+            </div>
+            <div class="account__total">204,254.27</div>
+            <div class="account__rows">
+              <div class="account__row">
+                <span class="account__k">累计收益</span>
+                <span class="account__v up">+2.13% <span style="color:var(--fg-subtle);font-size:var(--text-xs)">+4,254.27</span></span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">当日盈亏</span>
+                <span class="account__v up">+1,286.40</span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">持仓 / 现金</span>
+                <span class="account__v">2 只 · 136,100.00 / 68,154.27</span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">浮盈亏</span>
+                <span class="account__v up">+4,254.27</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="account" aria-labelledby="ac2">
+            <div class="account__head">
+              <h3 class="account__name" id="ac2">左侧长期持有</h3>
+              <span class="account__strat">L_S · 手册 v1.2</span>
+            </div>
+            <div class="account__total">187,867.75</div>
+            <div class="account__rows">
+              <div class="account__row">
+                <span class="account__k">累计收益</span>
+                <span class="account__v down">−6.07% <span style="color:var(--fg-subtle);font-size:var(--text-xs)">−12,132.25</span></span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">当日盈亏</span>
+                <span class="account__v up">+742.30</span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">持仓 / 现金</span>
+                <span class="account__v">1 只 · 62,300.00 / 125,567.75</span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">浮盈亏</span>
+                <span class="account__v down">−12,132.25</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="account" aria-labelledby="ac3">
+            <div class="account__head">
+              <h3 class="account__name" id="ac3">右侧交易员</h3>
+              <span class="account__strat">筑底破颈线 · v1.0</span>
+            </div>
+            <div class="account__total">200,000.00</div>
+            <div class="account__rows">
+              <div class="account__row">
+                <span class="account__k">累计收益</span>
+                <span class="account__v flat">0.00% <span style="color:var(--fg-subtle);font-size:var(--text-xs)">0.00</span></span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">当日盈亏</span>
+                <span class="account__v flat">0.00</span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">持仓 / 现金</span>
+                <span class="account__v">0 只 · 0.00 / 200,000.00</span>
+              </div>
+              <div class="account__row">
+                <span class="account__k">浮盈亏</span>
+                <span class="account__v flat">0.00</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ---------- 当日操作 ---------- -->
+      <section class="section" aria-labelledby="s3">
+        <div class="section__head">
+          <h2 class="section__title" id="s3"><span class="section__num">03</span>当日操作</h2>
+          <span class="section__note">成交判定：买当日最低≤挂单价 / 卖当日最高≥挂单价</span>
+        </div>
+        <div class="empty">
+          <strong>当日无成交</strong>
+          三账户共 4 笔挂单全部未触及，按规则作废，次日重新挂单。<br>
+          作废明细见 <a href="06-异常待办.html">异常与待办</a>。
+        </div>
+      </section>
+
+      <!-- ---------- 次日挂单 ---------- -->
+      <section class="section" aria-labelledby="s4">
+        <div class="section__head">
+          <h2 class="section__title" id="s4"><span class="section__num">04</span>次日挂单计划</h2>
+          <span class="section__note">2026-12-04 有效 · 共 5 笔</span>
+        </div>
+
+        <div class="orders" role="table" aria-label="次日挂单计划">
+          <div class="order order--head" role="row">
+            <span role="columnheader">账户</span>
+            <span role="columnheader">标的</span>
+            <span role="columnheader">方向</span>
+            <span role="columnheader" style="text-align:right">股数</span>
+            <span role="columnheader" style="text-align:right">价格</span>
+            <span role="columnheader">依据</span>
+          </div>
+
+          <div class="order" role="row">
+            <span class="order__code" role="cell">右长</span>
+            <span role="cell"><span class="cell-strong">600519 贵州茅台</span><span class="cell-sub">主板 · 未持有</span></span>
+            <span class="order__side up" role="cell">买入</span>
+            <span class="num" role="cell" style="text-align:right">0</span>
+            <span class="num" role="cell" style="text-align:right">—</span>
+            <span class="order__reason" role="cell">R_S 候选池 8 只，实测过关 0 只，本日无买入</span>
+          </div>
+
+          <div class="order" role="row">
+            <span class="order__code" role="cell">右长</span>
+            <span role="cell"><span class="cell-strong">601899 紫金矿业</span><span class="cell-sub">主板 · 持仓中</span></span>
+            <span class="order__side" role="cell">止盈</span>
+            <span class="num" role="cell" style="text-align:right">3,000</span>
+            <span class="num" role="cell" style="text-align:right">24.68</span>
+            <span class="order__reason" role="cell">吊灯线 峰值收盘 27.40 − 3×ATR14 1.02 = 24.34，含费成本 23.71 优先</span>
+          </div>
+
+          <div class="order" role="row">
+            <span class="order__code" role="cell">左长</span>
+            <span role="cell"><span class="cell-strong">600585 海螺水泥</span><span class="cell-sub">主板 · 持仓中</span></span>
+            <span class="order__side down" role="cell">止损</span>
+            <span class="num" role="cell" style="text-align:right">2,000</span>
+            <span class="num" role="cell" style="text-align:right">21.06</span>
+            <span class="order__reason" role="cell">乙：浮亏触及 5% 线，无条件离场，跳空按开盘价</span>
+          </div>
+
+          <div class="order" role="row">
+            <span class="order__code" role="cell">左长</span>
+            <span role="cell"><span class="cell-strong">000651 格力电器</span><span class="cell-sub">主板 · 未持有</span></span>
+            <span class="order__side up" role="cell">买入</span>
+            <span class="num" role="cell" style="text-align:right">1,900</span>
+            <span class="num" role="cell" style="text-align:right">32.60</span>
+            <span class="order__reason" role="cell">L_S 四道门槛 4/4 + 近 10 日不创新低；金额 61,940 占资产 32.9%</span>
+          </div>
+
+          <div class="order" role="row">
+            <span class="order__code" role="cell">右交</span>
+            <span role="cell"><span class="cell-strong">002026 山东威达</span><span class="cell-sub">主板 · A 档</span></span>
+            <span class="order__side up" role="cell">买入</span>
+            <span class="num" role="cell" style="text-align:right">6,000</span>
+            <span class="num" role="cell" style="text-align:right">10.55</span>
+            <span class="order__reason" role="cell">逐底链 6 底 A 档，颈线 10.48，连续 3 日收盘站上，fresh 成立</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- 筛选摘要 ---------- -->
+      <section class="section" aria-labelledby="s5">
+        <div class="section__head">
+          <h2 class="section__title" id="s5"><span class="section__num">05</span>筛选摘要</h2>
+          <span class="section__note">可交易池 4,424 · A+B+C+D 合计必须等于池内只数</span>
+        </div>
+
+        <div class="tiers" role="group" aria-label="十判据分档">
+          <div class="tier">
+            <span class="badge badge--a tier__badge">A 档 · 可买</span>
+            <span class="tier__n">14</span>
+            <span class="tier__def">fAll 全过 &amp; m_pass=3 &amp; (P1 或 P2)</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--b tier__badge">B 档 · 观察</span>
+            <span class="tier__n">33</span>
+            <span class="tier__def">fAll 全过 &amp; m_pass≥2 &amp; pAny</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--c tier__badge">C 档 · 备选</span>
+            <span class="tier__n">11</span>
+            <span class="tier__def">fAll 全过 &amp; m_pass≥2</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--d tier__badge">D 档 · 淘汰</span>
+            <span class="tier__n">4,366</span>
+            <span class="tier__def">其余（含财务不达标、资金流不符）</span>
+          </div>
+        </div>
+
+        <p style="margin-top:var(--space-3);font-size:var(--text-xs);color:var(--fg-subtle)">
+          合计核对：14 + 33 + 11 + 4,366 = <span class="num">4,424</span> = 可交易池 ✓
+          · 第二套口径 tier_east（全东财 20 日）A8 / B31 / C9 / D4,376，两套口径不可直接比较。
+        </p>
+      </section>
+
+      <footer class="pagefoot">
+        <span>本页由 <span class="num">report/render.py</span> 渲染，不含任何算式；所有数值引自 <span class="num">deliverables/2026-12-03/</span> 明细 CSV。</span>
+        <span>附件 md5 见「数据状态与口径」页</span>
+      </footer>
+    </main>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>选股结果 · stockgroup</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<p class="demo-banner" role="note">
+  <strong>原型演示数据</strong>
+  分档只数（A14 / B33 / C11 / D4,366）与漏斗各层取自需求文档 12-03 实测；
+  个股名称、代码、价格与涨跌幅中仅个别取自真实标的，其余为排版示例。
+</p>
+
+<div class="app">
+  <nav class="rail" aria-label="主导航">
+    <div class="rail__brand">
+      <span class="rail__mark">stockgroup</span>
+      <span class="rail__sub">A 股程序化流水线</span>
+    </div>
+    <div class="rail__nav">
+      <p class="rail__label">每日</p>
+      <a class="rail__link" href="01-复盘报告.html"><span class="rail__idx">01</span>复盘报告</a>
+      <a class="rail__link" href="02-选股结果.html" aria-current="page"><span class="rail__idx">02</span>选股结果</a>
+      <p class="rail__label">账户</p>
+      <a class="rail__link" href="03-持仓流水.html"><span class="rail__idx">03</span>持仓与流水</a>
+      <a class="rail__link" href="04-资金曲线.html"><span class="rail__idx">04</span>资金曲线</a>
+      <p class="rail__label">运行</p>
+      <a class="rail__link" href="05-数据状态.html"><span class="rail__idx">05</span>数据状态与口径</a>
+      <a class="rail__link" href="06-异常待办.html"><span class="rail__idx">06</span>异常与待办</a>
+    </div>
+    <div class="rail__foot">原型 v1.0 · 2026-12-05<br>数据口径 2026-12-03</div>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <span class="topbar__title">选股结果</span>
+      <div class="topbar__meta">
+        <span class="badge badge--none">口径 full（Wind 20 日）</span>
+        <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">as_of 2026-12-03</span>
+      </div>
+    </header>
+
+    <main class="page" id="main">
+      <div class="pagehead">
+        <span class="pagehead__kicker">十判据分档 · 可交易池 4,424 只</span>
+        <div class="pagehead__row">
+          <h1 class="pagehead__title">从 4,424 只到 14 只可买</h1>
+          <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">三套口径 · 当前显示 tier_main</span>
+        </div>
+        <p class="pagehead__dek">
+          分档口径共三套，分档合计必须分别等于可交易池 4,424。
+          <strong>三套口径之间不可直接比较</strong>，切换前请确认看的是哪一套。
+        </p>
+      </div>
+
+      <!-- 口径切换 -->
+      <section class="section" aria-labelledby="cal">
+        <div class="section__head">
+          <h2 class="section__title" id="cal"><span class="section__num">01</span>口径选择</h2>
+          <span class="section__note">切换会改变下方全部数字，页面顶部徽标同步变化</span>
+        </div>
+        <div class="tiers" role="group" aria-label="分档口径">
+          <div class="tier">
+            <span class="badge badge--live tier__badge">tier_main · 当前</span>
+            <span class="tier__n" style="font-size:var(--text-lg)">4,152 / 270 / 2</span>
+            <span class="tier__def">m1_mode full / lite / none，Wind 优先、东财兜底</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--lite tier__badge">tier_east</span>
+            <span class="tier__n" style="font-size:var(--text-lg)">A8 B31 C9</span>
+            <span class="tier__def">全东财 20 日口径，Wind 缺数时用</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--none tier__badge">tier_local</span>
+            <span class="tier__n" style="font-size:var(--text-lg)">未启用</span>
+            <span class="tier__def">本地分位口径，12-03 无源</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--none tier__badge">跨日比较</span>
+            <span class="tier__n" style="font-size:var(--text-lg)">拒绝</span>
+            <span class="tier__def">12-02 的 16 只只留存 2 只，口径已换血，禁止环比</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 漏斗 -->
+      <section class="section" aria-labelledby="fun">
+        <div class="section__head">
+          <h2 class="section__title" id="fun"><span class="section__num">02</span>筛选取舍漏斗</h2>
+          <span class="section__note">每一层的剔除数量必须闭合到 A+B+C+D</span>
+        </div>
+
+        <div class="funnel" role="list" aria-label="筛选漏斗">
+          <div class="funnel__row" role="listitem">
+            <span class="funnel__label">全市场标的<small>universe as_of 12-03</small></span>
+            <span class="funnel__track"><span class="funnel__bar" style="width:100%"></span></span>
+            <span class="funnel__val">4,606</span>
+          </div>
+          <div class="funnel__row" role="listitem">
+            <span class="funnel__label">剔 ST<small>st=1</small></span>
+            <span class="funnel__track"><span class="funnel__bar" style="width:96.1%"></span></span>
+            <span class="funnel__val">−180</span>
+          </div>
+          <div class="funnel__row" role="listitem">
+            <span class="funnel__label">剔退市整理<small>delist_phase=1</small></span>
+            <span class="funnel__track"><span class="funnel__bar" style="width:96.1%"></span></span>
+            <span class="funnel__val">−2</span>
+          </div>
+          <div class="funnel__row" role="listitem">
+            <span class="funnel__label">可交易池<small>进入十判据</small></span>
+            <span class="funnel__track"><span class="funnel__bar" style="width:96.1%;background:var(--primary-700)"></span></span>
+            <span class="funnel__val">4,424</span>
+          </div>
+          <div class="funnel__row" role="listitem">
+            <span class="funnel__label">A+B+C 三档合计<small>可关注 · 14+33+11</small></span>
+            <span class="funnel__track"><span class="funnel__bar" style="width:1.31%"></span></span>
+            <span class="funnel__val">58</span>
+          </div>
+          <div class="funnel__row" role="listitem">
+            <span class="funnel__label">A 档<small>fAll + m_pass=3 + P1|P2</small></span>
+            <span class="funnel__track"><span class="funnel__bar funnel__bar--end" style="width:0.32%"></span></span>
+            <span class="funnel__val">14</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- A 档清单 -->
+      <section class="section" aria-labelledby="alist">
+        <div class="section__head">
+          <h2 class="section__title" id="alist"><span class="section__num">03</span>A 档清单（可买）</h2>
+          <span class="section__note">按资金流强度降序 · 14 只</span>
+        </div>
+
+        <div class="tablewrap">
+          <table class="data">
+            <caption>A 档 = 财务四关全过 &amp; 动量三项全过 &amp; 至少站上 ma20 或 ma60。点击行展开十判据明细（原型未实现交互）。</caption>
+            <thead>
+              <tr>
+                <th scope="col">代码</th>
+                <th scope="col">名称</th>
+                <th scope="col" class="is-num">收盘</th>
+                <th scope="col" class="is-num">涨跌幅</th>
+                <th scope="col">板块</th>
+                <th scope="col" class="is-num">量比</th>
+                <th scope="col" class="is-num">换手%</th>
+                <th scope="col" class="is-num">距52周高</th>
+                <th scope="col">口径</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="is-mono">601899</td>
+                <td class="cell-strong">紫金矿业</td>
+                <td class="is-num">24.86</td>
+                <td class="is-num up">+1.84%</td>
+                <td>主板</td>
+                <td class="is-num">1.42</td>
+                <td class="is-num">2.31</td>
+                <td class="is-num">−4.2%</td>
+                <td><span class="badge badge--full">full</span></td>
+              </tr>
+              <tr>
+                <td class="is-mono">000858</td>
+                <td class="cell-strong">五粮液</td>
+                <td class="is-num">138.40</td>
+                <td class="is-num up">+0.62%</td>
+                <td>主板</td>
+                <td class="is-num">1.18</td>
+                <td class="is-num">0.84</td>
+                <td class="is-num">−9.7%</td>
+                <td><span class="badge badge--full">full</span></td>
+              </tr>
+              <tr>
+                <td class="is-mono">600036</td>
+                <td class="cell-strong">招商银行</td>
+                <td class="is-num">38.72</td>
+                <td class="is-num down">−0.36%</td>
+                <td>主板</td>
+                <td class="is-num">1.06</td>
+                <td class="is-num">0.41</td>
+                <td class="is-num">−6.1%</td>
+                <td><span class="badge badge--full">full</span></td>
+              </tr>
+              <tr>
+                <td class="is-mono">300750</td>
+                <td class="cell-strong">宁德时代</td>
+                <td class="is-num">241.30</td>
+                <td class="is-num up">+2.07%</td>
+                <td>创业板</td>
+                <td class="is-num">1.73</td>
+                <td class="is-num">3.05</td>
+                <td class="is-num">−1.3%</td>
+                <td><span class="badge badge--full">full</span></td>
+              </tr>
+              <tr>
+                <td class="is-mono">002026</td>
+                <td class="cell-strong">山东威达</td>
+                <td class="is-num">10.61</td>
+                <td class="is-num up">+0.95%</td>
+                <td>主板</td>
+                <td class="is-num">2.24</td>
+                <td class="is-num">5.60</td>
+                <td class="is-num">−12.4%</td>
+                <td><span class="badge badge--lite">lite</span></td>
+              </tr>
+              <tr>
+                <td class="is-mono">600585</td>
+                <td class="cell-strong">海螺水泥</td>
+                <td class="is-num">21.44</td>
+                <td class="is-num down">−1.15%</td>
+                <td>主板</td>
+                <td class="is-num">0.92</td>
+                <td class="is-num">0.62</td>
+                <td class="is-num">−22.8%</td>
+                <td><span class="badge badge--full">full</span></td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="3">显示 6 / 14 只</td>
+                <td colspan="6" style="text-align:right;font-weight:var(--weight-regular);color:var(--fg-subtle);font-size:var(--text-xs)">
+                  分页由程序渲染，原型只放 6 行
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
+
+      <!-- pct_watchlist -->
+      <section class="section" aria-labelledby="wl">
+        <div class="section__head">
+          <h2 class="section__title" id="wl"><span class="section__num">04</span>pct_watchlist 观察名单</h2>
+          <span class="section__note">上限 40 为硬阈值 · 12-04 实测 35 只 · 只数从 meta 读，不硬编码</span>
+        </div>
+
+        <div class="metrics" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+          <div class="metric">
+            <div class="metric__label">当前只数</div>
+            <div class="metric__value">35</div>
+            <div class="metric__delta"><span class="num">/ 40</span><span style="font-size:var(--text-xs);color:var(--fg-subtle)">余量 5</span></div>
+          </div>
+          <div class="metric">
+            <div class="metric__label">估值分位门槛</div>
+            <div class="metric__value">≤15%</div>
+            <div class="metric__foot">PE / PB / PS 五年分位取最小值</div>
+          </div>
+          <div class="metric">
+            <div class="metric__label">列数校验</div>
+            <div class="metric__value">15</div>
+            <div class="metric__foot">三套估值表全纳入校验（11 / 9 / 15）</div>
+          </div>
+        </div>
+
+        <div class="notice" style="margin-top:var(--space-4)" role="note">
+          <span class="notice__tag">口径</span>
+          <span>整列为空时强制进入 gaps，不允许静默补 0。分位日期缺失的标的标「无源」，不参与分位判断。</span>
+        </div>
+      </section>
+
+      <footer class="pagefoot">
+        <span>数据源：<span class="num">screener/tiers.py</span> 输出 · 本页不做任何计算</span>
+        <span>A+B+C+D = 4,424 ✓</span>
+      </footer>
+    </main>
+  </div>
+</div>
+</body>
+</html>

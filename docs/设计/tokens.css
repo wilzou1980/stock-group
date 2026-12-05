@@ -1,0 +1,247 @@
+/* =============================================================================
+   stockgroup · 设计令牌 (Design Tokens)
+   版本 v1.0 · 2026-12-05 · UI设计师（像素君）
+   -----------------------------------------------------------------------------
+   规则：
+   1. 所有界面只允许引用本文件变量，禁止在组件里写死色值/字号/间距。
+   2. 间距一律 4px 基准（--space-*），圆角一律 0/4/8/12/999 五档。
+   3. 字号只用本文件的 9 档阶梯，不出现 13px / 17px 这类随手值。
+   4. 语义色分两套，不可混用：
+      - 系统语义：primary / success / warning / error / info / neutral（= 状态、操作、提示）
+      - 行情语义：up / down / flat（= A 股红涨绿跌；中国习惯，红=涨，绿=跌）
+   5. 每个语义色给出 50–900 十档。600 为默认实色，700 为悬停，800 为按下。
+   ========================================================================== */
+
+:root {
+  /* ---------- 中性色 · 暖墨（纸张感，避免纯白纯黑） ---------- */
+  --neutral-50:  #f8f7f4;
+  --neutral-100: #efede7;
+  --neutral-200: #dedbd3;
+  --neutral-300: #c4c0b6;
+  --neutral-400: #a19c92;
+  --neutral-500: #7d786f;
+  --neutral-600: #5c5850;
+  --neutral-700: #423f39;
+  --neutral-800: #2a2823;
+  --neutral-900: #17150f;
+
+  /* ---------- primary · 靛（品牌与主导航，不用于涨跌） ---------- */
+  --primary-50:  #eef1f8;
+  --primary-100: #d8e0f0;
+  --primary-200: #b3c3e0;
+  --primary-300: #8399c8;
+  --primary-400: #5a76ab;
+  --primary-500: #3d5a92;
+  --primary-600: #2c4478;
+  --primary-700: #233663;
+  --primary-800: #1a2849;
+  --primary-900: #101a2f;
+
+  /* ---------- success · 青绿（校验通过、断言 PASS） ---------- */
+  --success-50:  #eef7f0;
+  --success-100: #d5ecdb;
+  --success-200: #aad6b7;
+  --success-300: #77b98d;
+  --success-400: #4a9a67;
+  --success-500: #2f7f4d;
+  --success-600: #22663b;
+  --success-700: #1b5330;
+  --success-800: #133c23;
+  --success-900: #0b2415;
+
+  /* ---------- warning · 琥珀（数据降级、待核对、gaps） ---------- */
+  --warning-50:  #fdf6e7;
+  --warning-100: #f9e9c4;
+  --warning-200: #f2d48d;
+  --warning-300: #e6b64f;
+  --warning-400: #d19a28;
+  --warning-500: #b07d16;
+  --warning-600: #8d6311;
+  --warning-700: #6b4a0d;
+  --warning-800: #4b3309;
+  --warning-900: #2d1f05;
+
+  /* ---------- error · 朱（断言 FAIL、缺口、越界） ---------- */
+  --error-50:  #fdeeec;
+  --error-100: #f9d5d0;
+  --error-200: #f0aaa1;
+  --error-300: #e3766a;
+  --error-400: #d0483a;
+  --error-500: #b23325;
+  --error-600: #8f2519;
+  --error-700: #6d1a11;
+  --error-800: #4c110a;
+  --error-900: #2d0905;
+
+  /* ---------- info · 灰蓝（说明性提示、口径注） ---------- */
+  --info-50:  #ecf5f9;
+  --info-100: #d2e8f1;
+  --info-200: #a6cfdf;
+  --info-300: #71aec6;
+  --info-400: #4790ab;
+  --info-500: #2f7590;
+  --info-600: #235d74;
+  --info-700: #194757;
+  --info-800: #10333e;
+  --info-900: #08202a;
+
+  /* ---------- 行情语义（A 股习惯：红涨绿跌，禁止反用） ---------- */
+  --up-100:   #fbe3e0;
+  --up-500:   #c0322b;
+  --up-600:   #a3271f;
+  --up-700:   #7d1c16;
+  --down-100: #dcefe3;
+  --down-500:  #1f7a52;
+  --down-600:  #17603f;
+  --down-700:  #10472f;
+  --flat-500:  #5c5850;
+
+  /* ---------- 底色与前景 ---------- */
+  --bg-canvas:     var(--neutral-50);
+  --bg-surface:    #ffffff;
+  --bg-rail:       #f2f0ea;
+  --bg-inverse:    var(--neutral-900);
+  --fg-strong:     var(--neutral-900);
+  --fg-default:    var(--neutral-800);
+  --fg-muted:      var(--neutral-600);
+  --fg-subtle:     var(--neutral-600);   /* 12px 脚注实测需 ≥4.5:1，neutral-500 仅 4.09 */
+  --fg-on-primary: #ffffff;
+  --fg-on-inverse: var(--neutral-50);
+  --line-hairline: var(--neutral-200);
+  --line-strong:   var(--neutral-300);
+  --line-inverse:  #3a362e;
+
+  /* ---------- 字号阶梯（9 档，ratio 约 1.2–1.25） ---------- */
+  --text-xs:   12px;   /* 表注、口径脚注 */
+  --text-sm:   14px;   /* 表格正文、次要标签 */
+  --text-base: 16px;   /* 正文 */
+  --text-md:   18px;   /* 小节标题（注意：18px 常规不是「大字」，仍需 4.5:1） */
+  --text-lg:   20px;   /* 卡片主数值 */
+  --text-xl:   24px;   /* 区块标题 */
+  --text-2xl:  32px;   /* 页面标题 */
+  --text-3xl:  40px;   /* 关键指标 */
+  --text-4xl:  56px;   /* 封面/总览主数 */
+
+  /* ---------- 行高 ---------- */
+  --leading-none:   1;
+  --leading-tight:  1.25;   /* 标题 */
+  --leading-snug:   1.4;    /* 表格 */
+  --leading-normal: 1.6;    /* 正文 */
+  --leading-loose:  1.8;    /* 长段落 */
+
+  /* ---------- 字重 ---------- */
+  --weight-regular: 400;
+  --weight-medium:  500;
+  --weight-bold:    700;
+
+  /* ---------- 字体族（本机可用，不依赖网络字体） ---------- */
+  --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC",
+               "Hiragino Sans GB", "Segoe UI", system-ui, sans-serif;
+  --font-num:  "Cascadia Mono", Consolas, "Segoe UI Mono", ui-monospace,
+               "Microsoft YaHei UI", monospace;
+
+  /* ---------- 字距 ---------- */
+  --tracking-tight: -0.01em;
+  --tracking-normal: 0;
+  --tracking-wide:   0.02em;   /* 全大写小标签 */
+  --tracking-title:  0.04em;
+
+  /* ---------- 间距（4px 基准） ---------- */
+  --space-0:  0;
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  20px;
+  --space-6:  24px;
+  --space-8:  32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+
+  /* ---------- 圆角（五档，账簿风偏硬） ---------- */
+  --radius-none: 0;
+  --radius-sm:   4px;
+  --radius-md:   8px;
+  --radius-lg:   12px;
+  --radius-pill: 999px;
+
+  /* ---------- 描边 ---------- */
+  --border-hairline: 1px;
+  --border-thick:    2px;
+  --border-rule:     3px;   /* 账簿分栏粗线 */
+
+  /* ---------- 阴影（克制，只用三层） ---------- */
+  --shadow-sm:  0 1px 2px rgba(23, 21, 15, 0.06);
+  --shadow-md:  0 2px 8px rgba(23, 21, 15, 0.08);
+  --shadow-lg:  0 8px 24px rgba(23, 21, 15, 0.12);
+
+  /* ---------- 动效时长与缓动 ---------- */
+  --dur-instant: 80ms;
+  --dur-fast:    120ms;
+  --dur-base:    180ms;
+  --dur-slow:    260ms;
+  --dur-slower:  420ms;
+  --ease-out:    cubic-bezier(0.22, 1, 0.36, 1);      /* ease-out-quart */
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-linear: linear;
+
+  /* ---------- 焦点环（键盘可达硬门槛） ---------- */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --focus-color: var(--primary-500);
+
+  /* ---------- 可点击目标最小尺寸（硬门槛 44×44） ---------- */
+  --target-min: 44px;
+
+  /* ---------- 版心与栅格 ---------- */
+  --page-max:        1180px;
+  --page-gutter:     var(--space-6);
+  --page-gutter-sm:  var(--space-4);
+  --rail-width:      232px;
+  --z-header: 100;
+  --z-drawer: 200;
+}
+
+/* ---------- 断点（写成注释，CSS 变量不能用于媒体查询） ----------
+   移动     < 640px
+   平板     640px – 1023px
+   桌面     1024px – 1439px
+   大屏     ≥ 1440px
+------------------------------------------------------------------- */
+
+/* ---------- 深色主题（可选，跟随系统；用于夜间看盘） ---------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-canvas:     #14130f;
+    --bg-surface:    #1c1a15;
+    --bg-rail:       #201e18;
+    --bg-inverse:    var(--neutral-50);
+    --fg-strong:     #f7f5f0;
+    --fg-default:    #e8e5dd;
+    --fg-muted:      #b3aea3;
+    --fg-subtle:     #928d82;
+    --fg-on-primary: #ffffff;
+    --fg-on-inverse: var(--neutral-900);
+    --line-hairline: #2e2b23;
+    --line-strong:   #423e33;
+    --shadow-sm:  0 1px 2px rgba(0, 0, 0, 0.5);
+    --shadow-md:  0 2px 8px rgba(0, 0, 0, 0.55);
+    --shadow-lg:  0 8px 24px rgba(0, 0, 0, 0.6);
+    --up-500:   #e0605a;
+    --down-500: #46a879;
+  }
+}
+
+/* ---------- 减弱动效（prefers-reduced-motion 硬门槛） ---------- */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-instant: 0ms;
+    --dur-fast:    0ms;
+    --dur-base:    0ms;
+    --dur-slow:    0ms;
+    --dur-slower:  0ms;
+  }
+}

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>资金曲线 · stockgroup</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<p class="demo-banner" role="note">
+  <strong>原型演示数据</strong>
+  曲线为手工绘制的示意折线，用于验证版面与标注密度；真实曲线必须由 <span class="num">account_daily.csv</span> 渲染，不得沿用本图。
+</p>
+
+<div class="app">
+  <nav class="rail" aria-label="主导航">
+    <div class="rail__brand">
+      <span class="rail__mark">stockgroup</span>
+      <span class="rail__sub">A 股程序化流水线</span>
+    </div>
+    <div class="rail__nav">
+      <p class="rail__label">每日</p>
+      <a class="rail__link" href="01-复盘报告.html"><span class="rail__idx">01</span>复盘报告</a>
+      <a class="rail__link" href="02-选股结果.html"><span class="rail__idx">02</span>选股结果</a>
+      <p class="rail__label">账户</p>
+      <a class="rail__link" href="03-持仓流水.html"><span class="rail__idx">03</span>持仓与流水</a>
+      <a class="rail__link" href="04-资金曲线.html" aria-current="page"><span class="rail__idx">04</span>资金曲线</a>
+      <p class="rail__label">运行</p>
+      <a class="rail__link" href="05-数据状态.html"><span class="rail__idx">05</span>数据状态与口径</a>
+      <a class="rail__link" href="06-异常待办.html"><span class="rail__idx">06</span>异常与待办</a>
+    </div>
+    <div class="rail__foot">原型 v1.0 · 2026-12-05<br>数据口径 2026-12-03</div>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <span class="topbar__title">资金曲线</span>
+      <div class="topbar__meta">
+        <span class="badge badge--live">三账户对比</span>
+        <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">2026-10-19 起 · 33 个交易日</span>
+      </div>
+    </header>
+
+    <main class="page" id="main">
+      <div class="pagehead">
+        <span class="pagehead__kicker">基准线 = 本金 200,000 / 账户</span>
+        <div class="pagehead__row">
+          <h1 class="pagehead__title">三条曲线，一个基准</h1>
+          <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">累计收益率口径</span>
+        </div>
+        <p class="pagehead__dek">
+          累计收益率 = 当前总资产 ÷ 200,000 − 1，分母恒定。
+          三位交易员各自独立本金，曲线放在同一坐标系只为比较策略，不代表同一账户。
+        </p>
+      </div>
+
+      <!-- 汇总指标 -->
+      <section class="section" aria-labelledby="sum">
+        <div class="section__head">
+          <h2 class="section__title" id="sum"><span class="section__num">01</span>区间汇总</h2>
+          <span class="section__note">2026-10-19 → 2026-12-03</span>
+        </div>
+        <div class="metrics">
+          <div class="metric">
+            <div class="metric__label">右侧长期持有</div>
+            <div class="metric__value up">+2.13%</div>
+            <div class="metric__delta"><span class="num">204,254.27</span></div>
+            <div class="metric__foot">最大回撤 −3.41% · 胜率 3/5</div>
+          </div>
+          <div class="metric">
+            <div class="metric__label">左侧长期持有</div>
+            <div class="metric__value down">−6.07%</div>
+            <div class="metric__delta"><span class="num">187,867.75</span></div>
+            <div class="metric__foot">最大回撤 −8.92% · 胜率 1/4</div>
+          </div>
+          <div class="metric">
+            <div class="metric__label">右侧交易员</div>
+            <div class="metric__value flat">0.00%</div>
+            <div class="metric__delta"><span class="num">200,000.00</span></div>
+            <div class="metric__foot">未开仓 · 破颈线 A 档本日 0 只</div>
+          </div>
+          <div class="metric">
+            <div class="metric__label">团队合计</div>
+            <div class="metric__value">−1.31%</div>
+            <div class="metric__delta"><span class="num">592,122.02</span></div>
+            <div class="metric__foot">分母 600,000.00</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 曲线 -->
+      <section class="section" aria-labelledby="chart">
+        <div class="section__head">
+          <h2 class="section__title" id="chart"><span class="section__num">02</span>累计收益率曲线</h2>
+          <span class="section__note">虚线 = 0% 基准</span>
+        </div>
+
+        <div class="chart">
+          <div class="chart__head">
+            <span class="chart__title">累计收益率（%）</span>
+            <div class="chart__legend">
+              <span><i style="background:var(--up-500)"></i>右侧长期</span>
+              <span><i style="background:var(--down-500)"></i>左侧长期</span>
+              <span><i style="background:var(--neutral-500)"></i>右侧交易员</span>
+            </div>
+          </div>
+
+          <svg viewBox="0 0 800 300" role="img" aria-labelledby="chartTitle chartDesc">
+            <title id="chartTitle">三账户累计收益率曲线，2026-10-19 至 2026-12-03</title>
+            <desc id="chartDesc">
+              右侧长期持有从 0% 升至 +2.13%；左侧长期持有从 0% 降至 −6.07%；
+              右侧交易员全程 0%，因未开仓。所有曲线在 11-30 附近出现明显下行。
+            </desc>
+
+            <!-- 网格 -->
+            <g class="chart__grid">
+              <line x1="48" y1="30"  x2="780" y2="30"></line>
+              <line x1="48" y1="90"  x2="780" y2="90"></line>
+              <line x1="48" y1="150" x2="780" y2="150" stroke="var(--line-strong)" stroke-dasharray="4 4"></line>
+              <line x1="48" y1="210" x2="780" y2="210"></line>
+              <line x1="48" y1="270" x2="780" y2="270"></line>
+            </g>
+
+            <!-- Y 轴标注 -->
+            <g class="chart__axis">
+              <text x="40" y="34"  text-anchor="end">+4</text>
+              <text x="40" y="94"  text-anchor="end">+2</text>
+              <text x="40" y="154" text-anchor="end">0</text>
+              <text x="40" y="214" text-anchor="end">−2</text>
+              <text x="40" y="274" text-anchor="end">−4</text>
+              <text x="40" y="294" text-anchor="end" style="fill:var(--fg-subtle)">%</text>
+            </g>
+
+            <!-- X 轴标注 -->
+            <g class="chart__axis">
+              <text x="48"  y="292">10-19</text>
+              <text x="230" y="292">11-03</text>
+              <text x="420" y="292">11-17</text>
+              <text x="600" y="292">12-01</text>
+              <text x="780" y="292" text-anchor="end">12-03</text>
+            </g>
+
+            <!-- 右侧长期 -->
+            <polyline fill="none" stroke="var(--up-500)" stroke-width="2.5" stroke-linejoin="round"
+              points="48,150 120,146 190,138 260,126 330,120 400,112 470,104 540,96 610,120 680,96 750,90 780,86"></polyline>
+
+            <!-- 左侧长期 -->
+            <polyline fill="none" stroke="var(--down-500)" stroke-width="2.5" stroke-linejoin="round"
+              points="48,150 120,158 190,166 260,178 330,170 400,186 470,192 540,200 610,236 680,220 750,232 780,230"></polyline>
+
+            <!-- 右侧交易员：全程 0 -->
+            <polyline fill="none" stroke="var(--neutral-500)" stroke-width="1.5" stroke-dasharray="2 4"
+              points="48,150 780,150"></polyline>
+
+            <!-- 末端标注 -->
+            <circle cx="780" cy="86"  r="3.5" fill="var(--up-500)"></circle>
+            <circle cx="780" cy="230" r="3.5" fill="var(--down-500)"></circle>
+          </svg>
+
+          <p style="font-size:var(--text-xs);color:var(--fg-subtle);margin-top:var(--space-2)">
+            11-30 曲线整体下行：当日大盘调整，三账户持仓同步回落。此处不可与 12-01 的选股数字混读（口径不同）。
+          </p>
+        </div>
+      </section>
+
+      <!-- 数据表 -->
+      <section class="section" aria-labelledby="daily">
+        <div class="section__head">
+          <h2 class="section__title" id="daily"><span class="section__num">03</span>逐日数据</h2>
+          <span class="section__note">与曲线同源：account_daily.csv</span>
+        </div>
+
+        <div class="tablewrap">
+          <table class="data">
+            <caption>只列最近 6 个交易日。当日盈亏率分母取前一日总资产，与累计收益率分母不同，两列不可互换。</caption>
+            <thead>
+              <tr>
+                <th scope="col">交易日</th>
+                <th scope="col" class="is-num">右长总资产</th>
+                <th scope="col" class="is-num">当日盈亏</th>
+                <th scope="col" class="is-num">左长总资产</th>
+                <th scope="col" class="is-num">当日盈亏</th>
+                <th scope="col" class="is-num">团队合计</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="is-mono">12-03</td>
+                <td class="is-num">204,254.27</td>
+                <td class="is-num up">+1,286.40</td>
+                <td class="is-num">187,867.75</td>
+                <td class="is-num up">+742.30</td>
+                <td class="is-num">592,122.02</td>
+              </tr>
+              <tr>
+                <td class="is-mono">12-02</td>
+                <td class="is-num">202,967.87</td>
+                <td class="is-num down">−418.20</td>
+                <td class="is-num">187,125.45</td>
+                <td class="is-num down">−1,102.60</td>
+                <td class="is-num">590,093.32</td>
+              </tr>
+              <tr>
+                <td class="is-mono">12-01</td>
+                <td class="is-num">203,386.07</td>
+                <td class="is-num up">+620.55</td>
+                <td class="is-num">188,228.05</td>
+                <td class="is-num down">−965.30</td>
+                <td class="is-num">591,614.12</td>
+              </tr>
+              <tr>
+                <td class="is-mono">11-28</td>
+                <td class="is-num">202,765.52</td>
+                <td class="is-num up">+310.00</td>
+                <td class="is-num">189,193.35</td>
+                <td class="is-num up">+126.80</td>
+                <td class="is-num">591,958.87</td>
+              </tr>
+              <tr>
+                <td class="is-mono">11-27</td>
+                <td class="is-num">202,455.52</td>
+                <td class="is-num down">−880.40</td>
+                <td class="is-num">189,066.55</td>
+                <td class="is-num down">−402.10</td>
+                <td class="is-num">591,522.07</td>
+              </tr>
+              <tr>
+                <td class="is-mono">11-26</td>
+                <td class="is-num">203,335.92</td>
+                <td class="is-num up">+196.20</td>
+                <td class="is-num">189,468.65</td>
+                <td class="is-num flat">0.00</td>
+                <td class="is-num">592,804.57</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="pagefoot">
+        <span>曲线与表格必须同源，任一方改动即视为报告不一致</span>
+        <span>单位 元 · 保留 2 位小数</span>
+      </footer>
+    </main>
+  </div>
+</div>
+</body>
+</html>

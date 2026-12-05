@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>持仓与交易流水 · stockgroup</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<p class="demo-banner" role="note">
+  <strong>原型演示数据</strong>
+  表格结构、止损三防线字段与 T+1 / 禁买期规则来自需求文档；
+  个股、股数、成交价为排版示例，非真实持仓。
+</p>
+
+<div class="app">
+  <nav class="rail" aria-label="主导航">
+    <div class="rail__brand">
+      <span class="rail__mark">stockgroup</span>
+      <span class="rail__sub">A 股程序化流水线</span>
+    </div>
+    <div class="rail__nav">
+      <p class="rail__label">每日</p>
+      <a class="rail__link" href="01-复盘报告.html"><span class="rail__idx">01</span>复盘报告</a>
+      <a class="rail__link" href="02-选股结果.html"><span class="rail__idx">02</span>选股结果</a>
+      <p class="rail__label">账户</p>
+      <a class="rail__link" href="03-持仓流水.html" aria-current="page"><span class="rail__idx">03</span>持仓与流水</a>
+      <a class="rail__link" href="04-资金曲线.html"><span class="rail__idx">04</span>资金曲线</a>
+      <p class="rail__label">运行</p>
+      <a class="rail__link" href="05-数据状态.html"><span class="rail__idx">05</span>数据状态与口径</a>
+      <a class="rail__link" href="06-异常待办.html"><span class="rail__idx">06</span>异常与待办</a>
+    </div>
+    <div class="rail__foot">原型 v1.0 · 2026-12-05<br>数据口径 2026-12-03</div>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <span class="topbar__title">持仓与交易流水</span>
+      <div class="topbar__meta">
+        <span class="badge badge--live">右侧长期持有</span>
+        <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">as_of 2026-12-03</span>
+      </div>
+    </header>
+
+    <main class="page" id="main">
+      <div class="pagehead">
+        <span class="pagehead__kicker">账户 1 / 3 · R_S 手册 v2.1 · 本金 200,000.00</span>
+        <div class="pagehead__row">
+          <h1 class="pagehead__title">持仓 2 只，止损三防线</h1>
+          <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">更新于 20:31</span>
+        </div>
+        <p class="pagehead__dek">
+          止损取三防线最高者：结构止损价、颈线、吊灯线（峰值收盘 − 3×ATR14，仅在高于含费成本时参与）。
+          吊灯线峰值一旦确立只上移不下移。
+        </p>
+      </div>
+
+      <section class="section" aria-labelledby="pos">
+        <div class="section__head">
+          <h2 class="section__title" id="pos"><span class="section__num">01</span>当前持仓</h2>
+          <span class="section__note">仓位 68.05% · 上限 3 只 / 单只 ≤ 资产 1/3</span>
+        </div>
+
+        <div class="tablewrap">
+          <table class="data">
+            <caption>「距止损」为现价到生效止损线的百分比；小于 2% 时整行标警示底色，避免被忽略。</caption>
+            <thead>
+              <tr>
+                <th scope="col">标的</th>
+                <th scope="col" class="is-num">股数</th>
+                <th scope="col" class="is-num">含费成本</th>
+                <th scope="col" class="is-num">现价</th>
+                <th scope="col" class="is-num">浮盈亏</th>
+                <th scope="col" class="is-num">结构 / 颈线</th>
+                <th scope="col" class="is-num">吊灯线</th>
+                <th scope="col" class="is-num">生效止损</th>
+                <th scope="col" class="is-num">距止损</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <span class="cell-strong">601899 紫金矿业</span>
+                  <span class="cell-sub">建仓 11-24 · 持有 7 日 · T+1 已解</span>
+                </td>
+                <td class="is-num">3,000</td>
+                <td class="is-num">23.71</td>
+                <td class="is-num">24.86</td>
+                <td class="is-num up">+4.85%<span class="cell-sub up">+3,450.00</span></td>
+                <td class="is-num">22.90 / 23.40</td>
+                <td class="is-num">24.34</td>
+                <td class="is-num cell-strong">24.34</td>
+                <td class="is-num down">−2.09%</td>
+              </tr>
+              <tr>
+                <td>
+                  <span class="cell-strong">000858 五粮液</span>
+                  <span class="cell-sub">建仓 12-02 · 持有 2 日 · T+1 已解</span>
+                </td>
+                <td class="is-num">400</td>
+                <td class="is-num">137.10</td>
+                <td class="is-num">138.40</td>
+                <td class="is-num up">+0.95%<span class="cell-sub up">+520.00</span></td>
+                <td class="is-num">131.50 / 134.20</td>
+                <td class="is-num">126.88</td>
+                <td class="is-num cell-strong">134.20</td>
+                <td class="is-num">−3.03%</td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>合计 2 只</td>
+                <td class="is-num">—</td>
+                <td class="is-num">—</td>
+                <td class="is-num">136,100.00</td>
+                <td class="is-num up">+2.91%<span class="cell-sub up">+3,970.00</span></td>
+                <td colspan="4" style="text-align:right;font-weight:var(--weight-regular);color:var(--fg-subtle);font-size:var(--text-xs)">
+                  浮盈亏与总资产差额 284.27 来自已实现收益与费用
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
+
+      <!-- 禁买期 -->
+      <section class="section" aria-labelledby="ban">
+        <div class="section__head">
+          <h2 class="section__title" id="ban"><span class="section__num">02</span>禁买期（丙）</h2>
+          <span class="section__note">止损类离场后同码 5 个交易日内不得买入</span>
+        </div>
+        <div class="notice" role="note">
+          <span class="notice__tag">生效中</span>
+          <span>
+            <strong class="num">600585 海螺水泥</strong> 于 12-01 触发乙类止损离场，
+            禁买期至 <span class="num">12-08</span> 收盘，剩余 <span class="num">3</span> 个交易日。
+            期间该码即使进入 A 档也不得开仓。
+          </span>
+        </div>
+      </section>
+
+      <!-- 交易流水 -->
+      <section class="section" aria-labelledby="ledger">
+        <div class="section__head">
+          <h2 class="section__title" id="ledger"><span class="section__num">03</span>交易流水</h2>
+          <span class="section__note">按成交日倒序 · 全部 12 笔</span>
+        </div>
+
+        <div class="tablewrap">
+          <table class="data">
+            <caption>费用：买入 ×(1+0.0003)；卖出 ×(1−0.0003−0.0005)。op_type 只允许 买入 / 止盈 / 止损 三值。</caption>
+            <thead>
+              <tr>
+                <th scope="col">成交日</th>
+                <th scope="col">标的</th>
+                <th scope="col">方向</th>
+                <th scope="col" class="is-num">成交价</th>
+                <th scope="col" class="is-num">股数</th>
+                <th scope="col" class="is-num">成交额</th>
+                <th scope="col" class="is-num">费用</th>
+                <th scope="col" class="is-num">已实现</th>
+                <th scope="col">离场依据</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="is-mono">12-02</td>
+                <td class="cell-strong">000858 五粮液</td>
+                <td>买入</td>
+                <td class="is-num">137.10</td>
+                <td class="is-num">400</td>
+                <td class="is-num">54,840.00</td>
+                <td class="is-num">16.45</td>
+                <td class="is-num">—</td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td class="is-mono">12-01</td>
+                <td class="cell-strong">600585 海螺水泥</td>
+                <td class="down">止损</td>
+                <td class="is-num">21.06</td>
+                <td class="is-num">2,000</td>
+                <td class="is-num">42,120.00</td>
+                <td class="is-num">33.70</td>
+                <td class="is-num down">−1,846.70</td>
+                <td><span class="badge badge--c">乙 · 浮亏 5% 线</span></td>
+              </tr>
+              <tr>
+                <td class="is-mono">11-24</td>
+                <td class="cell-strong">601899 紫金矿业</td>
+                <td>买入</td>
+                <td class="is-num">23.71</td>
+                <td class="is-num">3,000</td>
+                <td class="is-num">71,130.00</td>
+                <td class="is-num">21.34</td>
+                <td class="is-num">—</td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td class="is-mono">11-18</td>
+                <td class="cell-strong">000651 格力电器</td>
+                <td class="up">止盈</td>
+                <td class="is-num">34.20</td>
+                <td class="is-num">1,800</td>
+                <td class="is-num">61,560.00</td>
+                <td class="is-num">49.25</td>
+                <td class="is-num up">+2,110.75</td>
+                <td><span class="badge badge--b">颈线</span></td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colspan="8">显示最近 4 / 12 笔</td>
+                <td style="text-align:right;font-weight:var(--weight-regular);color:var(--fg-subtle);font-size:var(--text-xs)">
+                  累计已实现 +284.27
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
+
+      <footer class="pagefoot">
+        <span>账本四式在本页全部成立：总资产 = 现金 + 持仓市值；总盈亏 = 累计已实现 + 持仓浮盈亏</span>
+        <span>数据源 <span class="num">traders/rightlong/account.csv</span></span>
+      </footer>
+    </main>
+  </div>
+</div>
+</body>
+</html>
