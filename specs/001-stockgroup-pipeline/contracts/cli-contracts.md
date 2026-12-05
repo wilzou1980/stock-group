@@ -18,6 +18,70 @@
 
 ---
 
+## 0. `init` — 建库建表（新库第一步）
+
+```
+python -m stockgroup init [--db PATH]
+```
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `--db PATH` | 否 | 目标库路径，缺省 `data/stockgroup.db`；父目录不存在时创建 |
+
+**行为**：按序执行 `stockgroup/data/migrations/001_建行情表.sql` ~ `004_建口径表.sql`（序号连续、不跳号，规范 3.1-5），建 7 张业务表（`bar` / `account` / `trade` / `ratchet` / `stopcount` / `holding` / `caliber`）加 `schema_version` 1 张，**合计 8 张用户表**；写入 `schema_version` 当前版本号。
+
+**期望输出（首次建库，2026-12-05 规格）**：
+```
+init db=data\stockgroup.db schema_version=1 tables=8
+```
+
+**期望输出（重复执行，幂等）**：
+```
+init db=data\stockgroup.db schema_version=1 (existing, verified)
+```
+
+**验收**：
+- `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'` = `8`
+- **`tables` 这个数不许在代码里写字面量**，必须由上句数出来再打印（§3.6 判据型数字不许写死）
+- 连接建立后 `PRAGMA foreign_keys` 已生效，可直接跑 `PRAGMA foreign_keys;` 返回 `1`
+- `sqlite_master` 里 7 张业务表名与 `data-model.md` §2 完全一致，无多余以 `tbl_`/`t_` 为前缀的表
+- **幂等**：第二次执行退出码 `0`、输出 `(existing, verified)`、**不 DROP 不重建、表内行数不变**（重复跑 `init` 后 `SELECT COUNT(*) FROM bar` 必须与首次一致）
+- 部分表已存在但结构不符（缺列、列类型不符）时**不得静默跳过**，必须退出码 `2` 并指出哪张表哪一列
+
+**退出码**：`0` 成功或幂等命中 / `1` 用法错误（未知参数、`--db` 缺取值）/ `2` 迁移脚本执行失败或既有表结构与契约不符 / `3` 迁移脚本目录不存在或为空。
+
+---
+
+## 0b. `account init` — 建三个账户
+
+```
+python -m stockgroup account init <YYYY-MM-DD> [--db PATH]
+```
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `<YYYY-MM-DD>` | 是 | 建账日期，也接受紧凑格式 `YYYYMMDD`（内部归一化）；写入 `account.created_at` 时取该日 `00:00:00`（UTC，规范 1.6 要求时间存 TEXT 固定 `YYYY-MM-DD HH:MM:SS`） |
+| `--db PATH` | 否 | 目标库路径，缺省 `data/stockgroup.db` |
+
+**行为**：向 `account` 表插入三行——`rightlong`（右侧长期持有交易员）、`leftlong`（左侧长期持有交易员）、`right`（右侧交易员），每个 `principal_cents = 20000000`（＝20 万元，金额存整数分，规范 3.1-6），`cash_cents` 同为 `20000000`。
+
+**期望输出**：
+```
+account init date=2026-10-19 created=3 (rightlong, leftlong, right) principal=200000
+```
+
+**验收**：
+- `SELECT count(*) FROM account` = `3`
+- `SELECT sum(cash_cents) FROM account` = `60000000`（三人本金合计 60 万元）
+- 三个 `id` 分别为 `rightlong` / `leftlong` / `right`，重复执行**不得**产生第二套账户（走 `INSERT OR IGNORE` 或先查后插），已存在时输出 `created=0` 并退出码 `0`
+- `principal_cents` 一律 `20000000` 分（`account` 表列名见 `data-model.md:121-128`：`id` / `trader` / `principal_cents` / `cash_cents` / `created_at` / `updated_at`），**不许出现 `200000` 元的浮点写入**，也不许出现 `_amount` 类 REAL 金额列（规范 1.6）
+
+**退出码**：`0` 成功或已存在 / `1` 用法错误（缺日期、日期格式非法、未知参数）/ `2` `account` 表不存在（未先跑 `init`）/ `3` 数据库文件不存在。
+
+> **为什么补这两条**：`quickstart.md:30-51` 一直在用 `init` 与 `account init`，但本文此前只定义了 9 条命令（ingest / ingest-hub / check / trader / screen / report / run / caliber-diff / bench），这两条属**契约空白**（开发经理 2026-12-05 复核确认，`grep -n "init" cli-contracts.md` 零命中）。本条规格以 `quickstart.md:30-51` 的期望输出为准，未另定格式。
+
+---
+
 ## 1. `ingest` — CSV 灌入 SQLite
 
 ```
