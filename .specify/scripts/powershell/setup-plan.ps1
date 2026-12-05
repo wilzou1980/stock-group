@@ -14,16 +14,28 @@
 .PARAMETER Json
     以单行 JSON 输出，供自动化解析。不加此参数时输出人读文本。
 
+.PARAMETER AllowMissingSpec
+    允许在 spec.md 缺失时继续。默认不允许多（规格缺失即退出码 2）；加上此开关才会放行，
+    放行事实会写进 WARNINGS，任何后续报告必须转述这条 WARNING，不得当作正常状态。
+
 .EXAMPLE
     .specify/scripts/powershell/setup-plan.ps1 -Json
+
+.EXAMPLE
+    # 规格尚未转录完成、确需先推进规划时，显式放行
+    .specify/scripts/powershell/setup-plan.ps1 -Json -AllowMissingSpec
 
 .OUTPUTS
     System.String。JSON 模式下为一行 JSON，键含 FEATURE_SPEC、IMPL_PLAN、SPECS_DIR、BRANCH、
     FEATURE_DIR、WARNINGS；文本模式下为分行的键值对。
+
+    退出码：0 表示门禁通过；1 表示环境错误（找不到功能目录）；2 表示门禁未通过（spec.md 缺失
+    且未加 -AllowMissingSpec）。
 #>
 [CmdletBinding()]
 param(
-    [switch]$Json
+    [switch]$Json,
+    [switch]$AllowMissingSpec
 )
 
 $ErrorActionPreference = 'Stop'
@@ -119,9 +131,16 @@ if (-not $featureDir) {
 $featureSpec = Join-Path $featureDir 'spec.md'
 $implPlan = Join-Path $featureDir 'plan.md'
 
-# spec.md 缺失只告警不中断：规划可以基于需求文档进行，但要在报告里说清缺的是哪一份
-if (-not (Test-Path -LiteralPath $featureSpec)) {
+# 规格缺失是硬门禁：没有 spec.md 就说明需求还没被结构化确认，此时出的 plan/契约没有依据。
+# 默认阻断（退出码 2）；只有显式加 -AllowMissingSpec 才放行，且放行痕迹必须留在 WARNINGS 里。
+$specMissing = -not (Test-Path -LiteralPath $featureSpec)
+$gateOpen = -not $specMissing -or $AllowMissingSpec
+
+if ($specMissing) {
     $warnings.Add("FEATURE_SPEC 不存在：$featureSpec")
+    if ($AllowMissingSpec) {
+        $warnings.Add("门禁已显式放行（-AllowMissingSpec）：本次规划无 spec.md 依据，下游报告必须转述本条")
+    }
 }
 
 # plan.md 缺失时从模板复制一份，保证后续步骤有落点
@@ -142,10 +161,12 @@ if ($Json) {
         SPECS_DIR    = $specsDir
         BRANCH       = $branch
         FEATURE_DIR  = $featureDir
+        GATE         = $(if ($gateOpen) { 'pass' } else { 'blocked' })
         WARNINGS     = @($warnings)
     }
     $payload | ConvertTo-Json -Compress -Depth 4
 } else {
+    Write-Output "GATE:         $(if ($gateOpen) { 'pass' } else { 'blocked' })"
     Write-Output "REPO_ROOT:    $repoRoot"
     Write-Output "BRANCH:       $branch"
     Write-Output "SPECS_DIR:    $specsDir"
@@ -155,4 +176,12 @@ if ($Json) {
     foreach ($w in $warnings) {
         Write-Warning $w
     }
+}
+
+# 门禁未通过时以 2 退出：0/1 已被「成功」「环境错误」占用，用 2 区分「门禁拦截」。
+# 这里不能用 Write-Error：脚本顶部把 ErrorActionPreference 设成了 Stop，Write-Error 会抛终止
+# 异常、退出码变成 1，与「环境错误」混作一谈。直接写 stderr 才能拿到预期的 2。
+if (-not $gateOpen) {
+    [Console]::Error.WriteLine("门禁未通过：$featureSpec 不存在。补 spec.md，或加 -AllowMissingSpec 显式放行。")
+    exit 2
 }
