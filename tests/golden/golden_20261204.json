@@ -1,0 +1,94 @@
+{
+  "as_of": "2026-12-04",
+  "source": "quickstart.md §验收清单 + contracts/cli-contracts.md §trader/§screen 期望输出",
+  "note": "判据是「该日重跑输出 == 本文件」，不是「今天的值 == 本文件」。全部金额为整数分。",
+  "principal_cents": 20000000,
+  "accounts": {
+    "rightlong": {
+      "total_asset_cents": 20517327,
+      "total_asset_yuan": "205173.27",
+      "cash_cents": 926527,
+      "market_value_cents": 19590800,
+      "profit_cum_cents": 517327,
+      "profit_cum_pct": "2.5866",
+      "realized_cents": null,
+      "unrealized_cents": null
+    },
+    "leftlong": {
+      "total_asset_cents": 17962075,
+      "total_asset_yuan": "179620.75",
+      "cash_cents": 81175,
+      "market_value_cents": 17880900,
+      "profit_cum_cents": -2037925,
+      "profit_cum_pct": "-10.1896",
+      "realized_cents": -2425779,
+      "unrealized_cents": 387854
+    },
+    "right": {
+      "total_asset_cents": 20000000,
+      "total_asset_yuan": "200000.00",
+      "cash_cents": 20000000,
+      "market_value_cents": 0,
+      "profit_cum_cents": 0,
+      "profit_cum_pct": "0.0000",
+      "realized_cents": 0,
+      "unrealized_cents": 0
+    }
+  },
+  "team": {
+    "total_asset_cents": 58479402,
+    "total_asset_yuan": "584794.02",
+    "cash_cents": 21007702,
+    "market_value_cents": 37471700,
+    "profit_cum_cents": -1520598,
+    "profit_cum_pct": "-2.5343",
+    "principal_cents": 60000000
+  },
+  "tradable_pool": 4423,
+  "tier": {
+    "pool": 4423,
+    "main": {"A": 8, "B": 39, "C": 40, "D": 4336, "sum": 4423},
+    "east": {"A": 1, "B": 2, "C": 3, "D": 4417, "sum": 4423}
+  },
+  "m1_mode": {
+    "full": 4169,
+    "lite": 25,
+    "none": 229,
+    "sum": 4423
+  },
+  "check_summary": {
+    "as_of": "2026-12-04",
+    "rows": 4606,
+    "mismatch": 0,
+    "gaps": 4,
+    "FAIL": 0
+  },
+  "bench": {
+    "rows_total": 2906532,
+    "daily_codes": 4606,
+    "db_bytes_max": 500000000,
+    "ingest_elapsed_sec_max": 180,
+    "date_range_min": "2023-11-28",
+    "date_range_max": "2026-12-04",
+    "effective_section_start": "2024-04-17",
+    "sparse_tail_days": 92,
+    "sparse_tail_rows": 4349,
+    "sparse_tail_max_codes_per_day": 726,
+    "full_section_days": 640,
+    "full_section_min_codes_per_day": 4425,
+    "last_day_close_rows": 4602,
+    "valuation_distinct_as_of": 8,
+    "same_code_check": [
+      {"kind": "index", "code": "000001", "close_cents": 307138},
+      {"kind": "daily", "code": "000001", "close_cents": 845}
+    ]
+  },
+  "caliber_items": [
+    "snapshot_price_cols",
+    "leftlong_time_stop",
+    "wechat_final_writer",
+    "pct_watchlist_cap",
+    "valuation_table_set",
+    "migration_segment_policy"
+  ]
+}

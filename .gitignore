@@ -1,7 +1,10 @@
 # 运行期与工具产物，不进 git
+# 注意：data/ 必须写成 /data/（只匹配根目录），否则会把源码包
+# stockgroup/data/ 一起吞掉——那是 db.py / money.py / migrations 所在，
+# 吞掉就等于整个数据层源码永远进不了仓库。
 vendor/
 wheels/
-data/
+/data/
 *.db
 *.db-wal
 *.db-shm
@@ -28,6 +31,10 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+pytest-cache-files-*/
+
+# 项目记忆指针由本机插件生成，指向本机 vault，不进 git
+.obsidian-mem
 
 # output/ 是独立的文档交付仓库（远端 wilzou1980/software-dev），
 # 不并入本仓库，否则会变成嵌套 git 仓库

@@ -1,0 +1,50 @@
+{
+  "as_of": "2026-12-03",
+  "source": "spec.md SC-001/SC-002 钉死验收值 + 文档甲 §9.1 第571行 / §3.3 第276行 / §3.4 第306~313行",
+  "note": "判据是「该日重跑输出 == 本文件」，不是「今天的值 == 本文件」。全部金额为整数分。",
+  "principal_cents": 20000000,
+  "accounts": {
+    "rightlong": {
+      "total_asset_cents": 20425427,
+      "total_asset_yuan": "204254.27"
+    },
+    "leftlong": {
+      "total_asset_cents": 18786775,
+      "total_asset_yuan": "187867.75"
+    },
+    "right": {
+      "total_asset_cents": 20000000,
+      "total_asset_yuan": "200000.00"
+    }
+  },
+  "tradable_pool": 4424,
+  "candidates": {
+    "rightlong": 8,
+    "leftlong": 233
+  },
+  "right_shape": {
+    "total": 1141,
+    "tier_shape": {
+      "A": 0,
+      "B": 13,
+      "C": 889,
+      "D": 239
+    },
+    "pool": 4424,
+    "funnel": [
+      {"step": "可交易池", "removed": 0, "remain": 4424},
+      {"step": "日K不足130根", "removed": 1484, "remain": 2940},
+      {"step": "其它形态淘汰", "removed": 13, "remain": 2927},
+      {"step": "接近突破淘汰", "removed": 0, "remain": 2927},
+      {"step": "距突破过远", "removed": 13, "remain": 2914},
+      {"step": "突破天数不足", "removed": 1673, "remain": 1241},
+      {"step": "追高区", "removed": 100, "remain": 1141},
+      {"step": "形态池", "removed": 1141, "remain": 0}
+    ]
+  },
+  "tier": {
+    "pool": 4424,
+    "main": {"A": 14, "B": 33, "C": 11, "D": 4366, "sum": 4424},
+    "east": {"A": 8, "B": 31, "C": 9, "D": 4376, "sum": 4424}
+  }
+}
