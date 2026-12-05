@@ -264,14 +264,16 @@ Success: no issues found in 4 source files
 mypy_exit=0
 ```
 
-**测试目录**（规范 3.2-12 要求文件名 `test_<模块名>.py`、函数名 `test_<被测行为>`）：
+**测试目录**（规范 3.2-12 要求文件名 `test_<模块名>.py`、函数名 `test_<被测行为>`；**目录名以磁盘实建为准**，`stockgroup/` 骨架已按 `plan.md` 源码结构建好）：
 
-| 目录 | 内容 | 数量目标 |
+| 目录 | 内容 | 目录个数目标 |
 |---|---|---:|
 | `tests/unit/` | 纯函数（ATR14、涨跌停价格、换手率、分档、四等式、禁买期） | ~55 |
-| `tests/contract/` | CSV 契约（列数、BOM、镜像 md5、as_of） | ~15 |
 | `tests/golden/` | 用 12-04 真实数据跑出黄金值 | ~10 |
-| `tests/e2e/` | `run` 全流程（用夹具，不真发邮件） | ~7 |
+| `tests/integration/` | 邮件 SMTP 桩、collector 录制回放、`run` 全流程（用夹具，不真发邮件） | ~22 |
+| `tests/fixtures/` | 2026-12-03/12-04 快照切片（非测试文件） | — |
+
+> 早先文档里写过 `tests/contract/`、`tests/e2e/` 两个目录名，**磁盘上不存在，已改回 `unit / golden / integration / fixtures` 四目录**（与 `plan.md` 源码结构和已建骨架一致）。CSV 契约测试放 `tests/integration/`，`run` 全流程也放那里。
 
 **第三步：跑规范自检（D-07 / D-08 / D-09）**
 
@@ -386,6 +388,7 @@ latest 一致: 4/4
 
 按顺序全绿才算跑通：
 
+- [ ] `powershell -NoProfile -ExecutionPolicy Bypass -File .specify/scripts/powershell/setup-plan.ps1 -Json` 输出 `"BRANCH":"main"`、`"FEATURE_DIR":"...\\specs\\001-stockgroup-pipeline"`、退出码 0（`WARNINGS` 里会一直带 `FEATURE_SPEC 不存在`，属预期）
 - [ ] `python -c "import sqlite3; print(sqlite3.sqlite_version)"` 输出 `3.53.1`
 - [ ] `<python> tools/vendor_bootstrap.py` 输出 `vendor 已解压 12 个包，验证通过 3/3` + `vendor: pytest 版本 pytest 9.2.0` + `vendor: ruff 版本 ruff 0.17.6` + `vendor: mypy 版本 mypy 2.4.1 (compiled: yes)`
 - [ ] `./vendor/bin/ruff.exe check stockgroup tools` 输出 `All checks passed!`
@@ -400,9 +403,9 @@ latest 一致: 4/4
 - [ ] `report --date 2026-12-04` 四份文件齐全且 `latest 一致: 4/4`
 - [ ] `caliber-diff 2026-12-03 2026-12-04` 输出 `comparable: YES`
 - [ ] `PYTHONPATH=./vendor <python> -m pytest tests -q` 输出 `87 passed`
-- [ ] `<python> tools/check_docstrings.py tools` 输出 `D-07 缺 docstring 的函数数=0`
-- [ ] `<python> tools/check_py_lint.py tools` 输出 `D-08 问题数=0`
-- [ ] `<python> tools/check_sql.py` 输出 `PRAGMA foreign_keys 命中>=1`（**实现阶段**才可能成立；当前仓库无 `stockgroup/`，命中=0 属正常）
+- [ ] `<python> tools/check_docstrings.py tools stockgroup` 输出 `D-07 缺 docstring 的函数数=0`（当前 `stockgroup/` 无 `.py`，实际只检到 4 个文件）
+- [ ] `<python> tools/check_py_lint.py tools stockgroup` 输出 `D-08 问题数=0`
+- [ ] `<python> tools/check_sql.py` 输出 `PRAGMA foreign_keys 命中>=1`（**实现阶段**才可能成立；当前仓库无 `stockgroup/` 与 `data/migrations/*.sql`，命中=0 且 exit=1 属正常）
 
 ---
 

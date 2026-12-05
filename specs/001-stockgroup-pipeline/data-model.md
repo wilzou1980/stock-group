@@ -42,7 +42,7 @@ data/
 | 1.6 唯一约束 | 唯一约束命名 `uk_<表>_<字段>` | `bar` 用 `uk_bar_kind_code_trade_date`（三列，因存在同码不同物，见 §2.1） | 修好一版错结构：第一版同时建了唯一索引与同列普通索引，库涨到 **510.7 MB / 91.24 s**，删掉重复索引回落到 409.2 MB |
 | 3.1 连接 | 每连接 `PRAGMA foreign_keys = ON`；写事务 `BEGIN IMMEDIATE`；`timeout 5000`；`journal_mode = WAL` | 全部集中在 `data/db.py` 的 `connect()` 一处，其它模块不许自己 `sqlite3.connect` | `bench` 实测 WAL 下灌库与查询均正常 |
 | 3.1 批量 | 批量写入包在单个事务并注释预期条数 | `ingest` 单事务 **2,906,532** 行（daily 2,899,492 + etf 3,200 + index 3,840），注释写明预期条数 | 一次事务 82.67 s，可接受（抓数 514.1 s） |
-| 3.1 迁移 | 迁移脚本 `<序号>_<中文短名>.sql`，序号连续不跳号 | `data/migrations/001_建行情表.sql` … 见 §2.8 | 无 |
+| 3.1 迁移 | 迁移脚本 `<序号>_<中文短名>.sql`，序号连续不跳号 | **包内** `stockgroup/data/migrations/001_建行情表.sql` … 见 §2.8（不是仓库根 `data/migrations/`，那是运行期产物目录） | 无 |
 
 **两处需要解释的豁免（都属于规范的字面未覆盖，不是我绕规则）**：
 
@@ -304,14 +304,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 
 规范 3.1-5 要求「迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号」。本方案四个文件，序号从 001 起连排：
 
-| 序号 | 文件 | 建了什么 | 可重复执行 |
-|---:|---|---|---|
-| 001 | `data/migrations/001_建行情表.sql` | `bar` + `uk_bar_code_trade_date` + `idx_bar_trade_date` | 是（`IF NOT EXISTS`） |
-| 002 | `data/migrations/002_建账户表.sql` | `account` + 三条初值 `INSERT OR IGNORE` | 是 |
-| 003 | `data/migrations/003_建成交与持仓表.sql` | `trade` + `holding` + `ratchet` + `stopcount` + 五个索引 | 是 |
-| 004 | `data/migrations/004_建口径表.sql` | `caliber` + 唯一索引 | 是 |
+**⚠️ 路径前缀必须看清**：迁移脚本在**包内** `stockgroup/data/migrations/`，不是仓库根的 `data/migrations/`。仓库根的 `data/` 是运行期产物目录（`stockgroup.db`、`outputs/`），**不进 git**；包内 `stockgroup/data/` 是源码目录，**进 git**。两者同名不同物，`tools/check_sql.py` 默认扫包内路径、同时兼容根路径以免放错漏检。
 
-**执行器契约**：`data/migrations/run.py` 按文件名排序逐个执行，每个文件包在**一个 `BEGIN IMMEDIATE` 事务**里（规范 3.1-2），失败即整文件回滚并抛 `MigrationError`。已执行记录写在 `schema_version` 表（`version INTEGER PRIMARY KEY`、`file_name TEXT`、`applied_at TEXT`），重复执行同一文件时按 `version` 跳过。
+| 序号 | 文件（仓库根相对） | 建了什么 | 可重复执行 |
+|---:|---|---|---|
+| 001 | `stockgroup/data/migrations/001_建行情表.sql` | `bar` + `uk_bar_kind_code_trade_date` + `idx_bar_trade_date` | 是（`IF NOT EXISTS`） |
+| 002 | `stockgroup/data/migrations/002_建账户表.sql` | `account` + 三条初值 `INSERT OR IGNORE` | 是 |
+| 003 | `stockgroup/data/migrations/003_建成交与持仓表.sql` | `trade` + `holding` + `ratchet` + `stopcount` + 五个索引 | 是 |
+| 004 | `stockgroup/data/migrations/004_建口径表.sql` | `caliber` + 唯一索引 | 是 |
+
+**执行器契约**：`stockgroup/data/migrations/run.py` 按文件名排序逐个执行，每个文件包在**一个 `BEGIN IMMEDIATE` 事务**里（规范 3.1-2），失败即整文件回滚并抛 `MigrationError`。已执行记录写在 `schema_version` 表（`version INTEGER PRIMARY KEY`、`file_name TEXT`、`applied_at TEXT`），重复执行同一文件时按 `version` 跳过。
 
 ---
 

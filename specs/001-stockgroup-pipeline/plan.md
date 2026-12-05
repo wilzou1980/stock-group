@@ -84,17 +84,23 @@ python -m stockgroup run 2026-12-04
 
 ## 宪章检查
 
-**门禁说明**：本工作区 `D:\AI文档\软件开发\.specify\` **不存在**（无 `setup-plan.ps1`、无 `memory/constitution.md`），所以没有可执行的宪章门禁脚本。以下按 `plan-template.md` 五条自查，并说明缺宪章时的替代判据。
+**门禁来源**：`.specify/memory/constitution.md` v1.0（生效 2026-12-05，共七条）。2026-12-05 由开发经理补齐，`setup-plan.ps1 -Json` 实测退出码 0，输出 `BRANCH=main`、`FEATURE_DIR=...\specs\001-stockgroup-pipeline`、`WARNINGS=["FEATURE_SPEC 不存在：...\spec.md"]`（`spec.md` 仍缺，只告警不中断）。
 
-| 条款 | 状态 | 本方案如何体现 | 可执行判据 |
+逐条对照七条（非模板默认五条）：
+
+| 宪章条款 | 状态 | 本方案如何体现 | 可执行判据 |
 |---|---|---|---|
-| **TDD Flow** | ✅ 通过 | 三个策略模块先写「已知输入的期望输出」测试再写实现：`tests/golden/` 存 2026-12-03 与 12-04 的真实期望值（右长 8 只 / 左长 233 只 / 右交形态池 1,141 / 筛选 A14 B33 C11 D4,366），实现必须复原这些数 | `PYTHONPATH=./vendor <python> -m pytest tests -q` 全绿；改动策略后跑 `tests/golden/test_rightlong.py` 等，数值不等即失败 |
-| **Dependency Inversion** | ✅ 通过 | 策略层只依赖「数据访问接口」（`DataPort`），不直接读 CSV；行情来自 SQLite 还是 CSV 由注入决定，便于用夹具测试 | `traders/base.py` 不 import `csv`/`sqlite3`；`tests/unit/test_trader_base.py` 用内存夹具驱动 |
-| **Coverage Standard** | ⚠️ 降级 | **不用覆盖率工具**（未实测 coverage 的 vendor wheel 闭包；且覆盖率测不出口径错）。改用「关键数的黄金测试 + 四式断言」覆盖核心逻辑：账户四等式、止损甲乙丙、费用、棘轮、十判据 | 每个核心模块在 `tests/` 有对应 `test_*.py`；`research.md` R-05 记录为何不用 coverage.py |
-| **Mock & Stub Strategy** | ✅ 通过 | 只 mock 两处边界：**邮件 SMTP**（`tests/integration/test_mail.py` 用桩替换 `smtplib.SMTP_SSL`）与**行情抓取**（collector 用录制好的 `fixtures/`）。核心实体（账户、交易、K 线）一律用真实数据或真实 fixture 行，不 mock | `tests/` 里 `mock`/`patch` 只出现在 `test_mail.py` 与 `test_collector.py` 两个文件 |
-| **Performance & UI** | ✅ npm 无 | 无 UI，故无 UI 测试。性能判据：`python -m stockgroup bench` 打印 SQLite 灌库秒数与全池查询秒数，验收线 **灌库 < 180 s、查询 < 2 s、库 < 500 MB**（最终版实测 82.67 s / 0.0244 s / 409.2 MB，留 2.2 倍、82 倍余量） | `bench` 命令输出数字，超线即 FAIL |
+| **第一条 TDD Flow** | ✅ 通过 | 三个策略模块先写「已知输入的期望输出」测试再写实现：`tests/golden/` 存 2026-12-03 与 12-04 的真实期望值（右长 8 只 / 左长 233 只 / 右交形态池 1,141 / 筛选 A14 B33 C11 D4,366），实现必须复原这些数 | `PYTHONPATH=./vendor <python> -m pytest tests -q` 全绿，回执贴命令原文 + 通过/失败计数 |
+| **第二条 依赖倒置与解耦** | ✅ 通过 | 策略层只依赖 `DataPort` 接口，不直接读 CSV/SQLite；换源不改核心逻辑；路径阈值走配置不硬编码 | `traders/base.py` 不 import `csv`/`sqlite3`；`tests/unit/test_trader_base.py` 用内存夹具驱动 |
+| **第三条 覆盖率 > 90%** | ⚠️ 降级（已登记） | 核心逻辑不用覆盖率工具衡量，改用「关键数黄金测试 + 四式断言」：账户四等式、止损甲乙丙、费用、棘轮、十判据。宪章第 3 条判定方式已给出替代路径（「无覆盖率工具的场合，改按『核心函数逐个有对应用例』清单核对，清单须写进回执」），本方案依此执行 | 每个核心模块在 `tests/` 有对应 `test_*.py`；回执附「核心函数 ↔ 用例」对照清单；`research.md` R-05 记录为何不用 coverage.py |
+| **第四条 Mock 边界** | ✅ 通过 | 只 mock 两处边界：邮件 SMTP（`tests/integration/test_mail.py` 桩替换 `smtplib.SMTP_SSL`）与行情抓取（collector 用 `fixtures/`）。核心实体（策略类、账户、对账器、K 线）不 mock。时间可注入：`as_of` 一路传参，策略内不读系统时钟 | `tests/` 里 `mock`/`patch` 只出现在 `test_mail.py` 与 `test_collector.py`；`grep -rn "datetime.now\|date.today" stockgroup/traders/` 必须为 0 命中 |
+| **第五条 性能与 UI** | ✅ 通过 | 本项目**无 UI，故无 UI 测试**（理由：CLI 单进程，交付物是 md/txt/html 四份文件，无交互界面）。性能可测：`python -m stockgroup bench` 打印灌库秒数与全池查询秒数，验收线 **灌库 < 180 s、查询 < 2 s、库 < 500 MB**（最终版实测 82.67 s / 0.0244 s / 409.2 MB，留 2.2 倍、82 倍余量）。验收线已写定，实测超线即 FAIL，不调阈值 | `bench` 命令输出数字，超线即 FAIL |
+| **第六条 数据与口径红线** | ✅ 通过 | ①金额 `INTEGER` 分（`_cents`）、比率保留 `REAL`，禁 float、禁内置 `round()`，见 `data/money.py`；②每连接 `PRAGMA foreign_keys=ON`、写事务 `BEGIN IMMEDIATE`、WAL、`-wal`/`-shm` 不入库；③时间存 UTC TEXT；④跨日口径不一致拒绝比较（`caliber-diff` 退出 2 并标 NOT COMPARABLE）；⑤`D:\AI文档\BOT` 只读 | 规范 v1.1 D-07/D-08/D-09 三条命令；`check_sql.py` 三项须全 0 |
+| **第七条 注释与命名** | ✅ 通过 | 全量执行规范 v1.1，R-01~R-04 不可豁免。已建成 `contracts/coding-standard-compliance.md`（388 行）逐条映射 | D-01~D-09。2026-12-05 09:56 对 `tools/` 4 个文件复跑：D-07 `共检查 4 个文件 / 缺 docstring 的函数数=0`、D-08 `问题数=0`、`ruff check stockgroup tools` → `All checks passed!`。**D-09 现为 `SQL 注释缺项=0 PRAGMA foreign_keys 命中=0 WAL 残留=0` 且 exit=1**——`stockgroup/` 只有 `.gitkeep`、`data/migrations/` 下无 `.sql`，检查器如实报「data/migrations 目录不存在」，不假装通过；实现落地后必须复测到 `PRAGMA foreign_keys 命中>=1` 且 exit=0 |
 
-**宪章缺失的后果（必须如实告知）**：没有 `constitution.md` 就没有「项目级不可违反条款」，上述五条是我按模板默认值自查的，**不是经用户批准的宪章**。若要正式走 speckit 门禁，需先补 `.specify/`。见「待确认事项 Q-01」。
+**条款来源须如实标注**：宪章七条中，**第一条、第五条、第六条、第七条标 `[用户已定]`**；**第二条、第三条、第四条标 `[经理代拟]`** —— 这三条（依赖倒置、覆盖率、Mock 边界）是为让门禁可执行而由开发经理起草的，**用户尚未逐条确认**。若用户否决其中任一条，上表对应行需重写，但不影响其余条款的通过状态。
+
+**尚欠项**：`specs/001-stockgroup-pipeline/spec.md` 仍不存在（需求来源是外部文档 `D:\AI文档\BOT\sessions\2026-12-03-2000-股票投资组程序化需求\股票投资组程序化_需求文档_v1.md`，不在本工作区）。`setup-plan.ps1` 会持续报此 WARNING，属预期；补 `spec.md` 须由需求方完成，我不代写。
 
 ---
 
@@ -105,15 +111,16 @@ python -m stockgroup run 2026-12-04
 ```text
 specs/001-stockgroup-pipeline/
 ├── plan.md          # 本文件
-├── research.md      # Phase 0：11 条技术决策，每条 Decision/Rationale/Alternatives
+├── research.md      # Phase 0：16 条技术决策（R-01~R-16），每条 Decision/Rationale/Alternatives
 ├── data-model.md    # Phase 1：SQLite 表结构 + CSV 契约 + 状态机
 ├── quickstart.md    # Phase 1：从零到跑通一天的可执行步骤
 ├── contracts/       # Phase 1
-│   ├── csv-contracts.md      # 10 类数据集的列契约与断言
-│   ├── cli-contracts.md      # 6 条命令的入参/退出码/输出
-│   ├── trader-contracts.md   # 共享基类接口 + 三个策略插件必须实现的方法
-│   └── report-contracts.md   # 四份产物的结构契约
-└── tasks.md         # 待 Phase 2 生成（不在本次交付）
+│   ├── csv-contracts.md              # trade_data 6 类 + data_hub 15 类的真实表头与断言
+│   ├── cli-contracts.md              # 9 条命令的入参/退出码/输出
+│   ├── trader-contracts.md           # 共享基类接口 + 三个策略插件必须实现的方法
+│   └── coding-standard-compliance.md # v1.1 规范逐条映射 + D-07/D-08/D-09 实测
+├── spec.md          # 缺（需需求方补，见「尚欠项」）
+└── tasks.md         # 待 Phase 2 生成（不在本次交付，实现归开发 Bot）
 ```
 
 ### 源码结构（仓库根）
@@ -315,7 +322,7 @@ report.model ← 只接收上游算好的 dict/dataclass，不自己查库
 
 完整清单见 `research.md` §待确认。**v1.1 规范落地后，原先的 Q-02（技术栈冲突）已由用户 m00323 拍板解除**；**Q-21（体积/耗时翻倍）与 Q-04（历史数据全量迁移）已由用户 2026-12-05 拍板接受/全量迁**。原列七条中，**Q-01、Q-03 已由开发经理于 2026-12-05 解除**（见下）；**仍待用户拍板的七条是 Q-05 / Q-06 / Q-07 / Q-08 / Q-09 / Q-22 / Q-25**。
 
-- ~~**Q-01**：要不要先补 `.specify/`（`setup-plan.ps1`、`constitution.md`）让 speckit 门禁真能跑？~~ → **已由开发经理解除（2026-12-05）**：`.specify/` 已建成，含 `memory/constitution.md`（七条宪章 v1.0）、`scripts/powershell/setup-plan.ps1`、`update-agent-context.ps1`、`templates/plan-template.md`、`templates/agent-file-template.md`。实测：`setup-plan.ps1 -Json` 退出码 0，输出 `BRANCH=main`、`FEATURE_DIR=...\specs\001-stockgroup-pipeline`、`WARNINGS=[FEATURE_SPEC 不存在：...\spec.md]`；`update-agent-context.ps1 -AgentType agy` 退出码 0，写 AGENTS.md 9 个技术项 / 1 个功能。**宪章中 5 条为用户已定、2 条为经理代拟，逐条标了来源，代拟条款仍待用户确认**。注意：`spec.md` 仍缺，setup-plan 会一直报该 WARNING 但不中断。
+- ~~**Q-01**：要不要先补 `.specify/`（`setup-plan.ps1`、`constitution.md`）让 speckit 门禁真能跑？~~ → **已由开发经理解除（2026-12-05）**：`.specify/` 已建成，含 `memory/constitution.md`（七条宪章 v1.0）、`scripts/powershell/setup-plan.ps1`、`update-agent-context.ps1`、`templates/plan-template.md`、`templates/agent-file-template.md`。实测：`setup-plan.ps1 -Json` 退出码 0，输出 `BRANCH=main`、`FEATURE_DIR=...\specs\001-stockgroup-pipeline`、`WARNINGS=[FEATURE_SPEC 不存在：...\spec.md]`；`update-agent-context.ps1 -AgentType agy` 退出码 0，写 AGENTS.md 9 个技术项 / 1 个功能。**宪章七条中 4 条标 `[用户已定]`（第一、五、六、七条）、3 条标 `[经理代拟]`（第二 依赖倒置、第三 覆盖率、第四 Mock 边界），逐条标了来源，三条代拟条款仍待用户确认**。注意：`spec.md` 仍缺，setup-plan 会一直报该 WARNING 但不中断。
 - ~~**Q-02**：规范技术栈写 Java/PostgreSQL 与本需求 Python/SQLite 冲突~~ → **已解除**：用户 2026-12-04 22:xx 更新规范到 v1.1，第 6 行基线已含 `SQLite（嵌入式/本地库）` 与 `Python 3.11+`；用户原话「已更新编码规范，本方案采用 SQLite 和 Python」。方案按 Python + SQLite 继续，无需重写。
 - ~~**Q-03**：新代码放哪个目录？归属哪个 git 仓库~~ → **已由开发经理拍板（2026-12-05）**：代码放 `D:\AI文档\软件开发\stockgroup\`，测试放 `tests/`，两者归属**工作区根的新 git 仓库**（已在 `D:\AI文档\软件开发` 执行 `git init -b main`，首个提交 `54ec624`，40 个跟踪文件）。`output/` 继续是独立的文档交付仓库（远端 `wilzou1980/software-dev`），**不放代码**，并已写入根 `.gitignore` 排除，避免嵌套仓库。`vendor/`、`wheels/`、`data/`、`sessions/`、`.devssh/` 同样不进 git。目录骨架已按本文「源码结构」建好（各子目录含 `.gitkeep`），尚无实现代码。
 - ~~**Q-21**：`bar` 表体积 193.2→372.2 MB、灌库 19.18→64.67 s 是否接受~~ → **已接受**（用户 2026-12-05 原话「体积与灌库耗时翻倍接受，历史数据全量迁移」）。最终形态（合规版 + `kind` 列）= **409.2 MB / 82.67 s**，验收线灌库 < 180 s、库 < 500 MB。

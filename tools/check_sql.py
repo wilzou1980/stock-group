@@ -26,8 +26,13 @@ from pathlib import Path
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-# SQL 迁移脚本目录，相对仓库根
-MIGRATIONS_DIR: str = "data/migrations"
+# SQL 迁移脚本目录，相对仓库根。
+# 方案定的是包内路径 stockgroup/data/migrations（见 specs/001-stockgroup-pipeline/plan.md 源码结构），
+# 不是仓库根的 data/migrations（那是运行期产物目录，不进 git）。
+MIGRATIONS_DIR: str = "stockgroup/data/migrations"
+
+# 兼容旧路径：两个目录都扫，避免迁移脚本放哪儿被漏检
+MIGRATIONS_DIR_FALLBACK: str = "data/migrations"
 
 # 查找 PRAGMA foreign_keys 的搜索目录
 PRAGMA_SEARCH_DIRS: tuple[str, ...] = ("stockgroup", "tools", "data")
@@ -148,6 +153,45 @@ def check_sql_comments(migrations_dir: Path) -> list[str]:
     副作用：
         无。
     """
+    return check_sql_comments_multi([migrations_dir])
+
+
+def check_sql_comments_multi(migrations_dirs: list[Path]) -> list[str]:
+    """检查多个迁移目录下所有 .sql 的字段行注释。
+
+    Args:
+        migrations_dirs: 迁移脚本目录列表，不存在或非目录的项被跳过。
+
+    Returns:
+        问题列表，格式 "文件:行号 表名 字段行缺注释"；目录全不存在时返回空列表。
+
+    Raises:
+        无。
+
+    副作用：
+        无。
+    """
+    problems: list[str] = []
+    for migrations_dir in migrations_dirs:
+        problems.extend(_check_one_dir(migrations_dir))
+    return problems
+
+
+def _check_one_dir(migrations_dir: Path) -> list[str]:
+    """检查单个迁移目录下所有 .sql 的字段行注释。
+
+    Args:
+        migrations_dir: 单个迁移脚本目录。
+
+    Returns:
+        该目录下的问题列表。
+
+    Raises:
+        无。
+
+    副作用：
+        无。
+    """
     problems: list[str] = []
     if not migrations_dir.is_dir():
         return problems
@@ -257,8 +301,8 @@ def main(argv: list[str]) -> int:
         if position + 1 < len(args):
             root = Path(args[position + 1])
 
-    migrations_dir = root / MIGRATIONS_DIR
-    comment_problems = check_sql_comments(migrations_dir)
+    migrations_dirs = [root / MIGRATIONS_DIR, root / MIGRATIONS_DIR_FALLBACK]
+    comment_problems = check_sql_comments_multi(migrations_dirs)
     for item in comment_problems:
         print(item)
     pragma_hits = find_pragma_foreign_keys(root)
@@ -271,8 +315,12 @@ def main(argv: list[str]) -> int:
         and len(pragma_hits) >= 1
         and not wal_files
     )
-    if not migrations_dir.is_dir():
-        print(f"D-09 提示：{MIGRATIONS_DIR} 目录不存在，字段注释检查未执行")
+    existing_dirs = [item for item in migrations_dirs if item.is_dir()]
+    if not existing_dirs:
+        print(
+            f"D-09 提示：{MIGRATIONS_DIR} 与 {MIGRATIONS_DIR_FALLBACK} 都不存在，"
+            "字段注释检查未执行"
+        )
     for item in pragma_hits:
         print(f"PRAGMA foreign_keys 命中于: {item}")
 

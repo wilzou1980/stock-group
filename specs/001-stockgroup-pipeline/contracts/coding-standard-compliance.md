@@ -1,7 +1,9 @@
 # 编码规范 v1.1 符合性契约
 
 **规范源**：`docs//规范/代码编写规范_20261204.md`（705 行，**v1.1**，mtime 2026-12-04 21:18:51）
-**适用范围**：`stockgroup/`、`tests/`、`tools/`、`data/migrations/` 全部文件
+**适用范围**：`stockgroup/`、`tests/`、`tools/`、`stockgroup/data/migrations/` 全部文件
+
+> **路径写法约定**：本文里的 `data/db.py`、`data/money.py`、`data/migrations/` 等，一律指**包内**路径即 `stockgroup/data/...`。仓库根另有一个 `data/`（运行期产物：`stockgroup.db`、`outputs/`，不进 git），两者同名不同物，看路径时务必带 `stockgroup/` 前缀。
 **性质**：这是**验收契约**，不是建议。每条给「规范原文位置 → 本方案落点 → 可执行判据」三段，判据必须是能跑的命令。
 
 ---
@@ -105,7 +107,7 @@
 | ② | 写事务用 `BEGIN IMMEDIATE` 不用默认 `BEGIN`，连接设 `timeout`（建议 5000ms） | `data/db.py`、`data/ingest.py`、`data/migrations/run.py` | `grep -rn "BEGIN IMMEDIATE"` ≥ 3；`grep -rn "timeout=5000"` ≥ 1 |
 | ③ | 多读单写必须 `PRAGMA journal_mode = WAL;` 并注释为何不选 DELETE；**WAL 文件不得提交版本库** | `data/db.py` 设 WAL；`.gitignore` 加 `data/*.db-wal`、`data/*.db-shm` | **D-09 第 ③ 项** `find . -name "*-wal" -o -name "*-shm"` 期望无（仅指仓库内，`data/` 已被忽略） |
 | ④ | 禁拼接 SQL，只参数化 `?`/`:name` | 全 `data/store.py`、`account/` | `grep -rnE "execute\(f\""` 空；`grep -rnE "execute\(.*%s"` 空 |
-| ⑤ | 每个 DDL/DML 必须带中文注释；迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号 | `data/migrations/001_建行情表.sql` ~ `004_建口径表.sql` | **D-09 第 ① 项**：CREATE TABLE 字段行上一行必须 `--` 注释 |
+| ⑤ | 每个 DDL/DML 必须带中文注释；迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号 | 包内 `stockgroup/data/migrations/001_建行情表.sql` ~ `004_建口径表.sql` | **D-09 第 ① 项**：CREATE TABLE 字段行上一行必须 `--` 注释 |
 | ⑥ | 金额只整数分、时间只 TEXT UTC | 见 §3.2 | 同上 |
 | ⑦ | 批量写入必须包在单个事务并注释预期条数，禁逐条 execute 十万级 | `data/ingest.py` 单事务，注释「预期 2,906,532 行（daily 2,899,492 + etf 3,200 + index 3,840）」 | 代码评审 + `bench` 实测 82.67 s（禁逐条的理由：290 万行逐条 execute 会到 20 分钟以上） |
 | ⑧ | `sqlite3` 命令行不得改生产数据，只读查询，结构变更走迁移脚本 | 本方案**不使用 sqlite3 命令行**做任何写入；所有结构变更走 `data/migrations/` | 代码评审 |
@@ -201,19 +203,22 @@ exit=0
 
 | 项 | 检测方式 | 期望 |
 |---|---|---|
-| ① CREATE TABLE 字段行上一行必须是 `--` 注释（或该行带行内 `--` 注释） | 逐行扫 `data/migrations/*.sql`，识别 CREATE TABLE 块内的字段行 | `SQL 注释缺项=0` |
+| ① CREATE TABLE 字段行上一行必须是 `--` 注释（或该行带行内 `--` 注释） | 逐行扫**包内** `stockgroup/data/migrations/*.sql`（兼容根 `data/migrations/`），识别 CREATE TABLE 块内的字段行 | `SQL 注释缺项=0` |
 | ② 真正执行 `PRAGMA foreign_keys` 的地方至少一处 | 扫 `stockgroup/` `tools/` `data/` 的 `.py`，**排除注释行与检查器自身** | `命中>=1` |
 | ③ 无 `*-wal` / `*-shm` 残留 | 递归扫仓库 | `WAL 残留=0` |
 
-**当前真实输出（2026-12-04 21:59 实测，仓库根）**：
+**当前真实输出（2026-12-05 09:59 实测，仓库根）**：
 
 ```
-D-09 提示：data/migrations 目录不存在，字段注释检查未执行
 D-09 SQL 注释缺项=0  PRAGMA foreign_keys 命中=0  WAL 残留=0
 exit=1
 ```
 
-**`命中=0` 且 `exit=1` 是当前的正确结果，不是检查器坏了**：`stockgroup/` 尚未实现（本方案只交付方案与契约），仓库里还没有任何真实执行 `PRAGMA foreign_keys` 的代码。契约要求的是**实现阶段 `data/db.py` 落地后命中 ≥ 1**，届时该条自然转绿。此处刻意不写「期望命中=1」当成现在能过的条件，避免自欺。
+**`命中=0` 且 `exit=1` 是当前的正确结果，不是检查器坏了**：`stockgroup/` 只有 `.gitkeep`，仓库里还没有任何真实执行 `PRAGMA foreign_keys` 的代码。契约要求的是**实现阶段 `stockgroup/data/db.py` 落地后命中 ≥ 1**，届时该条自然转绿。此处刻意不写「期望命中=1」当成现在能过的条件，避免自欺。
+
+**路径已修正（2026-12-05 09:59）**：原检查器只扫仓库根 `data/migrations`，而方案把迁移脚本放在**包内** `stockgroup/data/migrations`，两者不是同一目录——那样即使实现写对了，D-09 也永远看不到脚本、永远 `命中=0`。已改为默认扫包内路径并兼容根路径（`MIGRATIONS_DIR="stockgroup/data/migrations"`、`MIGRATIONS_DIR_FALLBACK="data/migrations"`）。用 `--root` 指向构造样本双向验证过：
+- 违规样本（2 个字段无注释）→ `999_反例.sql:5 demo 字段行缺注释: code TEXT NOT NULL,`、`:8 created_at ...`，`SQL 注释缺项=2`，`exit=1`；
+- 合规样本（字段全注释 + `PRAGMA foreign_keys = ON`）→ `PRAGMA foreign_keys 命中于: stockgroup\data\db.py`、`SQL 注释缺项=0 命中=1 WAL 残留=0`，`exit=0`。
 
 **② 的假阳性已修正，这条也要记住**：最初版本按「文件文本包含该串」计数，结果**检查器自己的 docstring 里提到 `PRAGMA foreign_keys`，被算成 1 次命中**，在仓库里没有任何真实实现时就报「命中=1」——这正是需求文档 §8 说的「反完美结果」陷阱：数字恰好达标，其实是自我复制。修正为：跳过注释行、排除文件名以 `check_` 开头的检查器自身，并打印命中文件路径供人工核对。
 
@@ -351,10 +356,10 @@ exit=0
 
 ```bash
 # 1. 规范三大命令（不需 vendor）
-<python> tools/check_docstrings.py tools   # D-07 → 缺 docstring 的函数数=0
-<python> tools/check_py_lint.py tools      # D-08 → 问题数=0
-<python> tools/check_sql.py                # D-09 → 注释缺项=0 / foreign_keys 命中>=1 / WAL 残留=0
-                                           #        （实现阶段才可能命中>=1；当前 0 是如实结果）
+<python> tools/check_docstrings.py tools stockgroup   # D-07 → 缺 docstring 的函数数=0
+<python> tools/check_py_lint.py tools stockgroup      # D-08 → 问题数=0
+<python> tools/check_sql.py                           # D-09 → 注释缺项=0 / foreign_keys 命中>=1 / WAL 残留=0
+                                                      #        （实现阶段才可能命中>=1；当前 0 是如实结果）
 
 # 2. 变量注释补充检查
 <python> tools/check_field_comments.py  # D-01-EXT → 缺注释的 dataclass 字段数=0
@@ -368,9 +373,13 @@ PYTHONPATH=./vendor <python> -m mypy stockgroup tools
 PYTHONPATH=./vendor <python> -m pytest tests -q   # → 87 passed
 ```
 
+**扫描范围必须同时给 `tools` 与 `stockgroup`**：只给 `tools` 时新增的实现代码不进入检查，D-07/D-08 会显示「共检查 4 个文件」而实际漏检。
+
 **四条都过 = 符合规范 v1.1**。任一条不过，方案不得进入实现阶段。
 
-**已实测到的当前状态（2026-12-04 22:09）**：第 1 条 D-07/D-08 双绿（`缺 docstring=0` / `问题数=0`），D-09 如实为 `命中=0 exit=1`（`stockgroup/` 未实现，见 §四说明）；第 3 条在 `tools/` 上双绿（`All checks passed! ruff_exit=0` / `Success: no issues found in 4 source files mypy_exit=0`）；第 2、4 条未实现（`check_field_comments.py` 与 `tests/` 都还没有）。
+**已实测到的当前状态（2026-12-05 09:59 复跑）**：第 1 条 D-07/D-08 双绿（`D-07 共检查 4 个文件 / 缺 docstring 的函数数=0`、`D-08 共检查 4 个文件 / 问题数=0`），D-09 如实为 `SQL 注释缺项=0 PRAGMA foreign_keys 命中=0 WAL 残留=0 exit=1`（`stockgroup/` 与 `stockgroup/data/migrations/` 目前只有 `.gitkeep`，不假装通过；路径已修正为扫包内目录，见 §四）；第 3 条在 `tools/` 上双绿（`ruff check stockgroup tools` → `All checks passed!, ruff_exit=0`；`mypy stockgroup tools` → `There are no .py[i] files in directory 'stockgroup'`，即只检到 `tools/` 的 4 个文件，`mypy tools` → `Success: no issues found in 4 source files`）；第 2、4 条未实现（`check_field_comments.py` 与 `tests/` 都还没有）。
+
+**扫描范围注意**：`stockgroup/` 现在只有 `.gitkeep`，所以 D-07/D-08 的实际检查范围是 `tools/` 的 4 个文件。骨架里一旦写入 `.py`，命令必须带上 `stockgroup`：`<python> tools/check_docstrings.py tools stockgroup`、`<python> tools/check_py_lint.py tools stockgroup`。只跑 `tools` 会让新增实现代码逃过检查。
 
 ---
 
