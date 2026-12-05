@@ -391,6 +391,8 @@ PYTHONPATH=./vendor <python> -m pytest tests -q   # → 87 passed
 
 **扫描范围必须同时给 `tools` 与 `stockgroup`**：只给 `tools` 时新增的实现代码不进入检查，D-07/D-08 会显示「共检查 4 个文件」而实际漏检。
 
+**`<python>` 必须是 3.12 运行时**：`D:\deepseek\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`。系统 `python` 是 3.15.2，而 `vendor/` 里全是 cp312 轮子，实测会报 `No module named ruff` 与 `ModuleNotFoundError: No module named 'librt.internal'. … found for a different Python version (internal.cp312-win_amd64.pyd)`；换成 3.12 后两条同样命令分别为 `All checks passed!` 与 `Success: no issues found in 4 source files`。**ruff 走 `vendor/bin/ruff.exe` 独立 exe，mypy/pytest 必须由 3.12 驱动。**这是解释器版本问题，不是代码问题，别重装 vendor。
+
 **四条都过 = 符合规范 v1.1**。任一条不过，方案不得进入实现阶段。
 
 **已实测到的当前状态（2026-12-05 09:59 复跑）**：第 1 条 D-07/D-08 双绿（`D-07 共检查 4 个文件 / 缺 docstring 的函数数=0`、`D-08 共检查 4 个文件 / 问题数=0`），D-09 如实为 `SQL 注释缺项=0 PRAGMA foreign_keys 命中=0 WAL 残留=0 exit=1`（`stockgroup/` 与 `stockgroup/data/migrations/` 目前只有 `.gitkeep`，不假装通过；路径已修正为扫包内目录，见 §四）；第 3 条在 `tools/` 上双绿（`ruff check stockgroup tools` → `All checks passed!, ruff_exit=0`；`mypy stockgroup tools` → `There are no .py[i] files in directory 'stockgroup'`，即只检到 `tools/` 的 4 个文件，`mypy tools` → `Success: no issues found in 4 source files`）；第 2、4 条未实现（`check_field_comments.py` 与 `tests/` 都还没有）。

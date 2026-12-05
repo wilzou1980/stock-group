@@ -175,7 +175,7 @@ python -m stockgroup report --date 2026-12-04
 ## 六、口径对比（跨日必做）
 
 ```bash
-python -m stockgroup caliber-diff 2026-12-03 2026-12-04
+python -m stockgroup caliber-diff <d1> <d2>
 ```
 
 **期望输出（两日口径一致，逐项可比）**：
@@ -206,7 +206,7 @@ caliber 20261203 vs 20261204: DIFFERENT
   changed (effective 2026-12-04): snapshot_price_cols  tencent_all -> wind_first_5cols_tencent_rest
   scope: 快照价格列(last/prev_close/open/high/low) 与 amount/turnover_rate/vol_ratio/float_mv/pb 不同源
   comparable: NO（仅限价格列与量能列）
-  A档: 14 -> 8（筛选结论仍可比，但简报第六节必须并列标注「快照已换源」）
+  tier_summary: 从当日 meta 读（形如 A=<meta 值> B=<meta 值> C=<meta 值> D=<meta 值>；筛选结论仍可比，但简报第六节必须并列标注「快照已换源」）
 exit=2
 ```
 
@@ -217,6 +217,25 @@ exit=2
 ---
 
 ## 七、跑测试
+
+> **运行前提（必须遵守，否则会误判成自己的代码有问题）**
+>
+> 本节所有命令里的 `<python>` **必须是 3.12 运行时**：
+>
+> ```bash
+> <python> = D:\deepseek\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe
+> ```
+>
+> **系统 `python` 是 3.15.2，跑不了 `vendor/` 里的工具**——vendor 里的轮子全是 **cp312**。实测（2026-12-05）：
+>
+> | 用系统 python 3.15.2 跑 | 真实报错 |
+> |---|---|
+> | `python -m ruff --version` | `No module named ruff` |
+> | `PYTHONPATH=./vendor python -m mypy tools` | `ModuleNotFoundError: No module named 'librt.internal'. Although a module with this name was found for a different Python version (internal.cp312-win_amd64.pyd)` |
+>
+> 改用 3.12 运行时后同样两条命令：`All checks passed!` / `Success: no issues found in 4 source files`。
+> **ruff 不经过 python**，直接调可执行文件 `./vendor/bin/ruff.exe`（也可用系统 python 调它，因为是个独立 exe）；**mypy 只能由 3.12 运行时驱动**。pytest 同理必须 3.12。
+> 这不是代码问题、不是 vendor 没装全，是 Python 版本不匹配；别去重装 vendor，换 `<python>` 即可。
 
 **第一步：装开发工具到 `vendor/`（只需一次，换机重做）**
 
@@ -410,7 +429,7 @@ latest 一致: 4/4
 按顺序全绿才算跑通：
 
 - [ ] `powershell -NoProfile -ExecutionPolicy Bypass -File .specify/scripts/powershell/setup-plan.ps1 -Json` 输出 `"BRANCH":"main"`、`"FEATURE_DIR":"...\\specs\\001-stockgroup-pipeline"`、`"GATE":"pass"`、**退出码 0**。若输出 `"GATE":"blocked"` 且退出码 2，说明 `spec.md` 不存在——这是门禁拦人，**不是脚本坏了**；补 `spec.md`，或在明确记录「本次规划基于外部需求文档」的前提下加 `-AllowMissingSpec` 显式放行（放行后 `WARNINGS` 会多一条「门禁已显式放行」，报告须转述）
-- [ ] `python -c "import sqlite3; print(sqlite3.sqlite_version)"` 输出 `3.53.1`
+- [ ] `<python> -c "import sqlite3; print(sqlite3.sqlite_version)"` 输出 `3.53.1`（**必须用 3.12 运行时**；系统 python 3.15.2 会输出 `3.53.4`，不是同一个解释器）
 - [ ] `<python> tools/vendor_bootstrap.py` 输出 `vendor 已解压 12 个包，验证通过 3/3` + `vendor: pytest 版本 pytest 9.2.0` + `vendor: ruff 版本 ruff 0.17.6` + `vendor: mypy 版本 mypy 2.4.1 (compiled: yes)`
 - [ ] `./vendor/bin/ruff.exe check stockgroup tools` 输出 `All checks passed!`
 - [ ] `PYTHONPATH=./vendor <python> -m mypy stockgroup tools` 输出 `Success: no issues found`
@@ -422,7 +441,8 @@ latest 一致: 4/4
 - [ ] `trader --name right --date 2026-12-04` 输出 `200000.00`
 - [ ] `screen --date 2026-12-04` 输出 `A=8 B=39 C=40 D=4336 sum=4423`
 - [ ] `report --date 2026-12-04` 四份文件齐全且 `latest 一致: 4/4`
-- [ ] `caliber-diff 2026-12-03 2026-12-04` 输出 `comparable: YES`
+- [ ] `caliber-diff 2026-12-03 2026-12-04` 输出 `items_compared=6 changed=1`（`snapshot_price_cols`）与 `NOT COMPARABLE — 仅限价格列与量能列`，**退出码 2**（这两天恰在换源当日，不是 `comparable: YES`；契约见 `contracts/cli-contracts.md` §7 必测用例）
+- [ ] `caliber-diff 2026-12-04 2026-12-04` 输出 `IDENTICAL` 且 `comparable: YES`、退出码 0（同一天才该是 YES）
 - [ ] `PYTHONPATH=./vendor <python> -m pytest tests -q` 输出 `87 passed`
 - [ ] `<python> tools/check_docstrings.py tools stockgroup` 输出 `D-07 缺 docstring 的函数数=0`（当前 `stockgroup/` 无 `.py`，实际只检到 4 个文件）
 - [ ] `<python> tools/check_py_lint.py tools stockgroup` 输出 `D-08 问题数=0`
@@ -444,6 +464,8 @@ latest 一致: 4/4
 | `ModuleNotFoundError: No module named 'pytest'` | 没跑 `tools/vendor_bootstrap.py`，或没设 `PYTHONPATH=./vendor` | 先跑引导脚本；vendor 是目录不是安装，每条命令都要带 `PYTHONPATH` |
 | `ModuleNotFoundError: No module named 'pygments'` | vendor 里只解了 pytest 本体，漏了依赖 | 12 个包缺一不可，见 `research.md` R-04 的闭包表 |
 | `ModuleNotFoundError: No module named 'librt'` | mypy 2.4.1 的依赖没装 | 同上，mypy 还要 `typing_extensions`/`mypy_extensions`/`pathspec`/`librt`/`ast_serialize` |
+| `ModuleNotFoundError: No module named 'librt.internal'. … found for a different Python version (internal.cp312-win_amd64.pyd)` | **用错了 python**：拿系统 3.15.2 驱动 cp312 的轮子 | 换 3.12 运行时 `D:\deepseek\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`；不是代码问题，别重装 vendor |
+| `No module named ruff` | 同上，用 `python -m ruff` 且解释器是 3.15.2 | ruff 是独立 exe，直接 `./vendor/bin/ruff.exe check …` |
 | `PermissionError: [WinError 5]`（跑 `python -m venv` 时） | 本机 TEMP 目录权限问题，`ensurepip` 无法清理临时目录 | **不要建 venv**，直接用 DSH 运行时 python 3.12.14 + `PYTHONPATH` |
 | `ERROR: Could not find a version that satisfies the requirement X (from versions: none)` | 本机 pip 走不通（PyPI 证书握手超时） | 不要反复试 pip；用 `tools/vendor_bootstrap.py`（urllib 直连清华源） |
 
@@ -451,7 +473,7 @@ latest 一致: 4/4
 
 ## 十一、尚未定案（跑之前需用户拍板）
 
-方案里已列 `plan.md` Q-01/Q-03/Q-05/Q-06/Q-07/Q-22/Q-25、`research.md` Q-01/Q-03/Q-05~Q-10/Q-19/Q-20/Q-22、`data-model.md` Q-11~Q-13/Q-19/Q-20/Q-25、`contracts/` Q-11~Q-20/Q-23/Q-24/Q-26。**已拍板的不再列**：Q-02（技术栈，用户 12-04 解除）、Q-04（历史全量迁移，用户 12-05 拍板）、Q-21（体积与耗时翻倍，用户 12-05 接受）、**Q-05/Q-06/Q-07/Q-08/Q-09/Q-22/Q-25（用户 2026-12-05 七条拍板，依据 `docs/决策/拍板记录_20261205_需求待确认项.md`）**。
+方案里仍未决的：`research.md` Q-10/Q-16/Q-19/Q-20/Q-26、`data-model.md` Q-11~Q-13、`contracts/` Q-11~Q-20/Q-23/Q-24/Q-26、`spec.md` Q-27~Q-31。**已拍板或已解除的不再列**：Q-01（`.specify` 已补齐）、Q-02（技术栈，用户 12-04 解除）、Q-03（代码目录与 git 归属，开发经理 12-05 拍板）、Q-04（历史全量迁移，用户 12-05 拍板）、Q-21（体积与耗时翻倍，用户 12-05 接受）、**Q-05/Q-06/Q-07/Q-08/Q-09/Q-22/Q-25（用户 2026-12-05 七条拍板，依据 `docs/决策/拍板记录_20261205_需求待确认项.md`）**。
 
 其中**会直接影响跑通的**一条：
 
