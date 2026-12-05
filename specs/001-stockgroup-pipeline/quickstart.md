@@ -33,16 +33,19 @@ python -m stockgroup init --db data\stockgroup.db
 **期望输出**：
 
 ```
-init db=data\stockgroup.db schema_version=1 tables=7
+init db=data\stockgroup.db schema_version=1 tables=8
 ```
 
-建 7 张表：`bar` / `account` / `trade` / `ratchet` / `stopcount` / `holding` / `caliber`。
+建 7 张业务表：`bar` / `account` / `trade` / `ratchet` / `stopcount` / `holding` / `caliber`，另有 `schema_version` 1 张，**合计 8 张用户表**（开发经理 2026-12-05 裁定：`tables` 口径 = 数据库内全部用户表，含 `schema_version`）。
+
+> `tables` 这个数**不许写字面量**，必须由程序从 `sqlite_master` 数出来（`SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`），再打印（§3.6 判据型数字不许写死）。上面 `tables=8` 是 `init` 跑完后的期望输出，不是代码里的常量。
+
 **幂等**：重复执行输出 `init db=... schema_version=1 (existing, verified)`，不丢数据。
 
 **初始化三个账户**（本金各 20 万）：
 
 ```bash
-python -m stockgroup account init --date 2026-10-19
+python -m stockgroup account init 2026-10-19
 ```
 
 **期望输出**：
@@ -146,20 +149,22 @@ skip_flag: NOT WRITTEN (mail pending)
 
 ```bash
 # 只校验数据层
-python -m stockgroup check --date 2026-12-04
+python -m stockgroup check 2026-12-04
 # 期望：SUMMARY as_of=20261204 rows=4423 mismatch=0 gaps=4 FAIL=0
 
 # 只跑某一位交易员
-python -m stockgroup trader --name rightlong --date 2026-12-04
+python -m stockgroup trader rightlong 2026-12-04
 # 期望：rightlong total_asset=205173.27 cash=9265.27 mv=195908.00 pnl=+5173.27 (+2.5866%)
 
 # 只跑筛选
-python -m stockgroup screen --date 2026-12-04
+python -m stockgroup screen 2026-12-04
 # 期望：screen date=20261204 pool=4423 A=8 B=39 C=40 D=4336 sum=4423 caliber=wind+east
 
 # 只出报告（不写 skip）
-python -m stockgroup report --date 2026-12-04
+python -m stockgroup report 2026-12-04
 ```
+
+> **命令形态以 `contracts/cli-contracts.md` 为准：位置参数，不做选项式兼容**（开发经理 2026-12-05 裁定）。日期一律作位置参数传，`--date` / `--name` 两种写法都不存在。
 
 **三位交易员的 12-04 黄金值**（用于回归）：
 
@@ -367,7 +372,7 @@ exit=1
 
 ```bash
 # 对
-python -m stockgroup check --date 2026-12-04     # 内部转成 20261204 再调脚本
+python -m stockgroup check 2026-12-04     # 内部转成 20261204 再调脚本
 # 错（会级联出假 FAIL）
 python 数据整理员\data\check_daily.py 2026-12-04
 ```
@@ -407,8 +412,10 @@ if not password:
 每份产出必须自报「字节数 + 行数 + md5」，且与 `_latest` 副本一致。
 
 ```bash
-python -m stockgroup report --date 2026-12-04 --self-check
+python -m stockgroup report 2026-12-04
 ```
+
+> 自证（`self-check`）**不是开关**，`report` 每次都做：`contracts/cli-contracts.md:189` 的命令签名只有 `report <YYYY-MM-DD> [--send-mail]`，没有 `--self-check`，且 `:202` 的默认期望输出里就带 `[report] self-check: team-balance=OK funnel=OK copies-md5=OK`。故此处不再传任何修饰符。
 
 **期望输出**：
 
@@ -433,14 +440,14 @@ latest 一致: 4/4
 - [ ] `<python> tools/vendor_bootstrap.py` 输出 `vendor 已解压 12 个包，验证通过 3/3` + `vendor: pytest 版本 pytest 9.2.0` + `vendor: ruff 版本 ruff 0.17.6` + `vendor: mypy 版本 mypy 2.4.1 (compiled: yes)`
 - [ ] `./vendor/bin/ruff.exe check stockgroup tools` 输出 `All checks passed!`
 - [ ] `PYTHONPATH=./vendor <python> -m mypy stockgroup tools` 输出 `Success: no issues found`
-- [ ] `init` 输出 `tables=8`（七张业务表 + `schema_version`）且 `PRAGMA foreign_keys` 生效
+- [ ] `init` 输出 `tables=8`（七张业务表 + `schema_version`，数值由 `sqlite_master` 数出，非字面量）且 `PRAGMA foreign_keys` 生效
 - [ ] `ingest --all` 输出 `bad=0`、`rows=2906532`、`elapsed<180s`、`db≈409MB`（最终版实测 82.67 s / 409.2 MB）；`WHERE kind='daily'` 计数 = 2,899,492
-- [ ] `check --date 2026-12-04` 输出 `mismatch=0 FAIL=0`
-- [ ] `trader --name rightlong --date 2026-12-04` 输出 `205173.27`
-- [ ] `trader --name leftlong --date 2026-12-04` 输出 `179620.75`
-- [ ] `trader --name right --date 2026-12-04` 输出 `200000.00`
-- [ ] `screen --date 2026-12-04` 输出 `A=8 B=39 C=40 D=4336 sum=4423`
-- [ ] `report --date 2026-12-04` 四份文件齐全且 `latest 一致: 4/4`
+- [ ] `check 2026-12-04` 输出 `mismatch=0 FAIL=0`
+- [ ] `trader rightlong 2026-12-04` 输出 `205173.27`
+- [ ] `trader leftlong 2026-12-04` 输出 `179620.75`
+- [ ] `trader right 2026-12-04` 输出 `200000.00`
+- [ ] `screen 2026-12-04` 输出 `A=8 B=39 C=40 D=4336 sum=4423`
+- [ ] `report 2026-12-04` 四份文件齐全且 `latest 一致: 4/4`
 - [ ] `caliber-diff 2026-12-03 2026-12-04` 输出 `items_compared=6 changed=1`（`snapshot_price_cols`）与 `NOT COMPARABLE — 仅限价格列与量能列`，**退出码 2**（这两天恰在换源当日，不是 `comparable: YES`；契约见 `contracts/cli-contracts.md` §7 必测用例）
 - [ ] `caliber-diff 2026-12-04 2026-12-04` 输出 `IDENTICAL` 且 `comparable: YES`、退出码 0（同一天才该是 YES）
 - [ ] `PYTHONPATH=./vendor <python> -m pytest tests -q` 输出 `87 passed`
