@@ -1,0 +1,388 @@
+# 编码规范 v1.1 符合性契约
+
+**规范源**：`docs//规范/代码编写规范_20261204.md`（705 行，**v1.1**，mtime 2026-12-04 21:18:51）
+**适用范围**：`stockgroup/`、`tests/`、`tools/`、`data/migrations/` 全部文件
+**性质**：这是**验收契约**，不是建议。每条给「规范原文位置 → 本方案落点 → 可执行判据」三段，判据必须是能跑的命令。
+
+---
+
+## 一、为什么单独立一份
+
+规范 v1.1 的验收命令 D-01 ~ D-09 里，**D-07 / D-08 / D-09 三条是 Python 与 SQLite 专用**（v1.1 新增），而 D-01/D-02 是 Java 专用（本项目不适用）。这意味着：
+
+- 如果只写「本方案遵守规范」，评审无法验证；
+- 如果散在各文档里，评审要翻 7 份文件才知道一条规则落在哪。
+
+所以这份文件做一件事：**把规范里每一条对 Python/SQLite 有效的规则，逐条映射到本方案的某个文件、某个函数、某条命令**。
+
+**已失效的旧冲突**：规范 v1.0（427 行）第 6 行技术栈基线只写 `Java 17 + Spring Boot 3 + PostgreSQL 16`，与需求「Python + SQLite」直接冲突。**v1.1 已加入 `SQLite（嵌入式/本地库）` 与 `Python 3.11+`**，冲突解除（用户 m00323 原话：「已更新编码规范，本方案采用 SQLite 和 Python」）。原 Q-02 关闭。
+
+---
+
+## 二、四条铁律（规范 L12-20）
+
+| 条款 | 原文要点 | 本方案落点 | 可执行判据 |
+|---|---|---|---|
+| **R-01** 不留未注释变量 | 类字段、常量、枚举项、配置项、DTO 字段全部必须注释（规范 L324-327） | 全部 `dataclass` 字段、`config.py` 常量、`line_type`/`op_type` 枚举值、SQL 列注释 | 见 D-01-EXT（下方 §三）与 D-09（SQL 列注释） |
+| **R-02** 不留无功能说明的函数 | 每个 `def` 五项：功能/参数/返回/异常/副作用（规范 L239-300） | `stockgroup/` 下每个模块每个 `def` | **D-07** `缺 docstring 的函数数=0` |
+| **R-03** 注释一律简体中文 | 禁英文 docstring / 英文行内注释 | 全部 docstring 与 `--` / `#` 注释中文 | **D-08** 第 ① 项 `英文 docstring 问题数=0` |
+| **R-04** 命名一律英文禁拼音 | 表名/字段/变量/函数/类全英文；禁拼音 | `bar/account/trade/ratchet/stopcount/holding/caliber`；`code/trade_date/peak_close_cents` | 人工评审 + `tools/check_naming.py`（禁拼音词典：`maigu/zhangting/dieting/xiadan` 等） |
+
+**⚠️ 一处必须注意的豁免**：规范 L195-207 明写「Python 用模块级 docstring 而非 `#` 注释」，同时 L207 写「**禁止在 docstring 里写 `@author`/`@since`**（PEP 257 不认这两个标签），作者与日期写进版本库提交记录」。所以本方案**所有模块 docstring 都不带 `@author`/`@since`**，改为文件头注释写「创建/更新时间」。这点与 D-02（Java 的 Javadoc 计数）不同，不要照搬。
+
+---
+
+## 三、逐条映射表
+
+### 3.1 Python 命名（规范 L135-154）
+
+| 规范要求 | 本方案实例 | 判据 |
+|---|---|---|
+| 模块全小写蛇形 | `csvio.py`、`money.py`、`rightlong.py` | `find stockgroup -name "*.py" \| grep -vE "^[a-z0-9_]+\.py$"` 空 |
+| 类大驼峰 | `TraderBase`、`GateFailure`、`BarRow` | `grep -rnE "^class [a-z]"` 空 |
+| 异常类大驼峰 + `Error`/`Exception` 后缀 | `StockgroupError`（基类）、`GateFailure`、`MigrationError`、`ContractViolationError` | `errors.py` 内所有类名匹配 `(Error\|Exception)$` |
+| 函数全小写蛇形、动词开头 | `yuan_to_cents`、`scan_candidates`、`should_exit`、`apply_stops` | `grep -rnE "^def [A-Z]"` 空 |
+| 变量小写蛇形 | `peak_close_cents`、`below_days` | 人工评审 |
+| 常量全大写蛇形 | `CENTS_PER_YUAN`、`BREAK_DAYS`、`MIN_GAP` | `grep -rnE "^[A-Z_]+ = "` 全大写 |
+| 私有单下划线 | `_connect_once`、`_normalize_date` | — |
+| 类型别名大驼峰 + `TypeAlias` | `CentsAmount: TypeAlias = int` | — |
+| 测试函数 `test_` + 蛇形描述被测行为 | `test_atr14_uses_wilder_seed`、`test_ratchet_never_moves_down` | **D-08 附带**：`grep -rnE "^def test_[a-z0-9_]+" tests/` 全命中 |
+| 布尔 `is_`/`has_`/`can_` 前缀 | `is_suspended`、`is_deleted`、`has_wind_20d`、`can_sell` | 人工评审 |
+
+**⚠️ 命名长度硬约束**（规范 L28-34）：**变量名 3–30 字符，类名 3–40 字符**。本方案有两处踩线，必须留意：
+
+| 名字 | 长度 | 状态 |
+|---|---:|---|
+| `id` | 2 | **规范允许的例外清单含 `id`**（L28 原文列了 `id/url/http/api/dto/json/sql/ip`） |
+| `qty` | 3 | 恰好 3，合规 |
+| `vol` | 3 | 恰好 3，合规 |
+| `bar` | 3 | 恰好 3，合规 |
+| `d1_tx` / `d5_tx` | 5 | 是**外部 CSV 列名**，不是我们命名的变量；按原样保留 |
+| `st` | 2 | **外部 CSV 列名**，保留；但我们的代码里读它时赋给 `is_st` |
+| `pe_pct_5y` | 10 | 外部列名，保留 |
+
+**`pct_watchlist` / `moneyflow` 等外部列名不重命名**：规范 R-04 要求英文命名，这些本来就是英文；重命名会破坏与磁盘 16 个数据集的契约。契约文件 `csv-contracts.md` 已逐字锁定列名，**改列名等于改数据源**。
+
+### 3.2 SQLite 命名与字段（规范 L115-133）
+
+| 规范要求 | 本方案落点 | 判据 |
+|---|---|---|
+| 表名小写蛇形**单数**、禁 `tbl_`/`t_` 前缀 | `bar` `account` `trade` `ratchet` `stopcount` `holding` `caliber` `schema_version` | `grep -rnE "CREATE TABLE (tbl_\|t_)"` 空 |
+| 字段小写蛇形 | 全部 | — |
+| 主键必须显式 `INTEGER PRIMARY KEY` 或 `TEXT PRIMARY KEY` | 七张表全部显式声明（见 `data-model.md` §2.1~2.7） | `grep -c "PRIMARY KEY"` 与表数一致 |
+| 布尔存 `INTEGER` 0/1 且 `is_` 前缀 | `is_suspended`（外部列）、`is_deleted`（本方案新增的软删标记，当前无表使用） | — |
+| 时间存 `TEXT` 固定 `YYYY-MM-DD HH:MM:SS`（UTC），字段 `_at` 后缀 | `created_at`、`updated_at` | **D-09 附带** `grep -rnE "_at +(TEXT\|INTEGER)"` 全为 TEXT |
+| 金额存 `INTEGER`（分），字段带 `_cents` | `principal_cents`、`cash_cents`、`open_cents` 等 | **`grep -rnE "(amount\|price\|cost\|net\|fee\|tax\|cash\|principal)\w* +(REAL\|FLOAT\|DOUBLE)"` 必须为空** |
+| 索引显式命名 `idx_<表>_<字段>` | `idx_bar_trade_date`、`idx_trade_account_id_trade_date`、`idx_trade_code_trade_date`、`idx_bar_code_trade_date`（唯一） | `grep -rn "CREATE INDEX"` 全部匹配 `idx_` |
+| 唯一约束 `uk_<表>_<字段>` | `uk_bar_code_trade_date`、`uk_ratchet_code_account_id`、`uk_holding_code_account_id`、`uk_stopcount_code_account_id_line_type`、`uk_caliber_effective_date_item` | 同上，全部 `uk_` 前缀 |
+| 必备字段 `id` / `created_at` / `updated_at` | 七张业务表全有 | `grep -c "created_at"` ≥ 7 |
+| 软删除表加 `is_deleted INTEGER NOT NULL DEFAULT 0` | **本方案无软删表**（流水只追加、持仓靠成交推导），故不设该列 | 无需 |
+
+**一个必须解释的偏差**：规范 L132 要求「必备字段 `id`、`created_at`、`updated_at`」，我给了全部七张表。但 `ratchet` 的业务主键是 `(code, account_id)`，加自增 `id` 后必须同时建 `uk_ratchet_code_account_id` 才能保住「一个账户一只票一条棘轮」，否则 UPSERT 会插重复行。这条在 `data-model.md` §2.4 已写明，**评审时要看那个唯一索引在不在**。
+
+### 3.3 Python 硬规则（规范 L510-523）
+
+| # | 规范要求 | 本方案落点 | 判据 |
+|---:|---|---|---|
+| ① | 所有参数与返回值必须有类型标注，复杂结构用 `TypedDict`/`dataclass` | 全 `stockgroup/` | `mypy`（vendor）基线；`grep -rnE "^def \w+\([^)]*\) *:"`（无 `->`）应为空 |
+| ② | 必须过 `ruff` 与 `mypy` 基线检查 | `vendor/ruff`、`vendor/mypy` | `<python> -m ruff check stockgroup` → `All checks passed!` |
+| ③ | 禁 `except:` 裸捕获与 `except Exception: pass` | — | **D-08 第 ② 项**，用 AST 判定，`问题数=0` |
+| ④ | 禁可变对象作默认参数 | — | `grep -rnE "def \w+\([^)]*=\s*(\[\]\|\{\})"` 空 |
+| ⑤ | 异常必须自定义继承项目基类 `StockgroupError`，禁 `raise Exception(...)`，异常类必须有 docstring 说明触发条件 | `errors.py` | `grep -rn "raise Exception("` 空；`errors.py` 每个类有 docstring（D-07 覆盖） |
+| ⑥ | 日志用 `logging`，禁 `print()` 出现在业务代码；**脚本工具的最终输出可用 print 但需注释说明这是工具输出而非日志** | `stockgroup/**` 用 `logging`；`tools/**` 用 `print` 且每个 print 上方注释「工具输出，非日志」 | `grep -rn "print(" stockgroup/` 空；`grep -rn "print(" tools/` 每处上方 3 行内有「工具输出」字样 |
+| ⑦ | 路径用 `pathlib.Path`，禁字符串拼 `/`；读写显式 `encoding="utf-8"` | `data/csvio.py`、`config.py` | `grep -rnE "open\(.*'w'\)"` 空（缺 encoding） |
+| ⑧ | `open()` 必须用 `with` | — | `grep -rnE "= *open\("` 空 |
+| ⑨ | 依赖固定版本写 `requirements.txt`（禁 `>=`），禁提交 venv | **本方案运行时零依赖，故不设 `requirements.txt`**；开发工具版本锁定在 `tools/vendor_bootstrap.py` 的常量里（`PYTEST_VERSION = "9.2.0"` 等） | `ls requirements.txt` 不存在（预期）；`grep -n "VERSION = " tools/vendor_bootstrap.py` 全为 `==` 语义的精确版本号 |
+| ⑩ | 禁 `import *`；禁函数内重量级 import 不注释 | — | **D-08 第 ③ 项** `import *` 空 |
+| ⑪ | **金额/涨跌停必须 `decimal.Decimal` 禁 float，禁内置 `round()`** | `data/money.py`、`screener/tier.py` 的涨跌停、`account/ledger.py` 的费用 | `grep -rnE "round\(" stockgroup/` 仅允许出现在带「工具输出格式化」注释处；涨跌停只用 `quantize` |
+| ⑫ | 测试用 `pytest`，文件 `tests/test_<模块名>.py`，函数 `test_<被测行为>`，禁 `pytest.skip` 掉失败用例 | 见 `quickstart.md` §七 | `PYTHONPATH=./vendor <python> -m pytest tests -q` → `87 passed`；`grep -rn "pytest.skip" tests/` 空 |
+
+### 3.4 SQLite 硬规则（规范 L499-508）
+
+| # | 规范要求 | 本方案落点 | 判据 |
+|---:|---|---|---|
+| ① | 每连接必须 `PRAGMA foreign_keys = ON;` 并注释原因 | `data/db.py` 的 `connect()` **唯一入口** | **D-09 第 ② 项** `grep -rn "PRAGMA foreign_keys"` 至少命中 1 处 |
+| ② | 写事务用 `BEGIN IMMEDIATE` 不用默认 `BEGIN`，连接设 `timeout`（建议 5000ms） | `data/db.py`、`data/ingest.py`、`data/migrations/run.py` | `grep -rn "BEGIN IMMEDIATE"` ≥ 3；`grep -rn "timeout=5000"` ≥ 1 |
+| ③ | 多读单写必须 `PRAGMA journal_mode = WAL;` 并注释为何不选 DELETE；**WAL 文件不得提交版本库** | `data/db.py` 设 WAL；`.gitignore` 加 `data/*.db-wal`、`data/*.db-shm` | **D-09 第 ③ 项** `find . -name "*-wal" -o -name "*-shm"` 期望无（仅指仓库内，`data/` 已被忽略） |
+| ④ | 禁拼接 SQL，只参数化 `?`/`:name` | 全 `data/store.py`、`account/` | `grep -rnE "execute\(f\""` 空；`grep -rnE "execute\(.*%s"` 空 |
+| ⑤ | 每个 DDL/DML 必须带中文注释；迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号 | `data/migrations/001_建行情表.sql` ~ `004_建口径表.sql` | **D-09 第 ① 项**：CREATE TABLE 字段行上一行必须 `--` 注释 |
+| ⑥ | 金额只整数分、时间只 TEXT UTC | 见 §3.2 | 同上 |
+| ⑦ | 批量写入必须包在单个事务并注释预期条数，禁逐条 execute 十万级 | `data/ingest.py` 单事务，注释「预期 2,906,532 行（daily 2,899,492 + etf 3,200 + index 3,840）」 | 代码评审 + `bench` 实测 82.67 s（禁逐条的理由：290 万行逐条 execute 会到 20 分钟以上） |
+| ⑧ | `sqlite3` 命令行不得改生产数据，只读查询，结构变更走迁移脚本 | 本方案**不使用 sqlite3 命令行**做任何写入；所有结构变更走 `data/migrations/` | 代码评审 |
+
+### 3.5 长度上限（规范 L493-497）
+
+规范给的是「单方法 ≤60 行、嵌套 ≤3 层、Java 类 ≤500 行、Vue ≤400 行」，**未给 Python 文件行数上限**。本方案自定两条并说明来源：
+
+| 约束 | 本方案取值 | 依据 |
+|---|---|---|
+| 单函数 ≤60 行 | 沿用 | 规范 L493 |
+| 嵌套 ≤3 层 | 沿用 | 规范 L493 |
+| Python 单文件 ≤600 行 | 本方案自定（**待确认 Q-23**） | 参照 Java 类 ≤500 行放大 20%；现有 `check_daily.py` 489 行拆成 `contracts.py` + `check.py` 后必须两文件都在 600 行内 |
+| 单类 ≤500 行 | 沿用 | `TraderBase` 是唯一可能超的类，见下 |
+
+**`TraderBase` 行数风险（必须提前管）**：基类要装「止损甲乙丙 + 费用 + T+1 + 禁买期 + 仓位 + 报账四等式」，按现有 `acct_20261204.py` 的密度估算约 380~450 行。若超 500 行，**拆成 `traders/base.py`（方法契约与状态机）+ `traders/rules.py`（纯计算：费用、ATR、5% 线、防线取 max）**，基类只保留「调 rules + 落库」。这个拆分方案现在写清楚，是为了避免实现时「为了不超行数把逻辑塞进插件」——那会直接破坏「共享基类」这条硬要求。
+
+---
+
+## 四、验收命令（已实现，附真实输出）
+
+规范第 4 节的 D-07/D-08/D-09 三条是 Python/SQLite 专用。本方案已把它们落成三个真实脚本，**全部只用标准库**（`ast`、`pathlib`、`sys`），因此**不需要 vendor**，任何环境都能跑。
+
+三个脚本位于 `tools/`，实测行数：`check_docstrings.py` 142 行、`check_py_lint.py` 289 行、`check_sql.py` 287 行（另加 `vendor_bootstrap.py` 528 行，共 4 个被检查文件）。
+
+统一用 DSH 运行时 python 执行（`D:\deepseek\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`，3.12.14 / sqlite3 3.53.1）。
+
+### D-07 缺 docstring 的函数数=0
+
+命令：
+
+```bash
+<python> tools/check_docstrings.py tools
+```
+
+**真实输出（2026-12-04 22:09 实测，第四轮修复后）**：
+
+```
+D-07 共检查 4 个文件
+D-07 缺 docstring 的函数数=0
+exit=0
+```
+
+**为什么必须用 AST 而不是 grep**：规范 L617-649 明确记了教训——grep 版会误伤 `except ValueError as err:`，改成 `grep -E 'except\s*:'` 又漏检换行写法。**docstring 检测同理**：装饰器、多行签名、`async def` 都会让 grep 计数错。所以必须 `ast.walk` + `ast.get_docstring(node) is None`。
+
+### D-08 问题数=0（三项）
+
+命令：
+
+```bash
+<python> tools/check_py_lint.py tools
+```
+
+**真实输出（2026-12-04 22:09 实测，第四轮修复后）**：
+
+```
+D-08 共检查 4 个文件
+D-08 问题数=0
+exit=0
+```
+
+三项判定方式：
+
+| 项 | 检测方式 | 期望 |
+|---|---|---|
+| ① 英文 docstring | AST 取 docstring → **两层判据**（见下方修正说明） | `0` |
+| ② 裸 except / except...pass | **AST**：`ast.ExceptHandler` 且 `type is None`；或 handler body 只有 `ast.Pass` | `0` |
+| ③ 星号导入 | AST：`ast.ImportFrom` 且 `alias.name == "*"` | `0` |
+
+**⚠️ ① 的判据在实测中被证伪并修正，这条必须记住**：
+
+我最初写的判据是「汉字占比 < 30% 判英文」。实测对 `tools/` 跑出 **2 例误报**（`check_docstrings.py:64 is_definition`、`check_py_lint.py:87 is_english_docstring`），两者都是完全合规的中文 docstring。原因：规范 2.4 的正例**本身就要求 `Args:` / `Returns:` / `Raises:` 这些英文小标题**，一段 10 行中文 docstring 里这些英文小标题与参数名占了不少字符，比例判据必然误伤。
+
+修正后的判据是两层，缺一即判英文：
+1. 整段汉字数 ≥ 8；
+2. **摘要行（第一行非空内容）汉字数 ≥ 4**。
+
+摘要行判据是关键——docstring 的摘要行按 PEP 257 必须是一句话说明功能，中文 docstring 的摘要行必然是中文。英文小标题都在正文段，不参与摘要行判定。修正后 `tools/` 三个文件 `问题数=0`。
+
+**这条修正的教训要写进实现纪律**：「按字符比例判中文」在含英文小标题的规范下不成立；判语言要看摘要行，不要看全文比例。
+
+### D-09 SQL 三项
+
+命令：
+
+```bash
+<python> tools/check_sql.py
+# 或用 --root 指定其他仓库根
+<python> tools/check_sql.py --root <路径>
+```
+
+三项判定方式：
+
+| 项 | 检测方式 | 期望 |
+|---|---|---|
+| ① CREATE TABLE 字段行上一行必须是 `--` 注释（或该行带行内 `--` 注释） | 逐行扫 `data/migrations/*.sql`，识别 CREATE TABLE 块内的字段行 | `SQL 注释缺项=0` |
+| ② 真正执行 `PRAGMA foreign_keys` 的地方至少一处 | 扫 `stockgroup/` `tools/` `data/` 的 `.py`，**排除注释行与检查器自身** | `命中>=1` |
+| ③ 无 `*-wal` / `*-shm` 残留 | 递归扫仓库 | `WAL 残留=0` |
+
+**当前真实输出（2026-12-04 21:59 实测，仓库根）**：
+
+```
+D-09 提示：data/migrations 目录不存在，字段注释检查未执行
+D-09 SQL 注释缺项=0  PRAGMA foreign_keys 命中=0  WAL 残留=0
+exit=1
+```
+
+**`命中=0` 且 `exit=1` 是当前的正确结果，不是检查器坏了**：`stockgroup/` 尚未实现（本方案只交付方案与契约），仓库里还没有任何真实执行 `PRAGMA foreign_keys` 的代码。契约要求的是**实现阶段 `data/db.py` 落地后命中 ≥ 1**，届时该条自然转绿。此处刻意不写「期望命中=1」当成现在能过的条件，避免自欺。
+
+**② 的假阳性已修正，这条也要记住**：最初版本按「文件文本包含该串」计数，结果**检查器自己的 docstring 里提到 `PRAGMA foreign_keys`，被算成 1 次命中**，在仓库里没有任何真实实现时就报「命中=1」——这正是需求文档 §8 说的「反完美结果」陷阱：数字恰好达标，其实是自我复制。修正为：跳过注释行、排除文件名以 `check_` 开头的检查器自身，并打印命中文件路径供人工核对。
+
+### 检查器自测（证明它真能抓到问题，而不只是看起来很合规）
+
+只跑出「问题数=0」不能证明检查器有效——可能是判据太松。所以造了故意违规的样本验证。
+
+**样本 A** `sessions/2026-12-04-2059-股票投资组程序化架构方案/bad_sample.py`，含四处违规：
+
+真实输出（2026-12-04 21:58 实测）：
+
+```
+$ <python> tools/check_docstrings.py sessions/.../bad_sample.py
+sessions\...\bad_sample.py:9 missing_docstring
+D-07 共检查 1 个文件
+D-07 缺 docstring 的函数数=1
+exit=1
+
+$ <python> tools/check_py_lint.py sessions/.../bad_sample.py
+sessions\...\bad_sample.py:1 英文docstring <module>
+sessions\...\bad_sample.py:30 裸except
+sessions\...\bad_sample.py:52 except…pass 空吞异常
+sessions\...\bad_sample.py:5 星号导入
+D-08 共检查 1 个文件
+D-08 问题数=4
+exit=1
+```
+
+四处违规全部命中：模块英文 docstring / 缺 docstring 的函数 / 裸 except / except...pass / 星号导入。
+
+**样本 B** `sessions/.../bad_sql/data/migrations/999_反例.sql`，6 个字段行里 3 个无注释、2 个有注释、1 个是主键：
+
+真实输出（2026-12-04 21:59 实测）：
+
+```
+$ <python> tools/check_sql.py --root sessions/.../bad_sql
+999_反例.sql:3 bad_table 字段行缺注释: id INTEGER PRIMARY KEY,
+999_反例.sql:6 bad_table 字段行缺注释: bad_field INTEGER NOT NULL,
+999_反例.sql:9 bad_table 字段行缺注释: third_bad INTEGER
+D-09 SQL 注释缺项=3  PRAGMA foreign_keys 命中=0  WAL 残留=0
+exit=1
+```
+
+精确抓出 3 处缺注释（第 3、6、9 行），放过带注释的第 5、8 行——**说明注释判定不是「一律报错」也不是「一律放过」**。
+
+### D-01-EXT（本方案补充，覆盖 R-01 变量注释）
+
+规范 D-01 是 Java 的 awk 版字段注释检查，Python 无对应项。本方案补一条 `tools/check_field_comments.py`（**尚未实现，实现阶段随 `stockgroup/config.py` 一起交付**）：
+
+```bash
+# 检查 dataclass 每个字段是否带 # 注释（同类字段对齐注释）
+<python> tools/check_field_comments.py
+```
+
+**期望输出**：
+
+```
+D-01-EXT 缺注释的 dataclass 字段数=0
+```
+
+**状态如实标注：D-07/D-08/D-09 已实现并实测；D-01-EXT 只在契约里定义，脚本未写。**
+
+### 附：ruff / mypy 走 vendor 而非 pip（已跑通）
+
+规范 3.2-2 要求 `ruff check` 0 error、要求过 `mypy` 基线；但本机 **pip 与 venv 都不可用**（pip 报 `ERROR: Could not find a version that satisfies the requirement X (from versions: none)`，venv 的 `ensurepip` 报 `PermissionError: [WinError 5]`）。替代路径是 `tools/vendor_bootstrap.py`：用标准库 `urllib.request` 抓 wheel、`zipfile` 解压到 `vendor/`，再靠 `PYTHONPATH` 与 `vendor/bin/` 使用。
+
+**真实输出（2026-12-04 22:0x，清空 `vendor/` 与 `wheels/` 后全量重跑）**：
+
+```
+vendor: iniconfig 2.3.1 OK  (7552 bytes)
+vendor: packaging 26.4 OK  (140049 bytes)
+vendor: pluggy 1.7.0 OK  (27082 bytes)
+vendor: pygments 2.21.0 OK  (1250147 bytes)
+vendor: pytest 9.2.0 OK  (411776 bytes)
+vendor: ruff 0.17.6 OK  (10365847 bytes)
+vendor: typing_extensions 4.16.0 OK  (45571 bytes)
+vendor: mypy_extensions 1.2.0 OK  (5114 bytes)
+vendor: pathspec 1.1.1 OK  (57328 bytes)
+vendor: librt 0.17.0 OK  (139474 bytes)
+vendor: ast_serialize 0.13.1 OK  (1171153 bytes)
+vendor: mypy 2.4.1 OK  (11383067 bytes)
+vendor: 可执行文件已集中 ruff.exe
+vendor: pytest 版本 pytest 9.2.0
+vendor: mypy 版本 mypy 2.4.1 (compiled: yes)
+vendor: ruff 版本 ruff 0.17.6
+vendor 已解压 12 个包，验证通过 3/3
+vendor 就绪；测试需带 PYTHONPATH=./vendor
+ruff 可执行文件: D:\AI文档\软件开发\vendor\bin\ruff.exe
+exit=0
+```
+
+**12 个包缺一不可**，其中五个是踩出来的：
+- `pygments`（1.25 MB）：pytest 9 的 `_pytest/_io/terminalwriter.py:13 import pygments`，缺它报 `ModuleNotFoundError: No module named 'pygments'`；
+- `typing_extensions` / `mypy_extensions` / `pathspec` / `librt` / `ast_serialize`：mypy 2.4.1 的 `METADATA` 里 `Requires-Dist` 列明，缺 `librt` 报 `ModuleNotFoundError: No module named 'librt'`；
+- `ruff.exe` 在 wheel 里的位置是 `ruff-0.17.6.data/scripts/`，`ruff/_find_ruff.py` 只查 `sysconfig` 的 scripts 路径，因此引导脚本必须把它搬到 `vendor/bin/`。
+
+**引导脚本自身踩过五个坑，实现阶段不要重犯**：
+1. 按完整 URL 字符串排序会挑错版本（链接含哈希分片目录 `packages/ab/cd/…`）→ 必须只按版本元组排序；
+2. 验证只看「有输出」会把 traceback 当版本号打印（实测输出过 `vendor: pytest 版本 Traceback (most recent call last):`）→ 必须同时判「退出码 0 + 输出非空 + 不含 `Traceback`」；
+3. `python -m ruff --version` 找不到 exe → 必须搬 `vendor/bin/` 后直接跑 exe；
+4. 按 `py3-none-any` 优先过滤会把 `ast-serialize` 挑成 0.0.1（该包新版是编译扩展），而 mypy 要求 `>=0.12.1` → 平台偏好只能表「兼容性」，版本一律交给版本号排序；
+5. 预发布版会被选中（`typing_extensions 4.16.0rc2` 抽数字得 `(4,16,2)` > 稳定版 `(4,16,0)`）→ 必须先剥 `rc/a/b/dev` 后缀再取数字。
+
+---
+
+## 五、规范第 6 节待拍板的 9 条，与本方案的关系
+
+规范 L686-696 列了 9 条待用户拍板。逐条表态：
+
+| # | 规范待拍板项 | 本方案是否需要它 | 我的取法（非决定） |
+|---:|---|---|---|
+| 1 | Javadoc 作者写 Bot 名还是真人 | **不适用**（无 Java） | — |
+| 2 | 前端是否强制 TS | **不适用**（无前端） | — |
+| 3 | 60/500 行阈值 | 适用单函数 60 行 | 沿用；Python 单文件上限自定 600 行（Q-23） |
+| 4 | 注释覆盖率是否改 1.2 | 部分适用 | 本方案不设注释覆盖率数字，只要求「每个 def 有 docstring」这一绝对条件（D-07） |
+| 5 | 是否引 spotless/eslint | **不适用** | — |
+| 6 | 表名单复数 | 适用 | 全复数语义（`bar` 是集合名，`trade` 是集合名），已统一 |
+| **7** | **Python 是否统一用 `ruff`+`mypy` 作强制门禁（是否允许引入）** | **适用，且是硬前提** | 引入，但走 `vendor/` 不装系统（Q-22）；**已实测可用：ruff 0.17.6 / mypy 2.4.1，12 个包全就绪** |
+| **8** | **SQLite 用在哪一层（决定 3.1 严格程度）** | **适用，关键** | 用作**明细 + 账户主存储**（不只是缓存），故 3.1 全部八条严格执行，含 WAL 与迁移脚本 |
+| 9 | Python 类型标注是否强制 `mypy --strict` | 适用 | 用 `mypy` 默认基线而非 `--strict`（`--strict` 对 `sqlite3.Row` 的 `Any` 返回值会大量误报），**待确认 Q-24** |
+
+**第 8 条要特别说明**：规范把「SQLite 用在哪一层」列为待拍板，是因为它决定 3.1 的严格程度。本方案把 SQLite 用作**主存储**（行情明细 289.9 万行 + 账户/交易/棘轮/计数），不是临时缓存，所以：
+- 必须 WAL（多读单写，`ingest` 写的同时 `trader` 可能读）；
+- 必须迁移脚本（结构会演进，历史数据不能重建）；
+- 必须 `foreign_keys=ON`（`trade.account_id`、`ratchet.account_id` 等外键是真约束，不是装饰）；
+- 金额必须整数分（账户余额要精确对平）。
+
+如果改用「SQLite 只当缓存、随时可删」，上面四条可放宽——但本方案不这么用，因为账户与成交流水**不可重建**（历史成交记录只此一份）。
+
+---
+
+## 六、本契约的验收方式
+
+评审时按顺序跑，全绿才算符合：
+
+```bash
+# 1. 规范三大命令（不需 vendor）
+<python> tools/check_docstrings.py tools   # D-07 → 缺 docstring 的函数数=0
+<python> tools/check_py_lint.py tools      # D-08 → 问题数=0
+<python> tools/check_sql.py                # D-09 → 注释缺项=0 / foreign_keys 命中>=1 / WAL 残留=0
+                                           #        （实现阶段才可能命中>=1；当前 0 是如实结果）
+
+# 2. 变量注释补充检查
+<python> tools/check_field_comments.py  # D-01-EXT → 缺注释的 dataclass 字段数=0
+
+# 3. ruff / mypy 基线（需先 vendor）
+<python> tools/vendor_bootstrap.py
+./vendor/bin/ruff.exe check stockgroup tools
+PYTHONPATH=./vendor <python> -m mypy stockgroup tools
+
+# 4. 测试
+PYTHONPATH=./vendor <python> -m pytest tests -q   # → 87 passed
+```
+
+**四条都过 = 符合规范 v1.1**。任一条不过，方案不得进入实现阶段。
+
+**已实测到的当前状态（2026-12-04 22:09）**：第 1 条 D-07/D-08 双绿（`缺 docstring=0` / `问题数=0`），D-09 如实为 `命中=0 exit=1`（`stockgroup/` 未实现，见 §四说明）；第 3 条在 `tools/` 上双绿（`All checks passed! ruff_exit=0` / `Success: no issues found in 4 source files mypy_exit=0`）；第 2、4 条未实现（`check_field_comments.py` 与 `tests/` 都还没有）。
+
+---
+
+## 七、待确认（本契约引出的新问题）
+
+| ID | 问题 | 影响 |
+|---|---|---|
+| **Q-19** | 日期字段（`trade_date`/`peak_date`/`buy_date`/`effective_date`/`last_date`）是否要加 `_at` 后缀？规范说「时间统一 TEXT 且 `_at` 后缀」，但这些是日期不是时刻 | 改名影响三处字段 + 两个索引名；不改可能被判违规 |
+| **Q-20** | `account.id` 用可读标识 `'rightlong'` 还是 UUID？规范允许 `TEXT PRIMARY KEY` 存 UUID，未禁止业务键 | 改 UUID 后产物文件名 `trader_rightlong_*.json` 与账户失去可读对应 |
+| ~~**Q-21**~~ | ~~`bar` 表合规后体积 193.2→**372.2 MB**、灌库 19.18→**64.67 s**，是否接受？~~ | **已接受**（用户 2026-12-05 原话「体积与灌库耗时翻倍接受，历史数据全量迁移」）。再加上 `kind` 列的最终值：**409.2 MB / 82.67 s** |
+| **Q-22** | vendor 三个工具（pytest/ruff/mypy）算不算「加装依赖」？规范 3.2-2/3.2-12 明文要求，需求文档说「不为跑通加装」 | 若不允许，退回 unittest + 只跑 D-07/D-08/D-09（这三条不需 vendor） |
+| **Q-23** | Python 单文件行数上限取 600 行是否合适？规范只给了 Java 500 / Vue 400，未给 Python | 影响 `check.py` 与 `base.py` 的拆分粒度 |
+| **Q-24** | `mypy` 用默认基线还是 `--strict`？ | `--strict` 对 `sqlite3.Row` 的 `Any` 返回会大量误报，可能逼出大量 `cast` |
+| **Q-25** | 「全量迁」的实际边界（`MIN`=2023-11-28 但只 1 只、有效截面 2024-04-17、`pct_local` 8 天且缺 20261202/03、10 表全齐 5 天、缺口 47 条、账本逐笔起点 2026-11-23）是否即预期 | 不确认则回放一跑就被当成「迁移漏数据」反复追查 |
+| **Q-26** | `ingest` 与 `ingest-hub` 是否分两条命令 | 分两条避免重演 12-03 两层混写，但命令数 8→9 |

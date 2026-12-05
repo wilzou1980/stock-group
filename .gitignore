@@ -1,0 +1,40 @@
+# 运行期与工具产物，不进 git
+vendor/
+wheels/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# 会话与上传目录，不进 git
+sessions/
+.dsh-uploads/
+
+# 本机凭据与私钥配置，绝对不进 git
+.devssh/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+secrets.*
+
+# 缓存
+__pycache__/
+*.pyc
+*.pyo
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# output/ 是独立的文档交付仓库（远端 wilzou1980/software-dev），
+# 不并入本仓库，否则会变成嵌套 git 仓库
+output/
+
+# 系统垃圾
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

@@ -1,0 +1,306 @@
+# 交易员契约（共享基类 + 三个策略插件）
+
+**依据**：需求 §1.1 原文「三位交易员共享一套止损/报账/仓位逻辑，必须是一个共享基类 + 三个策略插件，不能各写一遍」。
+
+---
+
+## 一、分层原则
+
+| 层 | 文件 | 谁能改 |
+|---|---|---|
+| 共享基类 | `traders/base.py` | **只有架构层改**；任何判据/阈值改动必须走口径版本表 |
+| 三个插件 | `traders/rightlong.py`、`leftlong.py`、`right.py` | 各策略负责人改，**只能实现 `scan_candidates` 与 `should_exit`** |
+| 账户与账务 | `account/ledger.py`、`account/ratchet.py` | 架构层；插件不得 import |
+
+**插件禁止覆盖的基类方法**（违反即架构破坏，由测试拦）：
+
+```
+apply_stops / calc_position_size / buy / sell / report / compute_fees / check_t_plus_1 / check_ban_period
+```
+
+**验证命令**（期望为空输出）：
+```bash
+python -c "
+import inspect
+from stockgroup.traders import rightlong, leftlong, right
+allowed = {'scan_candidates', 'should_exit'}
+for mod in (rightlong, leftlong, right):
+    for name, obj in vars(mod).items():
+        if inspect.isclass(obj) and issubclass(obj, TraderBase) and obj is not TraderBase:
+            extra = set(vars(obj)) - allowed - {'__module__','__qualname__','__doc__','_plugin_name'}
+            assert not extra, f'{obj.__name__} 越权覆盖: {extra}'
+print('插件覆盖检查通过')
+"
+```
+
+---
+
+## 二、基类接口（`traders/base.py`）
+
+```python
+class TraderBase(ABC):
+    """交易员基类。止损甲乙丙、费用、T+1、仓位、报账在此实现，三个插件不得重写。"""
+
+    # 插件必须声明的类属性
+    trader_id: ClassVar[str]       # 'rightlong' / 'leftlong' / 'right'
+    display_name: ClassVar[str]    # 中文名，进报告
+
+    @abstractmethod
+    def scan_candidates(self, as_of: date, data: DataPort) -> list[Candidate]:
+        """选出当日候选。只读数据，不碰账户。"""
+
+    def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
+        """策略特有的离场判断。默认返回 None（全部交给基类止损）。"""
+        return None
+
+    # ---- 以下基类实现，插件不许覆盖 ----
+
+    def compute_fees(self, side: str, amount: float) -> tuple[float, float]: ...
+    def calc_position_size(self, total_asset: float) -> float: ...
+    def check_t_plus_1(self, holding: Holding, as_of: date) -> bool: ...
+    def check_ban_period(self, code: str, as_of: date) -> bool: ...
+    def apply_stops(self, as_of: date, data: DataPort) -> list[Trade]: ...
+    def buy(self, code: str, as_of: date, reason: str) -> Trade: ...
+    def sell(self, code: str, as_of: date, op_type: str, reason: str) -> Trade: ...
+    def report(self, as_of: date) -> TraderReport: ...
+```
+
+### 2.1 `compute_fees`
+
+```python
+def compute_fees(self, side: str, amount: float) -> tuple[float, float]:
+    """
+    计算手续费与印花税。
+    参数 side: '买入' 或 '卖出'
+    参数 amount: 成交金额（qty × price），单位元
+    返回 (fee, tax)
+    买入: fee = amount * 0.0003, tax = 0
+    卖出: fee = amount * 0.0003, tax = amount * 0.0005
+    """
+```
+
+**契约**：费率 `0.0003`（万三，双边）与 `0.0005`（0.05%，卖出单边）必须是 `config.py` 的常量，不许写死在函数体里。
+
+**验收**：需求 §4.4 两条公式必须逐字实现：
+- 买：`cost_total = 成交额 × (1 + 0.0003)`
+- 卖：`net_proceeds = 成交额 × (1 - 0.0003 - 0.0005)`
+
+### 2.2 `calc_position_size`
+
+```python
+def calc_position_size(self, total_asset: float) -> float:
+    """
+    计算单只开仓金额上限。
+    返回 单笔上限 = total_asset / 3
+    """
+```
+
+**契约（极易搞错，必须写进注释）**：这是**金额上限**，不是现金门槛。「现金不足 1/3 不能开仓」是错的——判断依据是「本笔金额 ≤ 总资产的 1/3」且「现金足够支付本笔」。用户 2026-10-24 拍板原文：每次开仓新股 = 当时总资产 1/3（约 6.67 万/笔），不叠加 R 制风险上限。
+
+**验收**：`tests/unit/test_trader_base.py::test_position_size` 断言：
+- `calc_position_size(600000) == 200000`
+- 总资产 205,173.27 时上限 68,391.09，且此时现金 9,265.27 < 68,391.09，**仍然允许用 9,265.27 内的金额开仓**（只要 ≤ 上限）
+
+### 2.3 `check_t_plus_1`
+
+```python
+def check_t_plus_1(self, holding: Holding, as_of: date) -> bool:
+    """
+    判断持仓当日是否可卖。
+    返回 True = 可卖；False = 买入当日，T+1 锁定
+    """
+```
+
+**契约**：买入当日不得卖。乙在买入当日触发则**记触发日、执行顺延 T+1 开盘**；甲从买入日起算，**买入日为第 1 日**。
+
+### 2.4 `check_ban_period`
+
+```python
+def check_ban_period(self, code: str, as_of: date) -> bool:
+    """
+    判断该代码当日是否在禁买期内。
+    返回 True = 禁买；False = 可买
+    """
+```
+
+**契约（丙）**：查询 `trade` 表该账户该代码最近的 `op_type == '止损'` 记录，若距今**交易日数 ≤ 5** 则禁买。**离场日计第 1 日，第 6 日可买**。止盈不进禁买期。
+
+**验收**：`tests/unit/test_ban_period.py`
+- 止损日 = 12-01（周一），则 12-02/03/04/05/08 禁买（5 个交易日），12-09 可买
+- 若最近一次是 `op_type='止盈'`，则不禁买
+
+### 2.5 `apply_stops`（核心）
+
+```python
+def apply_stops(self, as_of: date, data: DataPort) -> list[Trade]:
+    """
+    套用止损规则甲/乙/丙，返回当日应执行的成交。
+    副作用：写 trade / holding / stopcount / ratchet 表。
+    """
+```
+
+**判定顺序与优先级**：
+
+```
+对每个持仓：
+  1. 算有效防线 eff = max(止损价, 颈线, 吊灯线[仅当吊灯线 > 含费成本])
+  2. 算 5% 线 five = cost_px * 0.95
+  3. 【乙】若 当日最低价 <= five：
+        执行价 = five；若 开盘价 < five 则用开盘价
+        op_type = '止损'
+        若 买入当日 → 记触发日，执行顺延 T+1 开盘
+        优先级最高，同日同时满足甲乙按乙记
+  4. 【甲】分别对 止损价 / 颈线 / 吊灯线 计数：
+        若 收盘 < 该线 → below_days += 1，否则归零
+        任一 line_type 的 below_days >= 3 → 第 3 日收盘确认，次一交易日开盘价卖出
+        op_type = '止损'
+  5. 【插件】should_exit() 返回的决策，op_type 由插件指定
+```
+
+**三条线独立计数**是硬要求：止损价与颈线各自计数，不能合并成「有效防线」一个计数器。否则「止损价破 2 日 + 颈线破 1 日」会被误判成 3 日。
+
+### 2.6 `report`
+
+```python
+def report(self, as_of: date) -> TraderReport:
+    """
+    产出复盘四段：总资产/收益、持仓、当日成交、次日计划。
+    返回 TraderReport，副作用：无（只读）。
+    """
+```
+
+**四等式断言（必须内建，不平即 GateFailure）**：
+
+```
+① 总资产 = 现金 + 持仓市值
+② 总盈亏 = 累计已实现 + 持仓浮盈亏
+③ 累计收益率 = 总资产 / 200000 - 1
+④ 现金 = 200000 - Σ买入支出 + Σ卖出净得
+```
+
+**分母易错点**：当日盈亏率分母是**前一日**总资产（不是本金）；每位交易员分母各自不同；累计收益率分母恒 `200000`。
+
+---
+
+## 三、三个插件契约
+
+### 3.1 `rightlong`（R_S，右侧长期持有）
+
+```python
+class RightLongTrader(TraderBase):
+    trader_id = 'rightlong'
+    display_name = '右侧长期持有交易员'
+
+    def scan_candidates(self, as_of, data) -> list[Candidate]:
+        """R_S 选股：相对强度 + 突破结构。"""
+```
+
+**筛选流程（需求 §3.1 + 附录 A，源 `rs_scan_trade_data.py` 157 行）**：
+
+| 步 | 条件 | 12-03 实测 |
+|---|---|---:|
+| 起始 | 全池 | 4,606 |
+| 剔 | 688/689/8/4 前缀（科创/北交） | — |
+| 剔 | `st == 1` | — |
+| 剔 | `delist_phase == 1` 或名称以「退」结尾 | — |
+| 剔 | PE 缺失或 ≤ 0 | → Stage1 **3,119** |
+| L5 | `dist < -0.03` 淘汰（`dist = last/hi52 - 1`） | 3,119→3,097（K<130 剔 22） |
+| L6 | `days < 3` 淘汰（`days = sum(1 for x in k[-3:] if x['high'] >= brk)`） | 3,097→29 |
+| L7 | `room/risk < 阈值` | 29→21 |
+| 终 | 席位检查（3/3 未满 + 银行Ⅱ 板块上限） | **8** |
+
+**关键参数（不许改数值，改动须走口径表）**：
+- `dist < -0.03` 淘汰 —— **不是全市场分位前 20%**，该标签 2026-12-02 已废（手册 v2.4）
+- `brk = max(high for k[-120:-6])`
+- bday 回溯上限 `max(len-60, 20)`，**不能从 `len-6` 倒推**（旧实现漏剔，11-19 实测漏 9 只）
+- ATR14 Wilder，前 14 均值做种子
+- `stop = round(last - 2*atr, 2)`、`risk = (last-stop)/last`、`room = (hi52-last)/last`、`meas = room/risk`
+- `above5 > 5.0` 标「④追高区」
+
+**验收（二期）**：`scan_candidates` 在 2026-12-03 数据上返回 **8** 只，代码集合必须与当期候选清单逐只相等。
+
+### 3.2 `leftlong`（L_S，左侧长期持有）
+
+```python
+class LeftLongTrader(TraderBase):
+    trader_id = 'leftlong'
+    display_name = '左侧长期持有交易员'
+
+    def scan_candidates(self, as_of, data) -> list[Candidate]:
+        """L_S 选股：五门四道门槛 + 近10日不创新低。"""
+```
+
+**五门（源 `ls_scan_20261203.py` 178 行）**：`ok = b2 and b3 and b4a and b4b and b5`
+
+| 门 | 条件 | 备注 |
+|---|---|---|
+| ① | `pct_low <= 15` | 估值分位 |
+| ② | `drop = close/top_close - 1 <= -0.30` | `top_close` 取 250 日最高收盘 |
+| ③ | 距最高收盘日 `days >= 90` | **自然日**，不是交易日 |
+| ④a | `s4a = 1 - near20/mean(turn[top_i-20:top_i]) >= 0.40` | |
+| ④b | `s4b = 1 - near20/mean(turn[top_i-10:top_i+10]) >= 0.40` | |
+| ⑤ | `b5 = close > min_c and low > min_l` | 前 **10 交易日**（不含当日） |
+
+**⚠️ ④ 双条件必须都过**：`b4a and b4b`，不是「或」。这是历史口径争议点，代码现为 `and`。
+
+**换手率公式（易错）**：`float_sh = float_mv / last`；`turn[i] = vol*100/(float_sh*1e4)*100` —— 两层单位换算。
+
+**验收（二期）**：2026-12-03 数据返回 **233** 只。
+
+### 3.3 `right`（筑底突破颈线）
+
+```python
+class RightTrader(TraderBase):
+    trader_id = 'right'
+    display_name = '右侧交易员'
+
+    def scan_candidates(self, as_of, data) -> list[Candidate]:
+        """筑底突破颈线：枢轴 + 串底链 + 颈线 + 突破确认。"""
+```
+
+**参数（源 `scan_core.py` 245 行）**：
+```
+POOL_MAX, BOT_DEV, MIN_GAP, MIN_REB = 0.15, 0.03, 7, 0.04
+BREAK_DAYS = 3
+```
+
+**串底链规则**：间隔 ≥ 7 日、后底 ≤ 前底 × (1+3%)、两底间有高点且反弹 ≥ 4%，不满足即重置。
+
+**颈线取最高一条**（不是最近一条）。
+
+**突破判据**：连续 3 日收盘 > 颈线 + fresh（`t-3` 无形态算 fresh）+ 3 日最小值 > 颈线。
+
+**分级**：`cnt==6 → A` / `>=4 → B` / `>=2 → C` / 否则 D。**只买 A**。
+
+**验收（二期）**：2026-12-03 形态池 **1,141**，分级 **A0 / B13 / C889 / D239**；漏斗 `4,424 − 1,484 − 13 = 2,927`、`2,927 − 0 − 13 − 1,673 − 100 − 1,141 = 0`（**逐级减法必须归零**）。
+
+---
+
+## 四、`DataPort` 接口（策略与数据解耦）
+
+```python
+class DataPort(Protocol):
+    """策略只依赖这个协议，不直接读 CSV 或 SQLite。"""
+    def bars(self, code: str, n: int) -> list[Bar]: ...
+    def snapshot(self, code: str) -> Snapshot: ...
+    def pool(self) -> set[str]: ...
+    def indicators(self, code: str) -> Indicators: ...
+    def moneyflow(self, code: str) -> MoneyFlow: ...
+    def valuation(self, code: str) -> Valuation: ...
+    def hi_lo_52w(self, code: str, n: int = 250) -> tuple[float, float]: ...
+    def close_on(self, code: str, day: date) -> float | None: ...
+```
+
+**为什么要有这一层**：`traders/` 里不许出现 `import csv` 或 `import sqlite3`。这既是宪章「依赖倒置」的落地，也让黄金测试可以用内存夹具驱动策略，不必准备 4,606 个 CSV。
+
+**验证命令**（期望为空）：
+```bash
+grep -n "import csv\|import sqlite3" stockgroup/traders/*.py
+```
+
+---
+
+## 五、待确认
+
+- **Q-16**：左长 ④ 的「当前侧」取法（月日均 / 近 20 日均 / 当日单日）—— 长期记忆记录该口径用户尚未拍板，代码现用「近 20 日均」。契约暂按代码现状写，**需用户确认后才能固化为契约**。
+- **Q-17**：右交 `POOL_MAX=0.15` 等四个常量的业务含义命名（现为缩写），按《代码编写规范》1.1 第 2 条「禁止缩写」应改为 `POOL_MAX_PRICE` 之类语义名，但改动会影响与既有脚本的可比性，需定。

@@ -1,0 +1,315 @@
+# CLI 契约（可执行验收）
+
+**命令入口**：`python -m stockgroup <子命令> [参数]`
+**所有命令**：默认从 `data/stockgroup.db` 读写，`--db <path>` 可覆盖；`--json` 输出机器可读。
+
+---
+
+## 退出码约定（全局）
+
+| 码 | 含义 | 触发 |
+|---:|---|---|
+| `0` | 成功 | 全部门禁通过 |
+| `1` | 用法错误 | 参数非法、日期格式错、未知子命令 |
+| `2` | **门禁失败** | 任一断言不过（mismatch≠0、FAIL≠0、四式不平、漏斗不闭合、md5 不等） |
+| `3` | 数据缺失 | 所需数据集不存在或 as_of 落后 |
+
+**`2` 与 `3` 必须可区分**：`2` 是「数据在但不对」，`3` 是「数据没到」。混用会让流水线无法判断该重跑抓数还是该报警。
+
+---
+
+## 1. `ingest` — CSV 灌入 SQLite
+
+```
+python -m stockgroup ingest <YYYY-MM-DD> [--full] [--all] [--db PATH]
+```
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `<YYYY-MM-DD>` | 二选一 | 目标交易日；也接受紧凑格式 `YYYYMMDD`（内部归一化） |
+| `--all` | 二选一 | 全量历史灌入（`trade_data/daily` + `etf` + `index` 全部文件一次灌完），用户 2026-12-05 拍板采纳 |
+| `--full` | 否 | 该日全量重建（默认增量：只 UPSERT 该日及之后的行） |
+
+`<YYYY-MM-DD>` 与 `--all` **互斥**，同时给出退出码 `1`。
+
+**行为**：读 `trade_data/daily/*.csv` → UPSERT 进 `bar` 表；`--all` 时按文件全扫（含 `etf/`、`index/`），`kind` 取目录名。
+
+**期望输出**（最终版实测基准，2026-12-05 复测）：
+```
+[ingest] full rebuild from 4617 files (daily 4606 / etf 5 / index 6)
+[ingest] rows=2906532 inserted, elapsed=82.67s, db=409.2MB
+```
+**验收**：
+- `SELECT COUNT(*) FROM bar` = `2906532`；`WHERE kind='daily'` = `2899492`
+- `SELECT MIN(trade_date), MAX(trade_date) FROM bar` = **`2023-11-28`** / `2026-12-04`（MIN 来自 002731 停牌股前移窗口，**不是 2024-04-17**）
+- **有效截面起点**：`SELECT MIN(trade_date) FROM (SELECT trade_date, COUNT(*) n FROM bar WHERE kind='daily' GROUP BY trade_date HAVING n>=4400)` = `2024-04-17`；`SELECT COUNT(DISTINCT trade_date) FROM bar WHERE kind='daily'` = `732`（含 92 天稀疏尾巴）
+- `SELECT COUNT(DISTINCT code) FROM bar WHERE kind='daily'` = `4606`
+- 同码不覆盖：`kind='index' AND code='000001' AND trade_date='2024-04-17'` 的 `close_cents` = `307138`（上证指数 3071.38），同码同日 `kind='daily'` = `845`（平安银行 8.45）
+- 耗时 `< 180` 秒（实测 82.67 s，留 2.2 倍余量：合规版 64.67 s → 加 `kind` 后 82.67 s，体积 372.2 → 409.2 MB，用户 2026-12-05 已接受翻倍）
+- 库体积 `< 500 MB`（实测 409.2 MB）
+- `bad` 必须为 `0`
+
+**退出码**：`0` 成功 / `3` 源目录为空或文件数为 0 / `2` 解析失败行数 > 0。
+
+---
+
+## 1b. `ingest-hub` — data_hub 历史份入档（不重算）
+
+```
+python -m stockgroup ingest-hub --from <YYYYMMDD> --to <YYYYMMDD> [--db PATH]
+```
+
+**行为**：把 `data_hub/` 下各数据集的历史份**按各自 meta 的 `as_of` 原样入档**，不做任何重算、不回填缺失日；每个缺失的请求日写一条缺口记录（`missing_reason` 取 `no_source` / `not_generated` / `failed`）。
+
+**为什么不复用 `ingest`**：`ingest` 只处理行情（`bar` 表，来路是 `trade_data/daily`）；`data_hub` 的 10 类数据集结构不同、有各自 meta 与 gaps，混在一个命令里会让「缺哪一层」无法定位——12-03 的报告污染就是两层混写造成的。
+
+**期望输出**（区间 20261106~20261204，21 个交易日，实测）：
+```
+[ingest-hub] universe=21 snapshot=21 moneyflow=21 price_index=21 valuation=19 indicators=19 pct_watchlist=18 pct_local=8 f10=12 lhb=18 policy=6
+[ingest-hub] days_all_tables=5 days_core_only=21 gaps_written=47
+```
+**验收**（实测基准）：
+- `valuation_percentile` 的 `SELECT COUNT(DISTINCT as_of)` = **8**（20261123~20261204；缺 20261202、20261203）
+- 20261123 之前每个被请求的交易日，缺口表中必须各有一条 `missing_reason='no_source'`
+- `days_all_tables` = **5**、`days_core_only` = **21**、`gaps_written` = **47**
+- 缺口分布（脚本 `sessions\2026-12-05-0828-全量迁移可行性核查\probe_gaps.py` 实测）：`valuation` 2（20261202/20261203）、`indicators` 2（同两日）、`pct_local` 13、`f10` 9、`pct_watchlist` 3、`lhb` 3、`policy` 15，其余 4 类为 0；合计 **47**
+- **`pct_watchlist` 实测 18 天（不是 19）**：缺 20261106、20261109、20261202
+
+**硬约束**：**不许用后一日的分位回填前一日，不许 `fillna(0)`**。这两条不是风格问题，是 12-03「口径换血」事故的同一类错误。
+
+**退出码**：`0` 成功 / `3` 区间内一个数据集文件都没有 / `2` 某数据集 meta 的 `as_of` 与文件名日期不一致。
+
+---
+
+## 2. `check` — 数据层门禁
+
+```
+python -m stockgroup check <YYYY-MM-DD> [--json]
+```
+
+**行为**：执行现 `check_daily.py`（489 行）全部校验项，输出一行摘要。
+
+**期望输出**（格式沿用现状，`check_daily.py:487`）：
+```
+SUMMARY as_of=2026-12-04 rows=4606 mismatch=0 gaps=4 FAIL=0
+```
+**验收**：`FAIL=0` 且 `mismatch=0`。任一不为 0 → 退出码 `2`。
+
+**必须校验的项**（保留全部历史特例，一条不删）：
+
+| 编号 | 项 | 期望 |
+|---|---|---|
+| 文件存在 | 各数据集当日份存在 | 全部存在（事件/政策可选） |
+| 代码不重 | 池内代码唯一 | 重复数 = 0 |
+| latest md5 | `_latest` 与当日份 | md5 完全相等 |
+| meta as_of | meta 的 as_of | 等于当日 |
+| generated_at | meta 生成时间 | 不晚于 CSV mtime |
+| 列数契约 | 各表列数 | 等于 §3.1 所列（**只增不减**，`5.14`） |
+| 价对账 | `snapshot.last` vs `price_index.last_close` | 容差 0.5%，**mismatch = 0** |
+| 行尾/BOM | 当日份风格一致 | 符合 `bom_manifest.json` |
+| gaps 自洽 | meta 自报 vs 文件 | `total_in_file == len(gaps)`（`5.13`） |
+| 整列空 | 空列必须在 gaps | 空列未登记即 FAIL（`5.12`） |
+
+**日期参数陷阱**：传紧凑 `20261204` 或带横线 `2026-12-04` 都必须工作。现有脚本 `check_daily.py:17` 只接受紧凑格式，传带横线会被拼成 `2026--1-2-02` 致 FAIL=4 假警报 —— 新 CLI 在入口归一化，并加一条测试守住。
+
+---
+
+## 3. `trader` — 单个交易员复盘
+
+```
+python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
+```
+
+| trader_id | 对应 |
+|---|---|
+| `rightlong` | 右侧长期持有交易员 |
+| `leftlong` | 左侧长期持有交易员 |
+| `right` | 右侧交易员 |
+
+**行为**：读账户 → 套用止损甲乙丙 → 出复盘四段 → 出次日挂单计划。**不写数据库**（只读复盘），写库需 `--commit`（默认 false，防误操作）。
+
+**期望输出**（JSON 结构，`--json` 时）：
+```json
+{
+  "trader_id": "rightlong",
+  "as_of": "2026-12-04",
+  "total_asset": 205173.27,
+  "principal": 200000.00,
+  "profit_cum": 5173.27,
+  "profit_cum_pct": 0.025866,
+  "profit_day": -120.00,
+  "profit_day_pct": -0.000584,
+  "cash": 9265.27,
+  "market_value": 195908.00,
+  "holdings": [],
+  "trades": [],
+  "next_plan": []
+}
+```
+
+**验收（黄金值，2026-12-04 真实）**：
+
+| trader_id | total_asset | cash | profit_cum |
+|---|---:|---:|---:|
+| `rightlong` | **205173.27** | 9265.27 | 5173.27 |
+| `leftlong` | **179620.75** | 811.75 | −20379.25 |
+| `right` | **200000.00** | 200000.00 | 0.00 |
+
+> 左长 `profit_cum = −20379.25` 由「已实现 −24257.79 + 浮盈 +3878.54」构成，两个分项都要能单独输出。
+
+**二期验收（2026-12-03 选股）**：`rightlong` 候选 **8** 只、`leftlong` **233** 只、`right` 形态池 **1,141**（A0/B13/C889/D239）。
+
+---
+
+## 4. `screen` — 十判据分档
+
+```
+python -m stockgroup screen <YYYY-MM-DD> [--json] [--detail-csv PATH]
+```
+
+**行为**：两套口径各跑一遍，输出主口径分档 + 对照分档。
+
+**期望输出**：
+```
+[screen] as_of=2026-12-04 pool=4423
+[screen] main  : A=8  B=39  C=40  D=4336  sum=4423 OK
+[screen] east  : A=1  B=2   C=3   D=4417  sum=4423 OK
+[screen] m1_mode: full=4169 lite=25 none=229
+```
+
+**验收**：`A+B+C+D == 可交易池`（`sum` 必须等于 4,423，**不是 4,424**）；两套口径都闭合。
+
+**口径说明（必须打印，不许省）**：主口径 = Wind20 为主 + 东财 20 日兜底 + 停牌 none；对照 = 全东财 20 日。**两套结果不许混用**，跨口径比较必须标「不可比」。
+
+---
+
+## 5. `report` — 生成四份产物
+
+```
+python -m stockgroup report <YYYY-MM-DD> [--send-mail]
+```
+
+**行为**：生成简报 md、微信 txt、邮件 html、全量明细 csv，写入 `data/outputs/<d>/`。
+
+**产物自证**（需求 §5.4）：每个文件输出 `字节数 + 行数 + md5`，且微信 txt 的两处副本 md5 必须一致。
+
+**期望输出**：
+```
+[report] 复盘简报_20261204.md      50844 B 410 lines md5=xxxxxxxx
+[report] 微信待推送_复盘_20261204.txt  xxxx B  xx lines md5=xxxxxxxx
+[report] 邮件_20261204.html        xxxxx B xxx lines md5=xxxxxxxx
+[report] 全量明细_20261204.csv     xxxxxx B xxxx lines md5=xxxxxxxx
+[report] self-check: team-balance=OK funnel=OK copies-md5=OK
+```
+
+**验收**：
+- 四个文件全部生成，退出码 `0`
+- `self-check` 三项全 `OK`
+- 简报 md 含十节（`# 一、当日结论` … `## 十、收尾记录与跳过标记`）
+- **微信 txt 只含三位交易员每人四项**（资产总额/收益情况/持仓情况/次日交易计划），**不含**筛选第一层、七条基本面、指数涨跌、A/B/C/D 分档、十判据、资金四象限、数据刷新、逐笔成交明细（用户 2026-12-03 拍板）
+
+**`--send-mail`**：发信并写 `mail.log`。**发信前必须确认简报已定稿**（`一封定稿` 红线）；发信后在 `mail.log` 记 `时间 / 简报 md5 / html 字节数 / 状态`。
+
+---
+
+## 6. `run` — 跑完一整天
+
+```
+python -m stockgroup run <YYYY-MM-DD> [--send-mail] [--force]
+```
+
+**阶段编排**：
+```
+lock → check → ingest → builder校验 → screen ┐
+                                    → trader(rightlong) ┐
+                                    → trader(leftlong)  ├→ gates → report → mail → skip flag
+                                    → trader(right)     ┘
+```
+
+**行为要点**：
+- **先取 `data/outputs/<d>/.lock`**（`O_CREAT|O_EXCL`），已存在则拒绝并报持锁 PID/时间。
+- 任一阶段 `GateFailure` → 立即停，写 `FAILED.json`，**下游一个都不跑**。
+- `--force` 只跳过 `skip_daily_<d>.flag` 检查，**不跳过任何门禁**。
+- 全部完成且邮件实发（若 `--send-mail`）才写 `tmp/skip_daily_<d>.flag`。
+
+**期望输出**：
+```
+[run] 2026-12-04 lock acquired pid=12345
+[run] check    OK  mismatch=0 FAIL=0
+[run] ingest   OK  rows=4606 new
+[run] screen   OK  A=8 B=39 C=40 D=4336
+[run] traders  OK  rightlong leftlong right
+[run] gates     OK  4 equations balanced, funnel closed
+[run] report   OK  4 files
+[run] mail      OK  logged
+[run] skip flag written
+[run] total elapsed 412s
+```
+**验收**：退出码 `0`，`total elapsed < 1500s`（25 分钟，需求 §5.2 窗口）。
+
+---
+
+## 7. `caliber-diff` — 口径对比
+
+```
+python -m stockgroup caliber-diff <d1> <d2>
+```
+
+**行为**：先比两个日期的 `caliber` 表版本，**不一致直接拒绝**。
+
+**期望输出（口径不同时）**：
+```
+[caliber-diff] 2026-12-02 vs 2026-12-03
+[caliber-diff] CALIBER CHANGED: M1_20d_source 'east_only' -> 'wind_primary_east_fallback'
+[caliber-diff] RESULT: NOT COMPARABLE — 拒绝输出对比表
+[caliber-diff] 影响: 12-02 A=16 只中仅 2 只留存, 新进 12 只
+```
+退出码 `2`。
+
+**期望输出（口径相同时）**：退出码 `0`，输出 A/B/C/D 变化表与标的进出明细。
+
+---
+
+## 8. `bench` — 性能与迁移边界自证
+
+```
+python -m stockgroup bench
+```
+
+**验收**（最终版实测基准，2026-12-05；用户 2026-12-05 已接受体积与耗时翻倍）：
+
+```
+[bench] ingest 4617 files (daily 4606 / etf 5 / index 6) 2906532 rows 82.67s db=409.2MB -> PASS (< 180s, < 500MB)
+[bench] date_range MIN=2023-11-28 MAX=2026-12-04 effective_section_start=2024-04-17 daily_codes=4606 -> PASS
+[bench] sparse_tail days=92 rows=4349 max_codes_per_day=726 full_section days=640 min_codes_per_day=4425 -> PASS
+[bench] same_code_check kind=index code=000001 close=307138 | kind=daily close=845 -> PASS (未覆盖)
+[bench] last_day_close rows=4602 -> PASS
+[bench] query bar(kind,code) 250 rows 0.0004s -> PASS
+[bench] query cross-section latest 0.0244s -> PASS (< 2s)
+[bench] valuation_percentile distinct_as_of=8 -> PASS (20261123..20261204)
+```
+
+任一项超线或边界不符 → 退出码 `2`。
+
+**为什么 `bench` 要连迁移边界一起验**：全量迁移后的边界值（`MIN`=2023-11-28 但只有 1 只、**有效截面起点 2024-04-17**、daily 码数 4606、最新日 4602 行、分位 8 天）是**历史回放的所有日期计算的前提**。只测性能不测边界，就会出现「跑得很快但回放区间是错的」——那比跑得慢危险得多。`same_code_check` 是为了证明 `kind` 列真的生效、指数没被个股覆盖；`sparse_tail` 那一行是为了证明早期 92 天没被当成全池截面。
+
+---
+
+## 9. 日期参数统一规则（全命令适用）
+
+**必须同时接受两种格式并在入口归一化**：
+- 紧凑 `20261204`
+- 带横线 `2026-12-04`
+
+归一化到内部统一的 `date` 对象。**这是硬契约**，因为现有 `check_daily.py` 只认紧凑格式，而人会自然打带横线的，误用会造出 `2026--1-2-02` 这种路径（真实发生过，导致 FAIL=4 假警报）。
+
+**测试**：`tests/unit/test_cli_dates.py` 断言 `parse_date('20261204') == parse_date('2026-12-04')`，且非法输入（`2026-13-01`、`202612`）抛 `UsageError`。
+
+---
+
+## 10. 待确认
+
+- `trader` 默认不写库（只读复盘），是否可接受？还是要求复盘即入库？（Q-14）
+- `run` 的 25 分钟上限是否需要更严（现 collector 实测 514s 已占 8.6 分钟）？（Q-15）
+- ~~`ingest` 需要 `--all` 全量历史灌入与 `ingest-hub` 子命令吗？~~ → **已定**：用户 2026-12-05 拍板「历史数据全量迁移」，两个入口均采纳，见 §1 与 §1b。
+- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令，理由是两层数据结构与门禁不同（行情 vs 10 类数据集），合并会重演 12-03 两层混写。但命令条数从 8 增到 9，是否接受？（Q-26）
