@@ -282,11 +282,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_holding_code_account_id ON holding(code, ac
 
 ```sql
 -- 口径版本表：每次口径变更一行，供 caliber-diff 判定两日是否可比。
--- 创建/更新时间：2026-12-04；已录入 11-30 至 12-04 五个版本。
+-- 创建/更新时间：2026-12-05；首批六行口径变更见下方表格，第四条迁移脚本以 INSERT OR IGNORE 落库。
 CREATE TABLE IF NOT EXISTS caliber (
     id                 INTEGER PRIMARY KEY,   -- 自增主键
     effective_date     TEXT    NOT NULL,      -- 该口径生效日，日期型 'YYYY-MM-DD'
-    item               TEXT    NOT NULL,      -- 口径项，如 'M1_20d_source'
+    item               TEXT    NOT NULL,      -- 口径项，小写蛇形，如 'm1_20d_source'、'snapshot_price_cols'
     value              TEXT    NOT NULL,      -- 取值，如 'wind_primary_east_fallback'
     reason             TEXT    NOT NULL,      -- 为什么改，会进简报第六节
     affected_count     INTEGER,               -- 影响只数；无法量化时留空
@@ -300,6 +300,35 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 
 **为什么要有这张表**：需求 §7 的真实漂移是 11-30 A27 → 12-01 A18 → 12-02 A16 → 12-03 A14，四天四个口径。这张表让 `caliber-diff d1 d2` 能机器判定「可比 / 不可比」，而不是靠人记。
 
+**首个迁移脚本必须写入的六行**（用户 2026-12-05 拍板的口径变更，依据 `docs/决策/拍板记录_20261205_需求待确认项.md` §六；`004_建口径表.sql` 末尾以 `INSERT OR IGNORE` 落库，重复执行不报错；另外还有 4 行历史漂移必填，见本小节末，合计 **10 行**）：
+
+| `effective_date` | `item` | `value` | `reason` | 来源 |
+|---|---|---|---|---|
+| `2026-12-04` | `snapshot_price_cols` | `wind_first_5cols_tencent_rest` | 快照五列纯价格自 2026-12-04 起改由 Wind 首发、腾讯兜底，其余列仍同源腾讯 | 需求文档乙 §八；`snapshot_20261204.meta.json` 与 `snapshot_20261202/03.meta.json` 对比实测 |
+| `2026-12-05` | `leftlong_time_stop` | `manual_8_4_only` | 左长时间止损以手册 8.4（12 个月亏损减半 / 15 个月清仓）为准，60 日规则停用 | 拍板记录 Q-06 |
+| `2026-12-05` | `wechat_final_writer` | `program_report_wechat` | 微信版改由 `report/wechat.py` 直接出终稿，不再经 IM助理 撰写 / Chief 审核 / 人工传指纹 | 拍板记录 Q-07 |
+| `2026-12-05` | `pct_watchlist_cap` | `hard_40_read_actual_from_meta` | 上限 40 为硬阈值，实际只数从 meta 读取记录，不硬编码 32 | 拍板记录 Q-08 |
+| `2026-12-05` | `valuation_table_set` | `three_tables_validated` | 估值三套表全纳入契约校验，整列为空强制进 gaps | 拍板记录 Q-09 |
+| `2026-12-05` | `migration_segment_policy` | `segments_ABC_sparse_tail` | 全量迁按 A/B/C/C− 四段口径，截面统计强制 `trade_date >= '2024-04-17'` | 拍板记录 Q-25 |
+
+**`caliber-diff` 的判定规则（三条硬约束，禁止只写不判）**：
+1. 两日的 `item` 集合不同，或同名 `item` 的 `value` 不同 → 该 `item` 标 `NOT COMPARABLE`，退出码 **2**。
+2. **2026-12-05 的 60 日时间止损变更**：`effective_date` 早于它的历史按当时口径判、晚于它的按新口径判，**跨变更日不做比较，不得据此判 FAIL**（这是开发经理明确划的边界，不许扩大解释成「历史数据要按新口径重算」）。
+3. **2026-12-04 的快照五列换源**：跨该日不得直接比价格列与换手率 / 量比（价格与量能不同源），只能各自比自身批次内的一致性。
+
+**另须补的四行历史漂移**（**不是** 2026-12-05 拍板项，是需求 §7 表格里「已经真实发生过」的 M1 口径漂移，供 `caliber-diff` 有真东西可比；需求 §7 原文四天四个 A 档只数、**没有一天能和另一天直接比**）：
+
+| `effective_date` | `item` | `value` | `reason` | 来源 |
+|---|---|---|---|---|
+| `2026-11-30` | `m1_20d_source` | `east_full` | 东财 20 日完整口径，A 档 27 只（基准日） | 需求 §7 第 516～521 行 |
+| `2026-12-01` | `m1_20d_source` | `east_degraded_1497` | 东财 20 日有值 1,497/33.85%，A 档降至 18 只（降级日） | 需求 §7 第 519 行 |
+| `2026-12-02` | `m1_20d_source` | `east_degraded_1108` | 东财 20 日仅 1,108/24.1%，A 档降至 16 只（严重降级） | 需求 §7 第 520 行 |
+| `2026-12-03` | `m1_20d_source` | `wind_primary_east_fallback` | 换源日，A 档 14 只；12-02 的 16 只中仅 2 只留存、新进 12 只 | 需求 §7 第 521～523 行；拍板记录 Q-05 定为长期口径 |
+
+> ⚠️ **`uk_caliber_effective_date_item` 与这四行的冲突**：四行都叫 `m1_20d_source` 但 `effective_date` 不同，唯一键 `(effective_date, item)` **不冲突**，可以共存。`caliber-diff d1 d2` 取「`effective_date <= 该日` 的最新一行」作为该日的有效口径——这条取值规则必须在实现里显式写，不能依赖「表里只有一行」的假设。
+>
+> ⚠️ **命名统一**：`item` 取值一律小写蛇形（规范 1.6），故历史漂移用 `m1_20d_source`；上表六行里的 `snapshot_price_cols` 等同理。**不许同时存在 `M1_20d_source` 与 `m1_20d_source` 两个 key**——12-03 那次「同一判据两种写法」就是这么出的错。
+
 ### 2.8 迁移脚本清单
 
 规范 3.1-5 要求「迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号」。本方案四个文件，序号从 001 起连排：
@@ -311,7 +340,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | 001 | `stockgroup/data/migrations/001_建行情表.sql` | `bar` + `uk_bar_kind_code_trade_date` + `idx_bar_trade_date` | 是（`IF NOT EXISTS`） |
 | 002 | `stockgroup/data/migrations/002_建账户表.sql` | `account` + 三条初值 `INSERT OR IGNORE` | 是 |
 | 003 | `stockgroup/data/migrations/003_建成交与持仓表.sql` | `trade` + `holding` + `ratchet` + `stopcount` + 五个索引 | 是 |
-| 004 | `stockgroup/data/migrations/004_建口径表.sql` | `caliber` + 唯一索引 | 是 |
+| 004 | `stockgroup/data/migrations/004_建口径表.sql` | `caliber` + 唯一索引 + **10 行 `INSERT OR IGNORE` 初值**（6 行 2026-12-05 拍板项 + 4 行历史 M1 漂移） | 是 |
 
 **执行器契约**：`stockgroup/data/migrations/run.py` 按文件名排序逐个执行，每个文件包在**一个 `BEGIN IMMEDIATE` 事务**里（规范 3.1-2），失败即整文件回滚并抛 `MigrationError`。已执行记录写在 `schema_version` 表（`version INTEGER PRIMARY KEY`、`file_name TEXT`、`applied_at TEXT`），重复执行同一文件时按 `version` 跳过。
 
@@ -536,4 +565,4 @@ def cents_to_yuan(amount_cents: int) -> Decimal:
 4. **交易日字段是否要加 `_at` 后缀**（`trade_date` → `trade_date_at`）：规范 1.6 的「时间字段 `_at` 后缀」字面适用于时刻，日期字段是我判断可从宽，需规范负责人确认。（Q-19）
 5. **`account.id` 用可读标识 `'rightlong'` 还是 UUID**：规范允许 `TEXT PRIMARY KEY` 存 UUID 但未禁止业务键；我选了可读标识以便产物文件名与账户对应，需确认是否违规。（Q-20）
 6. ~~**`bar` 表体积从 193.2 MB 涨到 372.2 MB、灌库从 19.18 s 涨到 64.67 s 是否接受**~~ → **已接受**：用户 2026-12-05 原话「体积与灌库耗时翻倍接受，历史数据全量迁移」。最终形态（合规版 + `kind` 列）为 **409.2 MB / 82.67 s**，验收线定灌库 < 180 s、库 < 500 MB。（原 Q-21）
-7. **历史迁移的区间不齐是否可接受**（新，承接「全量迁移」）：全量迁的是**磁盘上存在的数据**。行情 `MIN(trade_date)`=2023-11-28 但只有 1 只，**有效截面起点 2024-04-17**（此前 92 天合计 4,349 行）；`pct_local` 只有 8 天；10 表全齐只有 5 天。详见 §6.2 与 `plan.md`「历史数据全量迁移」章。（Q-25）
+7. ~~**历史迁移的区间不齐是否可接受**~~ → **已拍板（用户 2026-12-05）**：按推荐口径执行——A/B/C/C− 四段；截面统计强制 `trade_date >= '2024-04-17'`；无分位日按 B 段口径跑并标「无源」。全量迁的是**磁盘上存在的数据**，行情 `MIN(trade_date)`=2023-11-28 但只有 1 只（002731 停牌前移窗口），此前 92 天合计 4,349 行；`pct_local` 只有 8 天；10 表全齐只有 5 天。详见 §6.2 与 `plan.md`「历史数据全量迁移」章。（Q-25）

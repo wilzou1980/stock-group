@@ -206,7 +206,8 @@ python -m stockgroup report <YYYY-MM-DD> [--send-mail]
 - 四个文件全部生成，退出码 `0`
 - `self-check` 三项全 `OK`
 - 简报 md 含十节（`# 一、当日结论` … `## 十、收尾记录与跳过标记`）
-- **微信 txt 只含三位交易员每人四项**（资产总额/收益情况/持仓情况/次日交易计划），**不含**筛选第一层、七条基本面、指数涨跌、A/B/C/D 分档、十判据、资金四象限、数据刷新、逐笔成交明细（用户 2026-12-03 拍板）
+- **微信 txt 只含三位交易员每人四项**（资产总额/收益情况/持仓情况/次日交易计划），**不含**九类禁写内容：筛选第一层、七条基本面、指数涨跌、A/B/C/D 分档、十判据、资金面四象限、数据刷新与口径变更、当日逐笔成交明细、相对位置类指标（距 52 周高/低、距颈线、距防线）（用户 2026-12-03 拍板禁写清单）
+- **微信 txt 由程序直接出终稿**（用户 2026-12-05 拍板 Q-07，依据 `docs/决策/拍板记录_20261205_需求待确认项.md` §一 Q-07、§三）：`report/wechat.py` 生成的就是最终版，**不再经 IM助理 撰写、Chief 审核，人工传指纹核对一并取消**，改由程序自校验两处副本 md5 一致。**「不做主动推送」继续有效**（用户 2026-11-26 拍板）。
 
 **`--send-mail`**：发信并写 `mail.log`。**发信前必须确认简报已定稿**（`一封定稿` 红线）；发信后在 `mail.log` 记 `时间 / 简报 md5 / html 字节数 / 状态`。
 
@@ -255,16 +256,40 @@ lock → check → ingest → builder校验 → screen ┐
 python -m stockgroup caliber-diff <d1> <d2>
 ```
 
-**行为**：先比两个日期的 `caliber` 表版本，**不一致直接拒绝**。
+**行为**：逐项比对两个日期的 `caliber` 表版本（同日已有多行时按 `effective_date <= 该日` 取每项最新一行），**逐项**判定可比性，任一可比项不一致即整体标 `NOT COMPARABLE`。**不许整日一刀切**——某一项一致不代表全部可比。
+
+**必须比对的六个 `item`**（`data-model.md` §2.7 的六行，`004_建口径表.sql` 以 `INSERT OR IGNORE` 落库）：
+
+| `item` | 首个 `effective_date` | 可比性影响 |
+|---|---|---|
+| `snapshot_price_cols` | `2026-12-04` | 跨该日**价格列与量能列不可比**（价格来自 Wind、成交额/换手/量比来自腾讯） |
+| `leftlong_time_stop` | `2026-12-05` | 跨该日**左长离场判定不可比**，不得据 60 日规则的历史差异判 FAIL |
+| `wechat_final_writer` | `2026-12-05` | 只影响产物形态，不影响数值可比性 |
+| `pct_watchlist_cap` | `2026-12-05` | 只影响名单断言，不影响数值可比性 |
+| `valuation_table_set` | `2026-12-05` | 只影响契约校验范围，不影响数值可比性 |
+| `migration_segment_policy` | `2026-12-05` | 只影响回放区间口径 |
+
+**期望输出（20261203 vs 20261204，必测用例——恰在换源当日）**：
+```
+[caliber-diff] 2026-12-03 vs 2026-12-04
+[caliber-diff] items_compared=6 changed=1
+[caliber-diff] CHANGED(2026-12-04): snapshot_price_cols 'tencent_all' -> 'wind_first_5cols_tencent_rest'
+[caliber-diff] SCOPE: 快照价格列(last/prev_close/open/high/low) 与 amount/turnover_rate/vol_ratio/float_mv/pb 不同源
+[caliber-diff] RESULT: NOT COMPARABLE — 仅限价格列与量能列；筛选结论可比但须并列标注「快照已换源」
+```
+退出码 `2`。
 
 **期望输出（口径不同时）**：
 ```
-[caliber-diff] 2026-12-02 vs 2026-12-03
-[caliber-diff] CALIBER CHANGED: M1_20d_source 'east_only' -> 'wind_primary_east_fallback'
+[caliber-diff] 2026-11-30 vs 2026-12-01
+[caliber-diff] items_compared=6 changed=1
+[caliber-diff] CHANGED: m1_20d_source 'east_only' -> 'wind_primary_east_fallback'
 [caliber-diff] RESULT: NOT COMPARABLE — 拒绝输出对比表
-[caliber-diff] 影响: 12-02 A=16 只中仅 2 只留存, 新进 12 只
+[caliber-diff] 影响: 12-01 A=18 只中仅 2 只留存, 新进 12 只（需求 §7 实测漂移）
 ```
 退出码 `2`。
+
+> ⚠️ **`m1_20d_source` 是历史漂移行，不在上面六个「2026-12-05 拍板项」里**：它属于需求 §7 表里「已经真实发生过」的四次口径漂移（11-30 `east_full` / 12-01 `east_degraded_1497` / 12-02 `east_degraded_1108` / 12-03 `wind_primary_east_fallback`），`data-model.md` §2.7 已把它列为「另须补的三行历史漂移」。`004_建口径表.sql` 必须把这四行一并 `INSERT OR IGNORE` 落库，否则上面这条示例输出跑不出来。**取值规则**：`caliber-diff d1 d2` 对每个 `item` 取「`effective_date <= 该日` 的最新一行」作为该日有效口径——不许假设表里只有一行。
 
 **期望输出（口径相同时）**：退出码 `0`，输出 A/B/C/D 变化表与标的进出明细。
 
