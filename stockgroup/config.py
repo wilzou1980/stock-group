@@ -1,0 +1,226 @@
+"""口径版本、路径、费率与阈值常量的集中地。
+
+功能：
+    规范 3.2 与 `plan.md:137` 要求「魔法值集中地」——阈值、费率、路径这些数字
+    只能出现在本模块，业务代码一律引用常量名。这样做有两个直接好处：
+    ①口径变更时改一处，不会出现「两个模块各写 0.0003」而在某个边界上差一分；
+    ②验收脚本能靠常量名断言费率存在（`tests/unit/test_fees.py` 就是按
+      「`str(值)` 里含 `0.0003` 且名字全大写」来检索的）。
+
+    本模块**只放常量与极轻量的路径计算**，不放业务逻辑、不 import 任何上层模块
+    （`plan.md` 分层规则：`config` 被全网引用，自己不许反过来依赖别人）。
+
+参数：无。
+返回：无。
+异常：无。
+副作用：无（只求值常量，不建目录、不读文件）。
+
+依据：`plan.md:137`（阈值常量集中地）、`plan.md:338`（Q-08 上限 40 走 config）、
+      `research.md:292`（口径版本表）、`trader-contracts.md:82`（费率必须是 config 常量）、
+      `coding-standard-compliance.md:28/95`（常量要注释、路径用 pathlib）。
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import Path
+
+# ===== 路径 =====
+
+# 仓库根目录：本文件位于 <根>/stockgroup/config.py，故取上两级
+PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+
+# 运行期产物目录（库文件、outputs、tmp），不进 git；.gitignore 里写成 /data/ 只匹配根目录
+DATA_DIR: Path = PROJECT_ROOT / "data"
+
+# 缺省 SQLite 库文件路径
+DB_PATH: Path = DATA_DIR / "stockgroup.db"
+
+# 每日产物根目录：data/outputs/<YYYYMMDD>/
+OUTPUTS_DIR: Path = DATA_DIR / "outputs"
+
+# 临时文件与跳过标记目录
+TMP_DIR: Path = DATA_DIR / "tmp"
+
+# 外部只读数据根：行情层 trade_data 与派生层 data_hub 都在这里，本程序只读不写
+BOT_READONLY_ROOT: Path = Path("D:/AI文档/BOT/groups/股票投资组")
+
+# 行情层目录：日 K 原始 CSV（daily/ etf/ index/ 三个子目录 + universe.csv + meta.json）
+TRADE_DATA_DIR: Path = BOT_READONLY_ROOT / "trade_data"
+
+# 派生层目录：10 类数据集各有自己日期份与 meta
+DATA_HUB_DIR: Path = BOT_READONLY_ROOT / "data_hub"
+
+# 包内迁移脚本目录；注意不是仓库根的 data/migrations（那是运行期目录）
+MIGRATIONS_DIR: Path = PROJECT_ROOT / "stockgroup" / "data" / "migrations"
+
+# ===== 日期格式 =====
+
+# 紧凑日期格式，如 '20261204'；外部数据集文件名一律用它
+DATE_FORMAT_COMPACT: str = "%Y%m%d"
+
+# 带横线日期格式，如 '2026-12-04'；库内 trade_date 一律用它（规范 1.6）
+DATE_FORMAT_DASHED: str = "%Y-%m-%d"
+
+# 时间戳格式，UTC，规范 1.6 固定为 'YYYY-MM-DD HH:MM:SS'
+DATETIME_FORMAT_UTC: str = "%Y-%m-%d %H:%M:%S"
+
+# ===== 账户与本金 =====
+
+# 每位交易员的本金，单位：分，恒为 20 万元；账户四等式的累计收益率分母
+PRINCIPAL_CENTS: int = 20_000_000
+
+# 三个账户标识，顺序即简报与输出里的固定顺序（右长 / 左长 / 右交）
+ACCOUNT_IDS: tuple[str, ...] = ("rightlong", "leftlong", "right")
+
+# 账户 id → 交易员中文名；与 002_建账户表.sql 的三条初值逐字一致
+ACCOUNT_TRADER_NAMES: dict[str, str] = {
+    "rightlong": "右侧长期持有交易员",
+    "leftlong": "左侧长期持有交易员",
+    "right": "右侧交易员",
+}
+
+# ===== 费率（trader-contracts.md §2.1，禁写死在函数体里）=====
+
+# 手续费率，万三，买卖双边收取
+FEE_RATE: Decimal = Decimal("0.0003")
+
+# 印花税率，0.05%，仅卖出单边收取
+TAX_RATE: Decimal = Decimal("0.0005")
+
+# ===== 仓位与止损阈值 =====
+
+# 单只开仓金额上限系数：当时总资产的 1/3（金额上限，不是现金门槛）
+POSITION_SIZE_DIVISOR: Decimal = Decimal(3)
+
+# 同一账户最多同时持有几只
+MAX_HOLDINGS_PER_ACCOUNT: int = 3
+
+# 乙·无条件止损线：跌破「含费成本价 × 0.95」即离场，系数即本常量
+HARD_STOP_LINE_FACTOR: Decimal = Decimal("0.95")
+
+# 甲·连续跌破确认天数：三条线各自独立计数，达到该天数次日开盘卖
+STOP_CONFIRM_DAYS: int = 3
+
+# 丙·禁买期交易日数：止损离场日计第 1 日，第 6 日方可再买
+BAN_PERIOD_TRADING_DAYS: int = 5
+
+# 吊灯线参数：peak_close - 3×ATR14 的 3
+CHANDELIER_ATR_MULTIPLE: Decimal = Decimal(3)
+
+# ATR 窗口长度
+ATR_WINDOW: int = 14
+
+# 止损价参数：买入日 close - 2×ATR14 的 2
+STOP_ATR_MULTIPLE: Decimal = Decimal(2)
+
+# ===== 筛选与分档阈值（spec.md FR-116 起）=====
+
+# 右长 R_S：52 周高点距离下限，dist < -0.03 剔除
+RIGHTLONG_MAX_DIST: Decimal = Decimal("-0.03")
+
+# 右长 R_S：日 K 最少根数，不足 130 根剔除
+RIGHTLONG_MIN_BARS: int = 130
+
+# 右长 R_S：突破回看窗口终点偏移（k[-120:-6]）
+RIGHTLONG_BREAK_WINDOW_START: int = 120
+
+# 右长 R_S：突破回看窗口结束偏移
+RIGHTLONG_BREAK_WINDOW_END: int = 6
+
+# 右长 R_S：最近若干根中突破 brk 的天数要求
+RIGHTLONG_BREAK_DAYS: int = 3
+
+# 右长 R_S：回溯 brk 的 bday 上限底数（max(len-60, 20)）
+RIGHTLONG_BDAY_FLOOR: int = 20
+
+# 右长 R_S：追高阈值，above5 > 5.0 标「追高」
+RIGHTLONG_CHASE_ABOVE_MA5: Decimal = Decimal("5.0")
+
+# 左长 L_S：估值分位上限 15%（PE/PB/PS 三套 5 年分位取最小）
+LEFTLONG_PCT_LIMIT: Decimal = Decimal(15)
+
+# 左长 L_S：距最高收盘的跌幅门槛，drop <= -0.30
+LEFTLONG_DROP_LIMIT: Decimal = Decimal("-0.30")
+
+# 左长 L_S：距最高收盘日的最少自然日数
+LEFTLONG_MIN_DAYS_FROM_TOP: int = 90
+
+# 左长 L_S：缩量门槛，两套窗口的 s4a/s4b 都要 >= 0.40
+LEFTLONG_SHRINK_LIMIT: Decimal = Decimal("0.40")
+
+# 左长 L_S：缩量窗口 s4a 的峰前天数
+LEFTLONG_SHRINK_BEFORE_TOP: int = 20
+
+# 左长 L_S：缩量窗口 s4b 的峰前后各若干天
+LEFTLONG_SHRINK_AROUND_TOP: int = 10
+
+# 左长 L_S：门⑤回看的前 10 个交易日（不含当日）
+LEFTLONG_B5_WINDOW: int = 10
+
+# 右交形态池：候选池上限
+RIGHT_POOL_MAX: int = 260
+
+# 右交形态池：底部区偏离容差
+RIGHT_BOT_DEV: Decimal = Decimal("0.03")
+
+# 右交形态池：两个底之间最少的间隔交易日数
+RIGHT_MIN_GAP: int = 7
+
+# 右交形态池：反弹幅度下限
+RIGHT_MIN_REB: Decimal = Decimal("0.04")
+
+# 右交形态池：突破确认天数
+RIGHT_BREAK_DAYS: int = 3
+
+# 右交形态池：K 线窗口根数
+RIGHT_WINDOW_BARS: int = 250
+
+# 右交形态池：pivot 左右各取几根
+RIGHT_PIVOT_SPAN: int = 3
+
+# 十判据 M3：换手率下限（含）
+M3_TURNOVER_MIN: Decimal = Decimal(1)
+
+# 十判据 M3：换手率上限（含）
+M3_TURNOVER_MAX: Decimal = Decimal(15)
+
+# 十判据 P3：距 52 周高的相对位置下限
+P3_DIST_HI52_MIN: Decimal = Decimal("-0.25")
+
+# 十判据 P1/P2：短期与长期均线窗口
+MA_SHORT_WINDOW: int = 20
+
+# 十判据 P2/P3 用的长期均线窗口
+MA_LONG_WINDOW: int = 60
+
+# ===== 口径与阈值（拍板项落库值，004 已写入库内，此处仅供代码比对）=====
+
+# `pct_watchlist` 名单上限，硬阈值 40 只；实际只数从 meta 读取（拍板 Q-08）
+PCT_WATCHLIST_CAP: int = 40
+
+# 有效截面起点：截面统计强制 trade_date >= 该日（拍板 Q-25）
+EFFECTIVE_SECTION_START: str = "2024-04-17"
+
+# 涨跌停幅度：主板 10%
+PRICE_LIMIT_MAIN: Decimal = Decimal("0.10")
+
+# 涨跌停幅度：创业板与科创板 20%
+PRICE_LIMIT_GEM: Decimal = Decimal("0.20")
+
+# ===== 数据量与性能验收线（判据型数字，代码只用来比对，不用来断言业务值）=====
+
+# 灌库耗时上限，秒，验收线 < 180 s
+INGEST_MAX_SECONDS: float = 180.0
+
+# 库体积上限，MB，验收线 < 500 MB
+DB_MAX_SIZE_MB: float = 500.0
+
+# 全池最新日查询耗时上限，秒，验收线 < 2 s
+CROSS_SECTION_MAX_SECONDS: float = 2.0
+
+# 单日全流水线耗时上限，秒（25 分钟窗口）
+PIPELINE_MAX_SECONDS: float = 1500.0
+
+# 价对账容差，0.5%（snapshot.last vs price_index.last_close）
+PRICE_RECONCILE_TOLERANCE: Decimal = Decimal("0.005")

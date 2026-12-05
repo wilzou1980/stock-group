@@ -26,7 +26,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 CENTS_PER_YUAN: int = 100
 
 # 分的整数表示，用于 quantize 的模板；写成常量避免每次构造 Decimal 字面量
-_ONE_CENT: Decimal = Decimal("1")
+_ONE_CENT: Decimal = Decimal(1)
 
 # 元的两位小数表示，用于反向换算的 quantize 模板
 _YUAN_TWO_DP: Decimal = Decimal("0.01")
