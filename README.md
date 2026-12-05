@@ -6,7 +6,16 @@
 
 承载软件开发相关的工作：需求整理、设计与实现、测试验收。
 
-**当前状态（2026-12-01）**：目录为空，原来的 dev-prep 脚手架（Spring Boot 3 + PostgreSQL + Docker）已由用户明确作废，代码不再恢复。第一个项目等用户指定。
+**当前状态（2026-12-05）**：第一个项目已定为「股票投资组程序化流水线」（Python 3.12 + SQLite，CLI 单进程），设计文档在 `specs/001-stockgroup-pipeline/`，源码目录 `stockgroup/` 与 `tests/` 已建骨架、尚无实现代码。原 dev-prep 脚手架（Spring Boot 3 + PostgreSQL + Docker）已于 2026-12-01 由用户作废，不会恢复。
+
+## 仓库与远端
+
+| 仓库 | 本地路径 | 远端 |
+|---|---|---|
+| 工作区根（代码+设计+规范） | `D:\AI文档\软件开发` | `git@github.com:wilzou1980/stock-group.git` 分支 `main` |
+| 文档交付（只放文档） | `D:\AI文档\软件开发\output` | `git@github.com:wilzou1980/software-dev.git` 分支 `main` |
+
+推送步骤、SSH 配置、五个必踩的坑见 `docs\运维\Git推送指引_20261205.md`。**本机 HTTPS 不通，只能 SSH；不能建仓库（无凭据、gh 未登录），建仓库须请用户网页操作。**
 
 ## 成员
 
