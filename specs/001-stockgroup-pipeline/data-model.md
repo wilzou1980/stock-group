@@ -446,6 +446,36 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | 距 52 周高（R_S） | `dist = last / hi52 - 1` | 淘汰线是 `dist < -0.03`，**不是全市场分位前 20%**（该标签 2026-12-02 已废） |
 | 棘轮 | 见 §2.4 | 只上不下，`1e-9` 容差判新高 |
 
+### 5.0 涨跌停价的唯一实现（C-06 契约缺口补齐）
+
+上表「涨跌停价」一行只给了公式，没钉死函数名与 `pct` 的正负语义，导致测试只能按实现反推（`docs/测试/第二批补充用例报告_20261205.md:189-193`）。补为可判定契约：
+
+```python
+def limit_prices(prev_close: str, pct: str) -> tuple[Decimal, Decimal]:
+    """返回 (涨停价, 跌停价)。"""
+
+def board_price_limit_pct(board: str) -> str:
+    """可交易池 board 列 → 涨跌幅幅度字符串。"""
+```
+
+| 契约项 | 规定 | 依据/反例 |
+|---|---|---|
+| 函数名与签名 | `limit_prices(prev_close: str, pct: str) -> tuple[Decimal, Decimal]` | 入参一律**字符串**，不用 float；实现见 `stockgroup/data/contracts.py:42` |
+| `pct` 语义 | **板块涨跌幅正值**（主板 `'0.10'`、创业板/科创板 `'0.20'`），**跌停由函数内部取负**，调用方不得传负数 | 传 `'-0.10'` 会得到 `(9.05, 11.06)`，两个返回值对调，等于把涨停当跌停——见下方实测 |
+| 返回顺序 | **`(涨停价, 跌停价)`**，先涨后跌，不可对调 | 调用方按元组下标取值，顺序即契约 |
+| 舍入 | `quantize(Decimal('0.01'), ROUND_HALF_UP)`，**禁内置 `round()`** | `10.05×1.1` 交易所口径 `11.06`，内置 `round()` 得 `11.05` |
+| 板块幅度映射 | `board_price_limit_pct(board)` → `'0.20'`（创业板、科创板）/ `'0.10'`（其余含北交所） | 未知板块按 10% 保守处理，宁紧不松 |
+
+**实测证据（2026-12-05，`python -c` 直接调用）**：
+
+```
+limit_prices('10.05', '0.10')  = (Decimal('11.06'), Decimal('9.05'))
+limit_prices('9.225', '0.10')  = (Decimal('10.15'), Decimal('8.30'))
+limit_prices('10.05', '-0.10') = (Decimal('9.05'), Decimal('11.06'))   ← 反证：负 pct 会让涨跌对调
+board_price_limit_pct('创业板') = 0.20 ; board_price_limit_pct('沪主板') = 0.10
+signature = (prev_close: 'str', pct: 'str') -> 'tuple[Decimal, Decimal]'
+```
+
 ### 5.1 元 ↔ 分 的唯一换算层（`data/money.py`）
 
 规范 1.6 与 3.2-11 要求「金额只整数分」。外部 CSV 里全是**元**（`205173.27`、`3140.055`），所以必须有一处专门做 `元 → 分`，禁止各模块各写 `int(x * 100)`。

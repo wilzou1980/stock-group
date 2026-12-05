@@ -33,14 +33,14 @@ python -m stockgroup init --db data\stockgroup.db
 **期望输出**：
 
 ```
-init db=data\stockgroup.db schema_version=1 tables=8
+init db=data\stockgroup.db schema_version=4 tables=8
 ```
 
 建 7 张业务表：`bar` / `account` / `trade` / `ratchet` / `stopcount` / `holding` / `caliber`，另有 `schema_version` 1 张，**合计 8 张用户表**（开发经理 2026-12-05 裁定：`tables` 口径 = 数据库内全部用户表，含 `schema_version`）。
 
 > `tables` 这个数**不许写字面量**，必须由程序从 `sqlite_master` 数出来（`SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`），再打印（§3.6 判据型数字不许写死）。上面 `tables=8` 是 `init` 跑完后的期望输出，不是代码里的常量。
 
-**幂等**：重复执行输出 `init db=... schema_version=1 (existing, verified)`，不丢数据。
+**幂等**：重复执行输出 `init db=... schema_version=4 (existing, verified)`，不丢数据。
 
 **初始化三个账户**（本金各 20 万）：
 
@@ -51,8 +51,10 @@ python -m stockgroup account init 2026-10-19
 **期望输出**：
 
 ```
-account init date=2026-10-19 created=3 (rightlong, leftlong, right) principal=200000
+account init date=2026-10-19 created=0 (rightlong, leftlong, right) principal=200000
 ```
+
+> `created=0`：三行账户初值由 002 迁移的 `INSERT OR IGNORE` 打底（`data-model.md:341`），`init` 跑完三行已存在，本命令只做幂等确保；`created` 是本次实际新增行数，不是账户总数。（开发经理 2026-12-05 裁定：契约文本错、代码对）
 
 ---
 

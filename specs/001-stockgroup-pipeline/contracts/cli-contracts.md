@@ -27,13 +27,15 @@ python -m stockgroup init [--db PATH]
 
 **期望输出（首次建库，2026-12-05 规格）**：
 ```
-init db=data\stockgroup.db schema_version=1 tables=8
+init db=data\stockgroup.db schema_version=4 tables=8
 ```
 
 **期望输出（重复执行，幂等）**：
 ```
-init db=data\stockgroup.db schema_version=1 (existing, verified)
+init db=data\stockgroup.db schema_version=4 (existing, verified)
 ```
+
+> `schema_version=4` 的取值依据：`schema_version` 是**迁移登记表**（`data-model.md:345`：`version INTEGER PRIMARY KEY`、`file_name`、`applied_at`），`init` 按序跑完 001~004 四份迁移后 `max(version)` 必然 = 4；输出取 `SELECT coalesce(max(version),0)`（`stockgroup/cli.py:286`），不写字面量，加迁移会自动跟上。旧稿写 1 是错的，已由开发经理 2026-12-05 裁定「契约文本错、代码对」。
 
 **验收**：
 - `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'` = `8`
@@ -58,12 +60,14 @@ python -m stockgroup account init <YYYY-MM-DD> [--db PATH]
 | `<YYYY-MM-DD>` | 是 | 建账日期，也接受紧凑格式 `YYYYMMDD`（内部归一化）；写入 `account.created_at` 时取该日 `00:00:00`（UTC，规范 1.6 要求时间存 TEXT 固定 `YYYY-MM-DD HH:MM:SS`） |
 | `--db PATH` | 否 | 目标库路径，缺省 `data/stockgroup.db` |
 
-**行为**：向 `account` 表插入三行——`rightlong`（右侧长期持有交易员）、`leftlong`（左侧长期持有交易员）、`right`（右侧交易员），每个 `principal_cents = 20000000`（＝20 万元，金额存整数分，规范 3.1-6），`cash_cents` 同为 `20000000`。
+**行为**：确保 `account` 表存在三行初值——`rightlong`（右侧长期持有交易员）、`leftlong`（左侧长期持有交易员）、`right`（右侧交易员），每个 `principal_cents = 20000000`（＝20 万元，金额存整数分，规范 3.1-6），`cash_cents` 同为 `20000000`。**三行由 002 迁移自带的 `INSERT OR IGNORE` 打底**（`data-model.md:341`、`:144-151`），本命令只是**幂等确保**，不新建、不覆盖已变化的现金。
 
 **期望输出**：
 ```
-account init date=2026-10-19 created=3 (rightlong, leftlong, right) principal=200000
+account init date=2026-10-19 created=0 (rightlong, leftlong, right) principal=200000
 ```
+
+> `created=0` 的依据：`init` 跑完时 002 迁移已经把三行 `INSERT OR IGNORE` 灌进去了（`data-model.md:144-148`），所以本命令正常情况下**一行都不新增**。`created` 报的是本次实际新增行数，不是账户总数；只有跳过 `init`、直接对空 `account` 表执行时才可能非 0。旧稿写 3 与「三行已存在」自相矛盾，已由开发经理 2026-12-05 裁定改为 0。
 
 **验收**：
 - `SELECT count(*) FROM account` = `3`
