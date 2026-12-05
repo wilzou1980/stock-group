@@ -120,7 +120,7 @@ specs/001-stockgroup-pipeline/
 ├── quickstart.md    # Phase 1：从零到跑通一天的可执行步骤
 ├── contracts/       # Phase 1
 │   ├── csv-contracts.md              # trade_data 6 类 + data_hub 15 类的真实表头与断言
-│   ├── cli-contracts.md              # 9 条命令的入参/退出码/输出
+│   ├── cli-contracts.md              # 11 条命令的入参/退出码/输出
 │   ├── trader-contracts.md           # 共享基类接口 + 三个策略插件必须实现的方法
 │   └── coding-standard-compliance.md # v1.1 规范逐条映射 + D-07/D-08/D-09 实测
 ├── spec.md          # 缺（需需求方补，见「尚欠项」）

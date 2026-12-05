@@ -434,4 +434,4 @@ PYTHONPATH=./vendor <python> -m pytest tests -q   # → 87 passed
 | **Q-23** | Python 单文件行数上限取 600 行是否合适？规范只给了 Java 500 / Vue 400，未给 Python | 影响 `check.py` 与 `base.py` 的拆分粒度 |
 | **Q-24** | `mypy` 用默认基线还是 `--strict`？ | `--strict` 对 `sqlite3.Row` 的 `Any` 返回会大量误报，可能逼出大量 `cast` |
 | **Q-25** | 「全量迁」的实际边界（`MIN`=2023-11-28 但只 1 只、有效截面 2024-04-17、`pct_local` 8 天且缺 20261202/03、10 表全齐 5 天、缺口 47 条、账本逐笔起点 2026-11-23）是否即预期 | 不确认则回放一跑就被当成「迁移漏数据」反复追查 |
-| **Q-26** | `ingest` 与 `ingest-hub` 是否分两条命令 | 分两条避免重演 12-03 两层混写，但命令数 8→9 |
+| **Q-26** | `ingest` 与 `ingest-hub` 是否分两条命令 | 分两条避免重演 12-03 两层混写，但命令数 8→9（该决策作出时尚未纳入 `init` 与 `account init`，当前契约共 **11 条命令**，见 `cli-contracts.md` 文首命令清单） |

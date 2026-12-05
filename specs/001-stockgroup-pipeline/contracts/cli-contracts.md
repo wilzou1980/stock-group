@@ -3,22 +3,17 @@
 **命令入口**：`python -m stockgroup <子命令> [参数]`
 **所有命令**：默认从 `data/stockgroup.db` 读写，`--db <path>` 可覆盖；`--json` 输出机器可读。
 
----
+**章程约定**：
+- 命令章节统一 `## 命令 <序号>. <命令名>`，序号 **1~11 连续、不跳号**。
+- 非命令章节集中在文末，统一 `## 附录 A/B/C`。
+- 各命令末尾的「**退出码**」一行只列该命令可能返回的码；码的含义与触发条件见 **附录 B**。
+- 日期一律按**位置参数**传，两种书写格式的归一化规则见 **附录 A**。
 
-## 退出码约定（全局）
-
-| 码 | 含义 | 触发 |
-|---:|---|---|
-| `0` | 成功 | 全部门禁通过 |
-| `1` | 用法错误 | 参数非法、日期格式错、未知子命令 |
-| `2` | **门禁失败** | 任一断言不过（mismatch≠0、FAIL≠0、四式不平、漏斗不闭合、md5 不等） |
-| `3` | 数据缺失 | 所需数据集不存在或 as_of 落后 |
-
-**`2` 与 `3` 必须可区分**：`2` 是「数据在但不对」，`3` 是「数据没到」。混用会让流水线无法判断该重跑抓数还是该报警。
+**命令清单（11 条）**：`init`（命令 1）、`account init`（命令 2）、`ingest`（命令 3）、`ingest-hub`（命令 4）、`check`（命令 5）、`trader`（命令 6）、`screen`（命令 7）、`report`（命令 8）、`run`（命令 9）、`caliber-diff`（命令 10）、`bench`（命令 11）。
 
 ---
 
-## 0. `init` — 建库建表（新库第一步）
+## 命令 1. `init` — 建库建表（新库第一步）
 
 ```
 python -m stockgroup init [--db PATH]
@@ -42,7 +37,7 @@ init db=data\stockgroup.db schema_version=1 (existing, verified)
 
 **验收**：
 - `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'` = `8`
-- **`tables` 这个数不许在代码里写字面量**，必须由上句数出来再打印（§3.6 判据型数字不许写死）
+- **`tables` 这个数不许在代码里写字面量**，必须由上句数出来再打印（`coding-standard-compliance.md` §3.6 判据型数字不许写死）
 - 连接建立后 `PRAGMA foreign_keys` 已生效，可直接跑 `PRAGMA foreign_keys;` 返回 `1`
 - `sqlite_master` 里 7 张业务表名与 `data-model.md` §2 完全一致，无多余以 `tbl_`/`t_` 为前缀的表
 - **幂等**：第二次执行退出码 `0`、输出 `(existing, verified)`、**不 DROP 不重建、表内行数不变**（重复跑 `init` 后 `SELECT COUNT(*) FROM bar` 必须与首次一致）
@@ -52,7 +47,7 @@ init db=data\stockgroup.db schema_version=1 (existing, verified)
 
 ---
 
-## 0b. `account init` — 建三个账户
+## 命令 2. `account init` — 建三个账户
 
 ```
 python -m stockgroup account init <YYYY-MM-DD> [--db PATH]
@@ -78,11 +73,11 @@ account init date=2026-10-19 created=3 (rightlong, leftlong, right) principal=20
 
 **退出码**：`0` 成功或已存在 / `1` 用法错误（缺日期、日期格式非法、未知参数）/ `2` `account` 表不存在（未先跑 `init`）/ `3` 数据库文件不存在。
 
-> **为什么补这两条**：`quickstart.md:30-51` 一直在用 `init` 与 `account init`，但本文此前只定义了 9 条命令（ingest / ingest-hub / check / trader / screen / report / run / caliber-diff / bench），这两条属**契约空白**（开发经理 2026-12-05 复核确认，`grep -n "init" cli-contracts.md` 零命中）。本条规格以 `quickstart.md:30-51` 的期望输出为准，未另定格式。
+> **为什么补这两条**：`quickstart.md:30-51` 一直在用 `init` 与 `account init`，但本文此前只定义了 9 条命令（ingest / ingest-hub / check / trader / screen / report / run / caliber-diff / bench），这两条属**契约空白**（开发经理 2026-12-05 复核确认，`grep -n "init" cli-contracts.md` 零命中）。本条规格以 `quickstart.md:30-51` 的期望输出为准，未另定格式。补入后本文共 **11 条命令**（`init` 与 `account init` 作为命令 1、2 置前，其余原命令依次顺延为 3~11）。
 
 ---
 
-## 1. `ingest` — CSV 灌入 SQLite
+## 命令 3. `ingest` — CSV 灌入 SQLite
 
 ```
 python -m stockgroup ingest <YYYY-MM-DD> [--full] [--all] [--db PATH]
@@ -117,7 +112,7 @@ python -m stockgroup ingest <YYYY-MM-DD> [--full] [--all] [--db PATH]
 
 ---
 
-## 1b. `ingest-hub` — data_hub 历史份入档（不重算）
+## 命令 4. `ingest-hub` — data_hub 历史份入档（不重算）
 
 ```
 python -m stockgroup ingest-hub --from <YYYYMMDD> --to <YYYYMMDD> [--db PATH]
@@ -145,7 +140,7 @@ python -m stockgroup ingest-hub --from <YYYYMMDD> --to <YYYYMMDD> [--db PATH]
 
 ---
 
-## 2. `check` — 数据层门禁
+## 命令 5. `check` — 数据层门禁
 
 ```
 python -m stockgroup check <YYYY-MM-DD> [--json]
@@ -168,17 +163,17 @@ SUMMARY as_of=2026-12-04 rows=4606 mismatch=0 gaps=4 FAIL=0
 | latest md5 | `_latest` 与当日份 | md5 完全相等 |
 | meta as_of | meta 的 as_of | 等于当日 |
 | generated_at | meta 生成时间 | 不晚于 CSV mtime |
-| 列数契约 | 各表列数 | 等于 §3.1 所列（**只增不减**，`5.14`） |
+| 列数契约 | 各表列数 | 等于 `csv-contracts.md` §3.1 所列（**只增不减**，`5.14`） |
 | 价对账 | `snapshot.last` vs `price_index.last_close` | 容差 0.5%，**mismatch = 0** |
 | 行尾/BOM | 当日份风格一致 | 符合 `bom_manifest.json` |
 | gaps 自洽 | meta 自报 vs 文件 | `total_in_file == len(gaps)`（`5.13`） |
 | 整列空 | 空列必须在 gaps | 空列未登记即 FAIL（`5.12`） |
 
-**日期参数陷阱**：传紧凑 `20261204` 或带横线 `2026-12-04` 都必须工作。现有脚本 `check_daily.py:17` 只接受紧凑格式，传带横线会被拼成 `2026--1-2-02` 致 FAIL=4 假警报 —— 新 CLI 在入口归一化，并加一条测试守住。
+**日期参数陷阱**：传紧凑 `20261204` 或带横线 `2026-12-04` 都必须工作。现有脚本 `check_daily.py:17` 只接受紧凑格式，传带横线会被拼成 `2026--1-2-02` 致 FAIL=4 假警报 —— 新 CLI 在入口归一化（规则见**附录 A**），并加一条测试守住。
 
 ---
 
-## 3. `trader` — 单个交易员复盘
+## 命令 6. `trader` — 单个交易员复盘
 
 ```
 python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
@@ -225,7 +220,7 @@ python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
 
 ---
 
-## 4. `screen` — 十判据分档
+## 命令 7. `screen` — 十判据分档
 
 ```
 python -m stockgroup screen <YYYY-MM-DD> [--json] [--detail-csv PATH]
@@ -247,7 +242,7 @@ python -m stockgroup screen <YYYY-MM-DD> [--json] [--detail-csv PATH]
 
 ---
 
-## 5. `report` — 生成四份产物
+## 命令 8. `report` — 生成四份产物
 
 ```
 python -m stockgroup report <YYYY-MM-DD> [--send-mail]
@@ -277,7 +272,7 @@ python -m stockgroup report <YYYY-MM-DD> [--send-mail]
 
 ---
 
-## 6. `run` — 跑完一整天
+## 命令 9. `run` — 跑完一整天
 
 ```
 python -m stockgroup run <YYYY-MM-DD> [--send-mail] [--force]
@@ -314,7 +309,7 @@ lock → check → ingest → builder校验 → screen ┐
 
 ---
 
-## 7. `caliber-diff` — 口径对比
+## 命令 10. `caliber-diff` — 口径对比
 
 ```
 python -m stockgroup caliber-diff <d1> <d2>
@@ -359,7 +354,7 @@ python -m stockgroup caliber-diff <d1> <d2>
 
 ---
 
-## 8. `bench` — 性能与迁移边界自证
+## 命令 11. `bench` — 性能与迁移边界自证
 
 ```
 python -m stockgroup bench
@@ -384,7 +379,7 @@ python -m stockgroup bench
 
 ---
 
-## 9. 日期参数统一规则（全命令适用）
+## 附录 A 日期参数统一规则（全命令适用）
 
 **必须同时接受两种格式并在入口归一化**：
 - 紧凑 `20261204`
@@ -396,9 +391,24 @@ python -m stockgroup bench
 
 ---
 
-## 10. 待确认
+## 附录 B 退出码约定（全命令适用）
+
+| 码 | 含义 | 触发 |
+|---:|---|---|
+| `0` | 成功 | 全部门禁通过 |
+| `1` | 用法错误 | 参数非法、日期格式错、未知子命令 |
+| `2` | **门禁失败** | 任一断言不过（mismatch≠0、FAIL≠0、四式不平、漏斗不闭合、md5 不等） |
+| `3` | 数据缺失 | 所需数据集不存在或 as_of 落后 |
+
+**`2` 与 `3` 必须可区分**：`2` 是「数据在但不对」，`3` 是「数据没到」。混用会让流水线无法判断该重跑抓数还是该报警。
+
+各命令正文的「**退出码**」一行只列该命令实际会返回的子集，语义一律以上表为准。
+
+---
+
+## 附录 C 待确认
 
 - `trader` 默认不写库（只读复盘），是否可接受？还是要求复盘即入库？（Q-14）
 - `run` 的 25 分钟上限是否需要更严（现 collector 实测 514s 已占 8.6 分钟）？（Q-15）
-- ~~`ingest` 需要 `--all` 全量历史灌入与 `ingest-hub` 子命令吗？~~ → **已定**：用户 2026-12-05 拍板「历史数据全量迁移」，两个入口均采纳，见 §1 与 §1b。
-- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令，理由是两层数据结构与门禁不同（行情 vs 10 类数据集），合并会重演 12-03 两层混写。但命令条数从 8 增到 9，是否接受？（Q-26）
+- ~~`ingest` 需要 `--all` 全量历史灌入与 `ingest-hub` 子命令吗？~~ → **已定**：用户 2026-12-05 拍板「历史数据全量迁移」，两个入口均采纳，见命令 3 与命令 4。
+- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令（命令 3、命令 4），理由是两层数据结构与门禁不同（行情 vs 10 类数据集），合并会重演 12-03 两层混写。该决策作出时尚只有 9 条命令，加上后来补入的 `init` 与 `account init` 后**当前契约共 11 条命令**（见文首命令清单）。（Q-26）

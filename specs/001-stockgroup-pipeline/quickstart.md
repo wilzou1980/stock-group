@@ -92,7 +92,7 @@ python -m stockgroup ingest 2026-12-05 --incremental
 ingest date=20261205 incremental=true rows_added=4602 rows_skipped=0 elapsed=1.2s
 ```
 
-**再灌 data_hub 的历史层**（与行情分开，见 `contracts/cli-contracts.md` §1b）：
+**再灌 data_hub 的历史层**（与行情分开，见 `contracts/cli-contracts.md` **命令 4 `ingest-hub`**）：
 
 ```bash
 python -m stockgroup ingest-hub --from 20261106 --to 20261204
@@ -415,7 +415,7 @@ if not password:
 python -m stockgroup report 2026-12-04
 ```
 
-> 自证（`self-check`）**不是开关**，`report` 每次都做：`contracts/cli-contracts.md:189` 的命令签名只有 `report <YYYY-MM-DD> [--send-mail]`，没有 `--self-check`，且 `:202` 的默认期望输出里就带 `[report] self-check: team-balance=OK funnel=OK copies-md5=OK`。故此处不再传任何修饰符。
+> 自证（`self-check`）**不是开关**，`report` 每次都做：`contracts/cli-contracts.md` **命令 8** 的命令签名只有 `report <YYYY-MM-DD> [--send-mail]`，没有 `--self-check`，且同一命令的默认期望输出里就带 `[report] self-check: team-balance=OK funnel=OK copies-md5=OK`。故此处不再传任何修饰符。
 
 **期望输出**：
 
@@ -448,7 +448,7 @@ latest 一致: 4/4
 - [ ] `trader right 2026-12-04` 输出 `200000.00`
 - [ ] `screen 2026-12-04` 输出 `A=8 B=39 C=40 D=4336 sum=4423`
 - [ ] `report 2026-12-04` 四份文件齐全且 `latest 一致: 4/4`
-- [ ] `caliber-diff 2026-12-03 2026-12-04` 输出 `items_compared=6 changed=1`（`snapshot_price_cols`）与 `NOT COMPARABLE — 仅限价格列与量能列`，**退出码 2**（这两天恰在换源当日，不是 `comparable: YES`；契约见 `contracts/cli-contracts.md` §7 必测用例）
+- [ ] `caliber-diff 2026-12-03 2026-12-04` 输出 `items_compared=6 changed=1`（`snapshot_price_cols`）与 `NOT COMPARABLE — 仅限价格列与量能列`，**退出码 2**（这两天恰在换源当日，不是 `comparable: YES`；契约见 `contracts/cli-contracts.md` **命令 10 `caliber-diff`** 的必测用例）
 - [ ] `caliber-diff 2026-12-04 2026-12-04` 输出 `IDENTICAL` 且 `comparable: YES`、退出码 0（同一天才该是 YES）
 - [ ] `PYTHONPATH=./vendor <python> -m pytest tests -q` 输出 `87 passed`
 - [ ] `<python> tools/check_docstrings.py tools stockgroup` 输出 `D-07 缺 docstring 的函数数=0`（当前 `stockgroup/` 无 `.py`，实际只检到 4 个文件）
@@ -492,7 +492,7 @@ latest 一致: 4/4
 
 2. **「全量迁移」实际能迁到的范围**（Q-25 已拍：按 A/B/C/C− 四段）：磁盘上的行情是 640 根滚动窗口的**逐股**快照，且窗口以每只股票自己的最后交易日为右端。实测 `MIN(trade_date)` = **2023-11-28**，但那天只有 **1 只**（`002731`，停牌把窗口整体前移）；2024-04-17 之前 92 个交易日**合计只有 4,349 行、单日最多 726 只**，不是全池截面；2024-04-17 起 640 个交易日**单日最少 4,425 只**。另 `pct_local` **只有 8 天**（20261123 起，缺 20261202、20261203），10 表全齐只有 5 天。所以「全量迁」= 迁完磁盘上存在的全部（含 92 天稀疏尾巴），**截面统计强制 `trade_date >= '2024-04-17'`**，不是 2023-11-28。
 3. **账本逐笔可复算起点是 2026-11-23**：20261021~20261104 共 11 天只有简报、无对应行情 CSV，只能比总资产不能复算交易；左长与右交没有 `acct_*.py`，逐笔流水需从 `_calc_*`/`_gen_*`/`_agg_*` 重建。一期验收因此拆成「逐笔可复算区间」与「结果可比区间」两条。
-4. **`ingest-hub` 是否单独成命令**（Q-26）：现方案 `ingest`（行情）与 `ingest-hub`（data_hub 10 类数据集）分两条，避免重演 12-03 两层混写；但命令数从 8 增至 9。
+4. **`ingest-hub` 是否单独成命令**（Q-26）：现方案 `ingest`（行情）与 `ingest-hub`（data_hub 10 类数据集）分两条，避免重演 12-03 两层混写；但命令数从 8 增至 9（该决策作出时尚未纳入 `init` 与 `account init`，当前契约共 **11 条命令**，见 `contracts/cli-contracts.md` 文首命令清单）。
 
 ---
 
