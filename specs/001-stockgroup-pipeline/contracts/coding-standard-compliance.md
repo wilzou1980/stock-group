@@ -131,7 +131,7 @@
 
 规范第 4 节的 D-07/D-08/D-09 三条是 Python/SQLite 专用。本方案已把它们落成三个真实脚本，**全部只用标准库**（`ast`、`pathlib`、`sys`），因此**不需要 vendor**，任何环境都能跑。
 
-三个脚本位于 `tools/`，实测行数：`check_docstrings.py` 142 行、`check_py_lint.py` 289 行、`check_sql.py` 287 行（另加 `vendor_bootstrap.py` 528 行，共 4 个被检查文件）。
+三个脚本位于 `tools/`，实测行数：`check_docstrings.py` 142 行、`check_py_lint.py` 289 行、`check_sql.py` 366 行（另加 `vendor_bootstrap.py` 528 行，共 4 个被检查文件）。
 
 统一用 DSH 运行时 python 执行（`D:\deepseek\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe`，3.12.14 / sqlite3 3.53.1）。
 
@@ -140,7 +140,7 @@
 命令：
 
 ```bash
-<python> tools/check_docstrings.py tools
+<python> tools/check_docstrings.py tools stockgroup
 ```
 
 **真实输出（2026-12-04 22:09 实测，第四轮修复后）**：
@@ -158,7 +158,7 @@ exit=0
 命令：
 
 ```bash
-<python> tools/check_py_lint.py tools
+<python> tools/check_py_lint.py tools stockgroup
 ```
 
 **真实输出（2026-12-04 22:09 实测，第四轮修复后）**：
@@ -195,9 +195,25 @@ exit=0
 
 ```bash
 <python> tools/check_sql.py
-# 或用 --root 指定其他仓库根
+# 或用 --root 指定其他仓库根（**只认 --root，不认位置参数**）
 <python> tools/check_sql.py --root <路径>
 ```
+
+**参数只认 `--root <路径>`，位置参数会报错退出 2（2026-12-05 修）**：原实现把未知参数**静默忽略**——传一个样本目录进去，脚本照旧只扫当前目录并返回 0，看起来像「通过」，实则样本根本没被检查。这比路径错位更容易误导验收，已改为遇到无法识别的参数即打用法错误、`exit=2`；`--root` 缺取值同样 `exit=2`。三种情形实测：
+```
+$ <python> tools/check_sql.py <某样本目录>
+D-09 用法错误：无法识别的参数 …。本脚本只接受 `--root <路径>`；要检查某个样本目录请写成 `--root <该目录>`，位置参数不会被当成目录。
+EXIT=2
+
+$ <python> tools/check_sql.py --root
+D-09 用法错误：--root 缺少取值
+EXIT=2
+
+$ <python> tools/check_sql.py
+D-09 SQL 注释缺项=0  PRAGMA foreign_keys 命中=0  WAL 残留=0
+EXIT=1
+```
+配套改了 `stderr` 的 UTF-8 重配置（`sys.stderr.reconfigure(encoding="utf-8")`）：错误信息走 stderr，Windows 控制台默认 GBK 会把中文变成一串问号，等于没报。
 
 三项判定方式：
 

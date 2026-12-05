@@ -22,9 +22,12 @@
 import sys
 from pathlib import Path
 
-# Windows 控制台默认 GBK，直接打印中文会乱码；在任何输出前切到 UTF-8
+# Windows 控制台默认 GBK，直接打印中文会乱码；在任何输出前切到 UTF-8。
+# stderr 也必须切：用法错误与门禁提示走 stderr，不切会成一串问号，看不出错在哪。
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8")
 
 # SQL 迁移脚本目录，相对仓库根。
 # 方案定的是包内路径 stockgroup/data/migrations（见 specs/001-stockgroup-pipeline/plan.md 源码结构），
@@ -283,16 +286,17 @@ def main(argv: list[str]) -> int:
     """脚本入口：跑 D-09 三项并打印汇总行。
 
     Args:
-        argv: 命令行参数，支持 `--root <路径>` 指定仓库根，默认为当前目录。
+        argv: 命令行参数，仅支持 `--root <路径>` 指定仓库根，默认为当前目录。
+            任何其它参数（含位置参数）都会判为用法错误并退出，不做静默忽略。
 
     Returns:
-        进程退出码，0 为通过、1 为存在问题。
+        进程退出码，0 为通过、1 为存在问题、2 为用法错误。
 
     Raises:
         无。
 
     副作用：
-        向标准输出打印明细与汇总行（脚本工具输出，非日志）。
+        向标准输出打印明细与汇总行，向标准错误打印用法错误（脚本工具输出，非日志）。
     """
     root = Path(".")
     args = argv[1:]
@@ -300,6 +304,33 @@ def main(argv: list[str]) -> int:
         position = args.index("--root")
         if position + 1 < len(args):
             root = Path(args[position + 1])
+    # 逐项核对参数：除 --root 及其取值外一律视为用法错误。
+    # 不做静默忽略——位置参数被悄悄丢弃时，检查器照常扫当前目录并返回 0，
+    # 看起来像「通过」，实际样本目录根本没被检查，比直接报错更误导验收。
+    known: set[str] = {"--root"}
+    unknown: list[str] = []
+    skip_next = False
+    for index, item in enumerate(args):
+        if skip_next:
+            skip_next = False
+            continue
+        if item == "--root":
+            if index + 1 >= len(args):
+                print("D-09 用法错误：--root 缺少取值", file=sys.stderr)
+                return 2
+            skip_next = True
+            continue
+        if item not in known:
+            unknown.append(item)
+    if unknown:
+        print(
+            "D-09 用法错误：无法识别的参数 "
+            + " ".join(unknown)
+            + "。本脚本只接受 `--root <路径>`；"
+            "要检查某个样本目录请写成 `--root <该目录>`，位置参数不会被当成目录。",
+            file=sys.stderr,
+        )
+        return 2
 
     migrations_dirs = [root / MIGRATIONS_DIR, root / MIGRATIONS_DIR_FALLBACK]
     comment_problems = check_sql_comments_multi(migrations_dirs)

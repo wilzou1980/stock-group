@@ -84,7 +84,11 @@ python -m stockgroup run 2026-12-04
 
 ## 宪章检查
 
-**门禁来源**：`.specify/memory/constitution.md` v1.0（生效 2026-12-05，共七条）。2026-12-05 由开发经理补齐，`setup-plan.ps1 -Json` 实测退出码 0，输出 `BRANCH=main`、`FEATURE_DIR=...\specs\001-stockgroup-pipeline`、`WARNINGS=["FEATURE_SPEC 不存在：...\spec.md"]`（`spec.md` 仍缺，只告警不中断）。
+**门禁来源**：`.specify/memory/constitution.md` v1.0（生效 2026-12-05，共七条）。2026-12-05 由开发经理补齐，同日又把 `spec.md` 缺失从告警升为**硬门禁**。实测两态（2026-12-05 10:14 复跑）：
+- 默认（`spec.md` 缺失）：输出 `"GATE":"blocked"`、`BRANCH=main`、`FEATURE_DIR=...\specs\001-stockgroup-pipeline`、`WARNINGS=["FEATURE_SPEC 不存在：...\spec.md"]`，**exit=2**，stderr `门禁未通过：... 补 spec.md，或加 -AllowMissingSpec 显式放行。`
+- 加 `-AllowMissingSpec`：`"GATE":"pass"`、exit=0，`WARNINGS` 里多一条「门禁已显式放行……下游报告必须转述本条」。
+
+**当前本方案处于 blocked 状态**，这是如实结果：`spec.md` 我不代写，等需求方补。
 
 逐条对照七条（非模板默认五条）：
 
@@ -100,7 +104,7 @@ python -m stockgroup run 2026-12-04
 
 **条款来源须如实标注**：宪章七条中，**第一条、第五条、第六条、第七条标 `[用户已定]`**；**第二条、第三条、第四条标 `[经理代拟]`** —— 这三条（依赖倒置、覆盖率、Mock 边界）是为让门禁可执行而由开发经理起草的，**用户尚未逐条确认**。若用户否决其中任一条，上表对应行需重写，但不影响其余条款的通过状态。
 
-**尚欠项**：`specs/001-stockgroup-pipeline/spec.md` 仍不存在（需求来源是外部文档 `D:\AI文档\BOT\sessions\2026-12-03-2000-股票投资组程序化需求\股票投资组程序化_需求文档_v1.md`，不在本工作区）。`setup-plan.ps1` 会持续报此 WARNING，属预期；补 `spec.md` 须由需求方完成，我不代写。
+**尚欠项**：`specs/001-stockgroup-pipeline/spec.md` 仍不存在（需求来源是外部文档 `D:\AI文档\BOT\sessions\2026-12-03-2000-股票投资组程序化需求\股票投资组程序化_需求文档_v1.md`，627 行 / 32,667 B / md5 `678ddfb8167ef6e3f5a7d3a95aaf17e3`，不在本工作区）。开发经理 2026-12-05 已把缺 spec 升为硬门禁，`setup-plan.ps1` **会 exit 2 阻断**，不再是只告警。补 `spec.md` 需先把需求文档放进本工作区 `docs\需求\`（取件由用户完成，我不跨工作区引用），再由我按 `.specify/templates/spec-template.md` 的五条铁律转录（开发经理已授权，条件是逐条标 `[来源：…]`、不代做需求判断、不可判定项直接标出）。
 
 ---
 
@@ -322,7 +326,7 @@ report.model ← 只接收上游算好的 dict/dataclass，不自己查库
 
 完整清单见 `research.md` §待确认。**v1.1 规范落地后，原先的 Q-02（技术栈冲突）已由用户 m00323 拍板解除**；**Q-21（体积/耗时翻倍）与 Q-04（历史数据全量迁移）已由用户 2026-12-05 拍板接受/全量迁**。原列七条中，**Q-01、Q-03 已由开发经理于 2026-12-05 解除**（见下）；**仍待用户拍板的七条是 Q-05 / Q-06 / Q-07 / Q-08 / Q-09 / Q-22 / Q-25**。
 
-- ~~**Q-01**：要不要先补 `.specify/`（`setup-plan.ps1`、`constitution.md`）让 speckit 门禁真能跑？~~ → **已由开发经理解除（2026-12-05）**：`.specify/` 已建成，含 `memory/constitution.md`（七条宪章 v1.0）、`scripts/powershell/setup-plan.ps1`、`update-agent-context.ps1`、`templates/plan-template.md`、`templates/agent-file-template.md`。实测：`setup-plan.ps1 -Json` 退出码 0，输出 `BRANCH=main`、`FEATURE_DIR=...\specs\001-stockgroup-pipeline`、`WARNINGS=[FEATURE_SPEC 不存在：...\spec.md]`；`update-agent-context.ps1 -AgentType agy` 退出码 0，写 AGENTS.md 9 个技术项 / 1 个功能。**宪章七条中 4 条标 `[用户已定]`（第一、五、六、七条）、3 条标 `[经理代拟]`（第二 依赖倒置、第三 覆盖率、第四 Mock 边界），逐条标了来源，三条代拟条款仍待用户确认**。注意：`spec.md` 仍缺，setup-plan 会一直报该 WARNING 但不中断。
+- ~~**Q-01**：要不要先补 `.specify/`（`setup-plan.ps1`、`constitution.md`）让 speckit 门禁真能跑？~~ → **已由开发经理解除（2026-12-05）**：`.specify/` 已建成，含 `memory/constitution.md`（七条宪章 v1.0）、`scripts/powershell/setup-plan.ps1`、`update-agent-context.ps1`、`templates/plan-template.md`、`templates/agent-file-template.md`、`templates/spec-template.md`（140 行，2026-12-05 补）。实测：`setup-plan.ps1 -Json` 因缺 `spec.md` 输出 `"GATE":"blocked"` 且 **exit=2**，加 `-AllowMissingSpec` 才 `"GATE":"pass"` exit=0；`update-agent-context.ps1 -AgentType agy` 退出码 0，写 AGENTS.md 9 个技术项 / 1 个功能。**宪章七条中 4 条标 `[用户已定]`（第一、五、六、七条）、3 条标 `[经理代拟]`（第二 依赖倒置、第三 覆盖率、第四 Mock 边界），逐条标了来源，三条代拟条款仍待用户确认**。注意：`spec.md` 仍缺，故本方案在当前状态下**过不了门禁**，属如实状态。
 - ~~**Q-02**：规范技术栈写 Java/PostgreSQL 与本需求 Python/SQLite 冲突~~ → **已解除**：用户 2026-12-04 22:xx 更新规范到 v1.1，第 6 行基线已含 `SQLite（嵌入式/本地库）` 与 `Python 3.11+`；用户原话「已更新编码规范，本方案采用 SQLite 和 Python」。方案按 Python + SQLite 继续，无需重写。
 - ~~**Q-03**：新代码放哪个目录？归属哪个 git 仓库~~ → **已由开发经理拍板（2026-12-05）**：代码放 `D:\AI文档\软件开发\stockgroup\`，测试放 `tests/`，两者归属**工作区根的新 git 仓库**（已在 `D:\AI文档\软件开发` 执行 `git init -b main`，首个提交 `54ec624`，40 个跟踪文件）。`output/` 继续是独立的文档交付仓库（远端 `wilzou1980/software-dev`），**不放代码**，并已写入根 `.gitignore` 排除，避免嵌套仓库。`vendor/`、`wheels/`、`data/`、`sessions/`、`.devssh/` 同样不进 git。目录骨架已按本文「源码结构」建好（各子目录含 `.gitkeep`），尚无实现代码。
 - ~~**Q-21**：`bar` 表体积 193.2→372.2 MB、灌库 19.18→64.67 s 是否接受~~ → **已接受**（用户 2026-12-05 原话「体积与灌库耗时翻倍接受，历史数据全量迁移」）。最终形态（合规版 + `kind` 列）= **409.2 MB / 82.67 s**，验收线灌库 < 180 s、库 < 500 MB。

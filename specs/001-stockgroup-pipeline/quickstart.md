@@ -277,41 +277,45 @@ mypy_exit=0
 
 **第三步：跑规范自检（D-07 / D-08 / D-09）**
 
-这三个脚本**已实现并实测**（`tools/check_docstrings.py` 142 行、`tools/check_py_lint.py` 289 行、`tools/check_sql.py` 287 行），只用标准库 `ast` / `pathlib`，**不需要 vendor**，任何环境都能跑：
+这三个脚本**已实现并实测**（`tools/check_docstrings.py` 142 行、`tools/check_py_lint.py` 289 行、`tools/check_sql.py` 366 行），只用标准库 `ast` / `pathlib`，**不需要 vendor**，任何环境都能跑：
 
 ```bash
 # D-07：每个 def 必须有 docstring
-<python> tools/check_docstrings.py tools
+<python> tools/check_docstrings.py tools stockgroup
 
 # D-08：英文 docstring / 裸 except / 星号导入
-<python> tools/check_py_lint.py tools
+<python> tools/check_py_lint.py tools stockgroup
 
 # D-09：SQL 字段注释 / PRAGMA foreign_keys / WAL 残留
+# 只认 --root <路径>，位置参数会 exit=2（2026-12-05 修，原因见下）
 <python> tools/check_sql.py
 ```
 
-**真实输出（2026-12-04 22:09 实测，用 DSH 运行时 python 3.12.14）**：
+**真实输出（2026-12-05 10:15 实测，用 DSH 运行时 python 3.12.14）**：
 
 ```
-$ python tools/check_docstrings.py tools
+$ python tools/check_docstrings.py tools stockgroup
 D-07 共检查 4 个文件
 D-07 缺 docstring 的函数数=0
 exit=0
 
-$ python tools/check_py_lint.py tools
+$ python tools/check_py_lint.py tools stockgroup
 D-08 共检查 4 个文件
 D-08 问题数=0
 exit=0
 
 $ python tools/check_sql.py
-D-09 提示：data/migrations 目录不存在，字段注释检查未执行
 D-09 SQL 注释缺项=0  PRAGMA foreign_keys 命中=0  WAL 残留=0
 exit=1
 ```
 
-**当前 D-09 的 `命中=0` / `exit=1` 是如实的结果，不是失败**：`stockgroup/` 与 `data/migrations/` 还没实现（本阶段只交付方案与契约），仓库里不存在真实执行 `PRAGMA foreign_keys` 的代码。实现阶段 `data/db.py` 落地后该条转绿。**不要为了让这条变绿而往检查器里塞假命中**——检查器已排除自身文件，正是为了防止这种自我复制（详见 `contracts/coding-standard-compliance.md` §四）。
+**⚠️ 扫描范围必须同时给 `tools` 与 `stockgroup`**：只传 `tools` 时，`stockgroup/` 里新增的实现代码会被漏检，而输出仍是「共检查 4 个文件」，看一眼还以为检全了。实现阶段务必写成 `tools stockgroup`。
+
+**当前 D-09 的 `命中=0` / `exit=1` 是如实的结果，不是失败**：`stockgroup/` 与 `stockgroup/data/migrations/` 目前只有 `.gitkeep`（本阶段只交付方案与契约），仓库里不存在真实执行 `PRAGMA foreign_keys` 的代码。实现阶段 `stockgroup/data/db.py` 落地后该条转绿。**不要为了让这条变绿而往检查器里塞假命中**——检查器已排除自身文件，正是为了防止这种自我复制（详见 `contracts/coding-standard-compliance.md` §四）。
 
 **检查器自身可信度已验证**：用故意违规的样本（`sessions/.../bad_sample.py`、`sessions/.../bad_sql/`）反向跑，D-07 抓出 1 处缺 docstring、D-08 抓出 4 处违规、D-09 精确抓出 3 处缺注释且放过 2 处已注释的——**说明它不是「看起来合规就算过」**。
+
+**⚠️ 位置参数不会被当成目录**：`tools/check_sql.py` 只认 `--root <路径>`。要检查某个样本目录必须 `--root <该目录>`；直接把它当位置参数传会 `exit=2` 并打用法错误。这条是 2026-12-05 修的——原来未知参数被静默忽略，脚本照旧扫当前目录返回 0，看起来像通过，实则样本没被检查。
 
 **⚠️ 无覆盖率工具**：coverage.py 的 vendor wheel 闭包我**没有实测**（R-04 只验证了 pytest 一路），所以方案不承诺覆盖率数字；覆盖判据靠 `tests/golden/` 的关键数逐项相等，见 `plan.md` 复杂度跟踪表第 1 行与 `research.md` R-05。
 
@@ -388,7 +392,7 @@ latest 一致: 4/4
 
 按顺序全绿才算跑通：
 
-- [ ] `powershell -NoProfile -ExecutionPolicy Bypass -File .specify/scripts/powershell/setup-plan.ps1 -Json` 输出 `"BRANCH":"main"`、`"FEATURE_DIR":"...\\specs\\001-stockgroup-pipeline"`、退出码 0（`WARNINGS` 里会一直带 `FEATURE_SPEC 不存在`，属预期）
+- [ ] `powershell -NoProfile -ExecutionPolicy Bypass -File .specify/scripts/powershell/setup-plan.ps1 -Json` 输出 `"BRANCH":"main"`、`"FEATURE_DIR":"...\\specs\\001-stockgroup-pipeline"`、`"GATE":"pass"`、**退出码 0**。若输出 `"GATE":"blocked"` 且退出码 2，说明 `spec.md` 不存在——这是门禁拦人，**不是脚本坏了**；补 `spec.md`，或在明确记录「本次规划基于外部需求文档」的前提下加 `-AllowMissingSpec` 显式放行（放行后 `WARNINGS` 会多一条「门禁已显式放行」，报告须转述）
 - [ ] `python -c "import sqlite3; print(sqlite3.sqlite_version)"` 输出 `3.53.1`
 - [ ] `<python> tools/vendor_bootstrap.py` 输出 `vendor 已解压 12 个包，验证通过 3/3` + `vendor: pytest 版本 pytest 9.2.0` + `vendor: ruff 版本 ruff 0.17.6` + `vendor: mypy 版本 mypy 2.4.1 (compiled: yes)`
 - [ ] `./vendor/bin/ruff.exe check stockgroup tools` 输出 `All checks passed!`

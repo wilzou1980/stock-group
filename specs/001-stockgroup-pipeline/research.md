@@ -424,7 +424,7 @@ class TraderBase(ABC):
 
 | ID | 问题 | 为什么必须问 | 我的建议（非决定） |
 |---|---|---|---|
-| ~~**Q-01**~~ | ~~是否先补 `.specify/`（`setup-plan.ps1`、`memory/constitution.md`）？~~ | — | **已由开发经理解除（2026-12-05）**：`.specify/` 已建成（七条宪章 v1.0 + `setup-plan.ps1` + `update-agent-context.ps1` + 两份模板），`setup-plan.ps1 -Json` 实测退出码 0、`BRANCH=main`；`update-agent-context.ps1 -AgentType agy` 退出码 0。`spec.md` 仍缺，脚本持续报 WARNING 但不中断 |
+| ~~**Q-01**~~ | ~~是否先补 `.specify/`（`setup-plan.ps1`、`memory/constitution.md`）？~~ | — | **已由开发经理解除（2026-12-05）**：`.specify/` 已建成（七条宪章 v1.0 + `setup-plan.ps1` + `update-agent-context.ps1` + `plan-template.md` / `agent-file-template.md` / `spec-template.md` 三份模板）。同日补 `spec-template.md`（140 行）并把缺 `spec.md` 升为硬门禁：实测 `"GATE":"blocked"` **exit=2**，`-AllowMissingSpec` 才 `"GATE":"pass"` exit=0。**故本方案当前为门禁 blocked 状态**，`spec.md` 待需求方放入 `docs\需求\` 后由我按模板五条铁律转录 |
 | ~~**Q-02**~~ | ~~规范技术栈是 Java/PostgreSQL，本需求要 Python + SQLite~~ | ~~两份文件直接冲突，不豁免就要 Java 重写~~ | **已解除**：用户 2026-12-04 更新规范到 v1.1，第 6 行已含 `SQLite（嵌入式/本地库）` 与 `Python 3.11+`；用户原话「已更新编码规范，本方案采用 SQLite 和 Python」 |
 | ~~**Q-03**~~ | ~~新代码建在哪个目录、归属哪个 git 仓库？~~ | — | **已由开发经理拍板（2026-12-05）**：代码 `D:\AI文档\软件开发\stockgroup\`、测试 `tests/`，归属工作区根新建的 git 仓库（`git init -b main`，首个提交 `54ec624`，40 个跟踪文件）；`output/` 仍是独立文档仓库、不放代码并已被根 `.gitignore` 排除 |
 | ~~**Q-04**~~ | ~~历史数据是否全量迁移？（需求 §9.3-①）~~ | — | **已拍板：全量迁**（用户 2026-12-05 原话「体积与灌库耗时翻倍接受，历史数据全量迁移」）。实测有硬边界，见 R-16 |
