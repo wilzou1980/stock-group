@@ -138,25 +138,42 @@ def test_limit_prices_equal_independent_recomputation(prev_close: str, pct: str,
 
 
 def test_limit_prices_differs_from_builtin_round() -> None:
-    """必须能证明内置 round() 会算错，实现没有偷用它。
+    """必须能证明「float 直乘 + 内置 round()」会算错，实现没有偷用那条路。
 
-    功能：契约点名禁止内置 round；本用例给出至少一个真实分歧样本，
-          若实现偷用 round，本断言必然失败。
+    功能：
+        契约点名禁止内置 round()（银行家舍入）。本用例给出一个两种算法结论不同的
+        真实价位样本，若实现走的是 `round(float(prev) * (1 + pct), 2)`，本断言必然失败。
+
+        选样说明：分歧只出现在「精确值恰好停在半分位且进位方向为奇数进位」的价位上。
+        实测 10.00~200.00 元 × {±10%, ±5%, ±20%} 中，float+round 与 ROUND_HALF_UP
+        结论不同的样本共 1,954 个。`10.05 +10%` 不在此列（两条路都得到 11.06），
+        早期版本误用了它，导致正确实现被判失败——记录在 docs/测试/ 报告里。
+
     参数：无。
     返回：无。
-    异常：实现结果等于内置 round 结果时断言失败。
+    异常：实现结果等于 float+round 结果时断言失败。
     副作用：无。
     """
-    prev_close = "10.05"
-    pct = "0.10"
-    actual_up, _ = _limits(prev_close, pct)
+    # 契约的 pct 是「板块涨跌幅」正值（主板 0.10 / 创业板 0.20），跌停价由实现内部取负。
+    # 10.10 × (1 − 5%) = 9.595，精确值落在半分位上：ROUND_HALF_UP 得 9.60，
+    # float 直乘后再用内置 round() 得 9.59（银行家舍入 + 二进制浮点偏差）。
+    prev_close = "10.10"
+    pct = "0.05"
 
-    naive_up = round(float(prev_close) * (1 + float(pct)), 2)  # noqa: 仅为取证对照，不是实现
-    assert Decimal(str(naive_up)) != actual_up, (
-        "prev=10.05 +10% 时内置 round 得 11.05 而 ROUND_HALF_UP 得 11.06，"
-        "实现结果与内置 round 相同说明用了 round()"
+    _, actual_down = _limits(prev_close, pct)
+    naive_down = round(float(prev_close) * (1 - float(pct)), 2)  # 仅为取证对照，不是实现
+
+    assert Decimal(str(naive_down)) != Decimal("9.60"), (
+        "对照样本失效：float+round 这次也算出了 9.60，"
+        "说明该样本已不能区分两种算法，需要另选分歧价位"
     )
-    assert actual_up == Decimal("11.06")
+    assert actual_down != Decimal(str(naive_down)), (
+        f"prev=10.10 −5% 时 float+round 得 {naive_down}、ROUND_HALF_UP 得 9.60；"
+        f"实现得 {actual_down}，与内置 round 相同说明用了 round()"
+    )
+    assert actual_down == Decimal("9.60"), (
+        f"跌停价应为 9.60，实现返回 {actual_down}"
+    )
 
 
 def test_limit_prices_returns_decimal_not_float() -> None:

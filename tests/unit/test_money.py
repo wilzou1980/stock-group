@@ -12,9 +12,10 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
+
 from stockgroup.data.money import CENTS_PER_YUAN, cents_to_yuan, yuan_to_cents
 
 # (元字符串, 期望整数分)：全部取自契约与真实交付值
@@ -104,7 +105,9 @@ def test_cents_to_yuan_is_inverse_of_yuan_to_cents(yuan: str, expected_cents: in
     """
     actual = cents_to_yuan(expected_cents)
     assert isinstance(actual, Decimal), f"cents_to_yuan 必须返回 Decimal，收到 {type(actual).__name__}"
-    assert actual == Decimal(yuan).quantize(Decimal("0.01")), (
+    # 期望侧必须显式给 ROUND_HALF_UP：Decimal.quantize 默认走 ROUND_HALF_EVEN（银行家舍入），
+    # 会把 1.005 舍成 1.00，与契约要求的 ROUND_HALF_UP（1.01）不一致，导致正确的实现被判失败。
+    assert actual == Decimal(yuan).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), (
         f"cents_to_yuan({expected_cents}) = {actual}，期望 {yuan}"
     )
 
