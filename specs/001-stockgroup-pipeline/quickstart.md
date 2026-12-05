@@ -152,7 +152,7 @@ skip_flag: NOT WRITTEN (mail pending)
 ```bash
 # 只校验数据层
 python -m stockgroup check 2026-12-04
-# 期望：SUMMARY as_of=20261204 rows=4423 mismatch=0 gaps=4 FAIL=0
+# 期望：SUMMARY as_of=2026-12-04 rows=4606 mismatch=0 gaps=4 FAIL=0
 
 # 只跑某一位交易员
 python -m stockgroup trader rightlong 2026-12-04

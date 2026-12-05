@@ -45,6 +45,9 @@ class TraderBase(ABC):
     trader_id: ClassVar[str]       # 'rightlong' / 'leftlong' / 'right'
     display_name: ClassVar[str]    # 中文名，进报告
 
+    # 数据库连接：由调用方在构造后赋值（看 §2.4 ①），基类不自己连库、不设默认值
+    conn: sqlite3.Connection
+
     @abstractmethod
     def scan_candidates(self, as_of: date, data: DataPort) -> list[Candidate]:
         """选出当日候选。只读数据，不碰账户。"""
@@ -126,8 +129,45 @@ def check_ban_period(self, code: str, as_of: date) -> bool:
 **契约（丙）**：查询 `trade` 表该账户该代码最近的 `op_type == '止损'` 记录，若距今**交易日数 ≤ 5** 则禁买。**离场日计第 1 日，第 6 日可买**。止盈不进禁买期。
 
 **验收**：`tests/unit/test_ban_period.py`
-- 止损日 = 12-01（周一），则 12-02/03/04/05/08 禁买（5 个交易日），12-09 可买
+- 止损日 = 2026-12-01（周二），则 12-01/02/03/04/07 禁买（5 个交易日），12-08 可买（第 6 日）
 - 若最近一次是 `op_type='止盈'`，则不禁买
+
+> **上述例子的日历已按 2026-12 真实日历订正（2026-12-05）**：12-01 是**周二**不是周一；12-05 是**周六休市**，12-06 周日，12-07 才是周一。旧例子写「12-02/03/04/05/08 禁买、12-09 可买」把休市的 12-05 当成了交易日、又漏掉 12-07，且漏掉离场当日 12-01 本身也在禁买期内（「离场日计第 1 日」），两处都与本节自己的规则冲突。以规则为准。
+
+#### §2.4 数据绑定与交易日历（架构补充，2026-12-05）
+
+原 §2.4 只给了规则与例子，**没说连接从哪来、交易日历从哪来**，`tests/unit/test_ban_period.py:187-201` 已把这个缺口显式判 FAIL。以下三条为补口，实现与测试都必须照此走。
+
+**① 连接来源：`self.conn`，签名不变**
+
+- `check_ban_period` 的签名**保持** `(self, code: str, as_of: date) -> bool`，**不加 `conn` 形参**（改签名会牵动本节 §二 第 61 行与三个插件的调用面，收益不为正）。
+- 数据库连接一律从实例属性 `self.conn`（`sqlite3.Connection`）取。基类声明 `conn: sqlite3.Connection` 供类型检查，**不设默认值、不在基类里 `connect()`**：`data/db.py:67` 的 `connect()` 默认落到 `data/stockgroup.db`，而测试用的是 `:memory:`，基类自己连库会把测试打到真实库文件上。
+- **不走 `DataPort`**：§四的 `DataPort` 协议没有任何连接或日历方法（`test_ban_period.py` 也不构造它），禁买期查询是账户侧读库，不属于行情端口职责。
+- 绑定方式：调用方在构造后赋值（`trader.conn = conn`）。**未绑定 `self.conn` 时不得静默返回 `True`/`False`**——让 Python 抛 `AttributeError`，由调用方暴露装配错误；吞掉会变成「静默不禁买」，属违规买入的风险方向。
+- 本方法**只读**：不写 `trade`/`holding`，不自开 `BEGIN IMMEDIATE` 写事务。
+
+**② 「交易日」的定义与取法：查 `bar` 表，不内置日历**
+
+- 交易日历 = **库内 `bar` 表实际存在的 `trade_date` 集合**（`DISTINCT`，限 `kind = 'daily'`）。不引入内置节假日表、不读系统时钟、不按「周一至周五」推算——`bar` 是唯一权威，避免日历与库内数据打架。
+- 判定方式（单一查询，返回 `bool`）：
+  ```sql
+  SELECT count(DISTINCT trade_date) AS n
+    FROM bar
+   WHERE kind = 'daily'
+     AND trade_date BETWEEN :stop_date AND :as_of
+  ```
+  `n ≤ 5` → 禁买；`n ≥ 6` → 可买。`stop_date` 由下一段查询给出，`as_of` 即入参。
+- 止损日取法：`SELECT max(trade_date) FROM trade WHERE account_id = :account_id AND code = :code AND op_type = '止损' AND trade_date <= :as_of`。**必须带 `trade_date <= :as_of`**——历史回放时不得把「未来」的止损记录算进当日判定。查无记录 → 直接返回 `False`。
+- 账户口径：`account_id` = `self.trader_id`（`'rightlong'`/`'leftlong'`/`'right'`，与 `tests/golden/golden_20261204.json` 的 `accounts` 键一致），**不是** `account` 表的 `id` 之外的任何别名。
+- 日期格式：`trade_date` 与 `as_of` 同为 `'YYYY-MM-DD'` 本地日期串，直接字符串比较（格式统一，字典序即时间序），不转 UTC、不带时分秒。
+
+**③ `as_of` 当天无 `bar` 数据：不报错，按已灌交易日计算（保守方向）**
+
+- **明确取「不报错」**：`as_of` 落在周末、节假日或当日数据未灌时，上面那条查询自然只统计到「≤ as_of 且库里真有」的交易日。因为缺数据只会让 `n` 偏小、更容易判成禁买，**风险方向是安全的**（宁可多禁一天，不会漏判禁买去违规买入）。
+- 之所以不选「数据缺失报错」：`test_ban_period.py:311-324` 用 `as_of = 2027-01-15`（日历里完全没有这一天）断言结果为 `False`，报错会直接推翻这条既有用例；且禁买期是**拦截条件**而非门禁，门禁才需要「数据没到就退出 3」。
+- 反过来说清代价：`n` 偏小导致的多余禁买会体现为「该开仓未开仓」，由报告侧（当日候选与实际开仓的差额）暴露，不靠本方法自证。
+
+**返回类型**：必须返回 `bool` 字面量 `True`/`False`，不得返回 `int`/`None`/可 truthy 的对象（`test_ban_period.py:225-226` 用 `isinstance(result, bool)` 拦）。
 
 ### 2.5 `apply_stops`（核心）
 
