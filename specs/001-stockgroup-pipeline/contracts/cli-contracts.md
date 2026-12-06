@@ -154,9 +154,10 @@ python -m stockgroup check <YYYY-MM-DD> [--json]
 
 **期望输出**（格式沿用现状，`check_daily.py:487`）：
 ```
-SUMMARY as_of=2026-12-04 rows=4606 mismatch=0 gaps=4 FAIL=0
+SUMMARY as_of=2026-12-04 rows=4606 mismatch=0 gaps=6 FAIL=0
 ```
-**验收**：`FAIL=0` 且 `mismatch=0`。任一不为 0 → 退出码 `2`。
+> **原写 `gaps=4`，现改为 `gaps=6`，依据**：2026-12-06 在本机实跑现 `check_daily.py` 得真实输出 `SUMMARY as_of=2026-12-04 rows=4606 mismatch=0 gaps=4 FAIL=0`（12-03）与 `…gaps=6 FAIL=0`（12-04）；`gaps` 取自 `data_hub/gaps_<d>.json` 的 `count`（`check_daily.py:283-288`），12-04 该文件 `count=6`、`len(gaps)=6`（明细：002731/301139 各 1 条腾讯无该股 + `ALL(4606)` 估值分位 1 条 + Wind 20/60 日 287 只占位 0 共 2 条 + 东财 20/60 日 1 条）。**`gaps` 是当日事实、不参与判定**：判据只有 `FAIL=0` 与 `mismatch=0`（见下「验收」），`gaps` 与 `rows` 一律按当日文件现值，不许当阈值用。
+**验收**：`FAIL=0` 且 `mismatch=0`。任一不为 0 → 退出码 `2`。`gaps` 只作记录，**不设上限、不许据此判 FAIL**。
 
 **必须校验的项**（保留全部历史特例，一条不删）：
 
@@ -411,6 +412,8 @@ python -m stockgroup bench
 ---
 
 ## 附录 C 待确认
+
+> 全局总表见 `../README.md` §3（含「卡住哪个模块 / 是否阻塞开工 / 归属谁定」）。
 
 - `trader` 默认不写库（只读复盘），是否可接受？还是要求复盘即入库？（Q-14）
 - `run` 的 25 分钟上限是否需要更严（现 collector 实测 514s 已占 8.6 分钟）？（Q-15）

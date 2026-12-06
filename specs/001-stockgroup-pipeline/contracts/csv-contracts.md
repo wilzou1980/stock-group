@@ -151,7 +151,7 @@ else:
 
 ---
 
-## 四、`moneyflow` 状态列取值（待确认全集）
+## 四、`moneyflow` 状态列取值（全集待定，见 Q-10）
 
 **实测 12-04**：`main_net_status` = `{'real': 4604, 'missing': 2}`，`main_net_5d_status` 同。
 
@@ -186,6 +186,8 @@ else:
 ---
 
 ## 七、待确认
+
+> 全局总表见 `../README.md` §3（含「卡住哪个模块 / 是否阻塞开工 / 归属谁定」）。本章只保留 Q-11/Q-12/Q-13（Q-18 已同 Q-08 关闭）。
 
 - **Q-11**：`trade_data/universe.csv` 是否扩到 6 列（加 `delist_phase`）？
 - **Q-12**：`valuation_*.csv` 的 `pe_pct` 整列空，是永久不取还是后续补？

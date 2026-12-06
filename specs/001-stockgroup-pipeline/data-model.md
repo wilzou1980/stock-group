@@ -589,6 +589,8 @@ def cents_to_yuan(amount_cents: int) -> Decimal:
 
 ## 七、待用户确认的数据问题
 
+> 全局总表见 `README.md` §3（含「卡住哪个模块 / 是否阻塞开工 / 归属谁定」）。本章只保留数据层相关的 Q-11/Q-12/Q-13/Q-19/Q-20。
+
 1. **`delist_phase` 字段归属**：`trade_data/universe.csv` 没有，只有 `data_hub/标的池/universe_<d>.csv` 有。是否要把 `trade_data/universe.csv` 扩到 6 列？（Q-11）
 2. **`valuation_*.csv` 的 `pe_pct` 整列空**：是永久不取（Wind 单批 ≤6 只不可行），还是后续补？决定契约里这条是「登记 gaps」还是「必须非空」。（Q-12）
 3. **事件/政策数据集的最新日明显滞后**（`lhb_latest` 停在 20261201）：确认它们属可选数据集、不参与当日完整性门禁。（Q-13）
