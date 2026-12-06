@@ -7,28 +7,28 @@
 异常：断言失败即 AssertionError。
 副作用：每个用例用 SQLite 内存库，不落盘、不污染 data/stockgroup.db。
 
-⚠️ 契约冲突（本文件按「规则」而非「例子」写，冲突已单列成 test 并须上报）：
-  trader-contracts.md:126-130 给了两条互相矛盾的内容：
+⚠️ 契约冲突（已于 2026-12-05 由架构师 ef5ee17 订正，现为一致状态）：
+  trader-contracts.md:126-130 原有两条互相矛盾的内容：
     规则：「交易日数 ≤ 5 禁买，离场日计第 1 日，第 6 日可买」；
-    例子：「止损日 12-01 → 12-02/03/04/05/08 禁买，12-09 可买」。
-  实测日历（D:\\deepseek runtime 3.12.14 复核）：12-01 周二、12-02 周三、
-  12-03 周四、12-04 周五、12-05 **周六休市**、12-06 周日、12-07 周一、
-  12-08 周二、12-09 周三。
-  按规则数交易日：D1=12-01、D2=12-02、D3=12-03、D4=12-04、D5=12-07、
-  D6=12-08 → 禁买 {12-02, 12-03, 12-04, 12-07}，**12-08 即可买**。
-  例子把休市的 12-05（周六）当成交易日，又漏掉了 12-07（周一），
-  因此例子与规则不一致。本文件以规则为准；例子作为缺陷记录在上，
-  并由 test_contract_example_conflicts_with_trading_day_rule 显式固化。
+    旧例子：「止损日 12-01 → 12-02/03/04/05/08 禁买，12-09 可买」。
+  旧例子把休市的 12-05（周六）当成交易日、又漏掉了 12-07（周一），与规则不符。
+  ef5ee17 已把例子订正为「12-01/02/03/04/07 禁买，12-08 可买」，与规则一致；
+  本文件以规则为准，并由 test_contract_example_matches_trading_day_rule 正向钉死
+  「例子集合 == 规则推出的禁买日集合」。
+  日历依据（D:\\deepseek runtime 3.12.14 复核）：12-01 周二、12-02 周三、12-03 周四、
+  12-04 周五、12-05 **周六休市**、12-06 周日、12-07 周一、12-08 周二、12-09 周三。
+  按规则数交易日：D1=12-01、D2=12-02、D3=12-03、D4=12-04、D5=12-07、D6=12-08 解禁。
 
-⚠️ 契约缺口：签名 `check_ban_period(self, code: str, as_of: date) -> bool` **没有说明
-   连接/仓储从哪里来**，也没有说明交易日历从哪来。本用例对两种合理绑定方式都做
-   支持探测（显式 conn 形参、或实例属性 conn），两者都不支持时直接判 FAIL 并点名
-   缺口，不静默跳过。
+⚠️ 数据绑定：trader-contracts.md §2.4.1（ef5ee17 新增，`:137-170`）已钉死
+   「连接取 `self.conn` 实例属性、签名不加 `conn` 形参、未绑定则抛 AttributeError」，
+   交易日历取 `bar` 表 `kind='daily'` 的 `DISTINCT trade_date`。
+   本用例仍保留两种绑定方式的探测（见 `_make_trader`），以便实现对旧写法尚有残留时
+   报出可读的失败原因，而不是静默跳过。返回值须为 bool 字面量（契约 `:170` 引本文件
+   `:225-226` 的 `isinstance(result, bool)`）。
 """
 
 from __future__ import annotations
 
-import datetime
 import inspect
 import sqlite3
 from collections.abc import Iterator
@@ -49,9 +49,9 @@ BAN_CASES: tuple[tuple[str, bool], ...] = (
     ("2026-12-10", False),
 )
 
-# 契约例子里的禁买日（与上面的规则不一致，仅用于固化缺陷，不用于主判定）
+# 契约例子里的禁买日（trader-contracts.md:132，ef5ee17 订正后）——必须与上面的规则一致
 CONTRACT_EXAMPLE_BANNED: frozenset[str] = frozenset(
-    {"2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-08"}
+    {"2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"}
 )
 
 # 建最小表集：只建 check_ban_period 依赖的 account / trade 表，另加 bar 表充当交易日历
@@ -227,25 +227,25 @@ def _check_ban(trader: TraderBase, code: str, as_of: str, conn: sqlite3.Connecti
     return result
 
 
-def test_contract_example_conflicts_with_trading_day_rule() -> None:
-    """契约例子与契约规则冲突，本测试把冲突固化下来，防止被静默抹平。
+def test_contract_example_matches_trading_day_rule() -> None:
+    """契约例子与契约规则必须一致，本测试把「两者相等」正向钉死。
 
-    功能：契约例子把周六 12-05 当交易日、并漏掉周一 12-07；
-          按「交易日数」规则，12-07 在禁买期内而 12-08 已解禁。
-          这条用例断言两者**确实不同**，一旦有人改了任一侧就会失败，
-          从而强制回到契约层确认，而不是让实现随便挑一个。
+    功能：契约例子（trader-contracts.md:132，ef5ee17 订正后）为「止损日 2026-12-01，
+          则 12-01/02/03/04/07 禁买，12-08 可买」；按「交易日数」规则数出 D1=12-01、
+          D2=12-02、D3=12-03、D4=12-04、D5=12-07、D6=12-08 解禁。
+          这条用例断言例子集合恰好等于规则推出的禁买日集合，任一侧被改动即失败。
     参数：无。
     返回：无。
-    异常：两侧变成了同一集合即说明冲突已被改动，断言失败提醒复核。
+    异常：两侧集合不等即断言失败，说明契约例子与规则再次出现偏差。
     副作用：无。
     """
-    rule_banned = {day for day, banned in BAN_CASES if banned and day > "2026-12-01"}
-    assert rule_banned != set(CONTRACT_EXAMPLE_BANNED), (
-        "契约例子与交易日规则目前不一致（这是已知契约缺陷），"
-        "若此处变成一致，说明契约被修订过，需复核本文件期望。"
+    rule_banned = {day for day, banned in BAN_CASES if banned}
+    assert set(CONTRACT_EXAMPLE_BANNED) == rule_banned, (
+        "契约例子与交易日规则不一致："
+        f"例子多出 {sorted(set(CONTRACT_EXAMPLE_BANNED) - rule_banned)}，"
+        f"规则多出 {sorted(rule_banned - set(CONTRACT_EXAMPLE_BANNED))}"
     )
-    assert "2026-12-05" in CONTRACT_EXAMPLE_BANNED, "例子应包含 12-05，用于证明它被当成了交易日"
-    assert datetime.date(2026, 12, 5).weekday() == 5, "2026-12-05 应为周六（weekday()==5），实测不符"
+    assert "2026-12-05" not in rule_banned, "2026-12-05 是周六休市，不应出现在禁买日集合中"
     assert "2026-12-07" in rule_banned, "按交易日规则 12-07（周一、D5）应在禁买期内"
 
 
