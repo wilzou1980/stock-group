@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import argparse
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -161,7 +162,9 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         动作之前就以退出码 1 结束：
         - `--all`：扫 `daily/` + `etf/` + `index/` 全部文件，`kind` 取目录名；
         - 默认（给日期）：增量 UPSERT，只写该日及之后的行；
-        - `--full`（给日期）：先删该日及之后的行再重灌，用于该日数据重建。
+        - `--full`（给日期）：删该日及之后的行再重灌，用于该日数据重建。
+          **删除与重灌在 `store` 内同一个事务里完成**，坏表头时一并回滚，不会
+          出现「删掉了没补上」的数据缺口。
         文件数与行数一律现场数出来，不写死 4617 / 2906532——写死会让验收数字
         永远「通过」而实际已偏离（规范 §3.6 判据型数字不许写死）。
 
@@ -169,11 +172,13 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         args: 含 `as_of`（已归一化的 date 或 None）、`all_dates`、`full`、`db`。
 
     返回：
-        进程退出码：0 成功；2 有坏行（解析失败）被跳过；3 源目录缺失或文件数为 0。
+        进程退出码：0 成功；2 有坏行（解析失败）被跳过；3 源目录缺失、文件数为 0，
+        或目标库尚未初始化（`bar` 表不存在）。
 
     异常：
-        `UsageError`: 日期与 `--all` 同时给出，或两者都没给。
-        `DataMissingError`: 源目录不存在，或一个 K 线文件都没找到。
+        `UsageError`: 日期与 `--all` 同时给出、两者都没给，或 `--all` 与 `--full`
+            同时给出。
+        `DataMissingError`: 源目录不存在、一个 K 线文件都没找到，或目标库缺 `bar` 表。
         `GateFailure`: 有坏行时由主流程按退出码 2 处理（此处不抛，改为返回 2）。
 
     副作用：
@@ -183,6 +188,13 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         raise UsageError("ingest 的日期参数与 --all 互斥，二者只能给一个")
     if not args.all_dates and args.as_of is None:
         raise UsageError("ingest 必须给日期参数，或使用 --all 做全量迁移")
+    if args.all_dates and args.full:
+        # --all 本身就是全量重建，--full 只在指定日期时有「删该日及之后」的意义；
+        # 两者同时给说明用户意图有歧义，静默丢掉 --full 会让人误以为已按预期重建
+        raise UsageError(
+            "ingest 的 --all 与 --full 不能组合：--all 已是从零全量重建，"
+            "--full 只在指定日期时才有「删该日及之后重灌」的意义"
+        )
 
     source_root = config.TRADE_DATA_DIR
     if not source_root.is_dir():
@@ -192,16 +204,19 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     conn = db.connect(db_path)
     started = time.monotonic()
     try:
+        # bar 表由 init 建，不是 ingest 建的：没初始化就直连会崩在
+        # "no such table: bar" 上，用户看到 traceback 且与用法错误同退出码 1
+        _require_bar_table(conn, db_path)
         if args.all_dates:
             stat = store.ingest_all(conn)
         else:
             since_date = args.as_of.isoformat()
-            if args.full:
-                # 全量重建：先清掉该日及之后的行，再按增量口径重灌；
-                # 只删这一段而不是整表，历史上游不动，重建范围可预期
-                with db.transaction(conn) as tx:
-                    tx.execute("DELETE FROM bar WHERE trade_date >= ?", (since_date,))
-            stat = store.ingest_since(conn, since_date)
+            # --full 的删除交给 store，与灌入同事务（W33 P0：分两个事务会只删不补）
+            stat = store.ingest_since(
+                conn,
+                since_date,
+                rebuild_from=since_date if args.full else None,
+            )
     finally:
         conn.close()
     elapsed = time.monotonic() - started
@@ -225,6 +240,41 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         print(f"[ingest] bad={stat.bad} 行解析失败已跳过（退出码 2）", file=sys.stderr)
         return 2
     return 0
+
+
+def _require_bar_table(conn: sqlite3.Connection, db_path: Path) -> None:
+    """确认目标库里已经有 `bar` 表，没有就按「数据缺失」退出。
+
+    功能：
+        `bar` 表是 `init` 建的，不是 `ingest` 建的。未初始化就直连灌库会崩在
+        `sqlite3.OperationalError: no such table: bar` 上——用户看到的是 traceback，
+        而且这个崩溃与用法错误共用退出码 1，脚本无法分辨「参数写错」与「库没建」。
+        因此在任何写入之前先查一次表是否存在，缺表就抛 `DataMissingError`（退出码
+        3，与「源目录缺失」同类语义），并给出可照抄的修复命令。
+
+        **不删库文件**：文件是 `db.connect()` 刚创建的还是用户已有的、有没有别的
+        表，这里不判断也不该判断；擅自删掉一个可能装着别的东西的库，比留下一个
+        空库危险得多。空库只是碍眼，误删是不可逆的。
+
+    参数：
+        conn: 已连接的库连接。
+        db_path: 库文件路径，仅用于错误消息里指名是哪个库。
+
+    返回：无。
+
+    异常：
+        `DataMissingError`: `bar` 表不存在。
+
+    副作用：无，只读 `sqlite_master`。
+    """
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bar'"
+    ).fetchone()
+    if row is None:
+        raise DataMissingError(
+            f"目标库尚未初始化（缺 bar 表）：{db_path}；"
+            f"请先执行 python -m stockgroup init --db {db_path}"
+        )
 
 
 def _db_size_mb(db_path: Path) -> float:

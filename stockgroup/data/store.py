@@ -42,8 +42,8 @@ from typing import TYPE_CHECKING
 
 from stockgroup import config
 from stockgroup.data import csvio, db
-from stockgroup.data.csvio import ContractError
 from stockgroup.data.money import yuan_to_cents
+from stockgroup.errors import ContractError
 
 if TYPE_CHECKING:  # 类型检查期才需要，运行时零开销
     from collections.abc import Iterator
@@ -309,13 +309,22 @@ def _iter_source_rows(
             stat.bad += 1
 
 
-def _ingest_kinds(conn: sqlite3.Connection, since_date: str | None) -> IngestStat:
+def _ingest_kinds(
+    conn: sqlite3.Connection,
+    since_date: str | None,
+    rebuild_from: str | None = None,
+) -> IngestStat:
     """按 daily → etf → index 顺序把三种类别灌进 `bar`，整批只开一个事务。
 
     功能：
-        两种模式共用：`since_date` 为 None 即全量，否则只写该日及之后的行。
+        三种模式共用：`since_date` 为 None 即全量，否则只写该日及之后的行。
         文件数现场从目录数出来，不写死 4617——写死会让验收数字永远「通过」而
         实际已经偏离（规范 §3.6）。
+
+        重建模式（`rebuild_from` 非 None）的 DELETE 与后续 INSERT 放在**同一个
+        事务**里：`--full` 的语义是「该日及之后重建」，删除和补写必须同生共死。
+        分成两个事务会出现「删掉了、补的时候表头坏了、只剩删除」的数据丢失——
+        坏表头抛 `ContractError` 时只有后一个事务回滚，先提交的 DELETE 追不回来。
 
         写入按 `CHUNK_ROWS` 分段 `executemany`，避免一次性构造 290 万行的参数
         列表把内存打满；事务仍只有一个，因此 fsync 只发生一次。
@@ -323,20 +332,26 @@ def _ingest_kinds(conn: sqlite3.Connection, since_date: str | None) -> IngestSta
     参数：
         conn: 已开启外键的连接。
         since_date: 起始交易日（含）；None 表示全量。
+        rebuild_from: 重建起点（含）；非 None 时先在同一事务内删掉该日及之后的
+            行再重灌，None 表示只增量 UPSERT 不删任何行。
 
     返回：
         汇总统计，含各类别文件数与总行数、坏行数。
 
     异常：
         sqlite3.Error: 写库失败时抛出（整批回滚）。
-        ContractError: 某个文件表头不符或不存在时抛出。
+        ContractError: 某个文件表头不符或不存在时抛出（整批回滚，含 DELETE）。
 
     副作用：
-        写 `bar` 表。
-    """
+        写 `bar` 表（重建模式下先删后写，同一事务）。
+     """
     stat = IngestStat()
     now = utc_now_text()
     with db.transaction(conn) as tx:
+        # 重建的删除必须与下面的灌入同事务：中途抛 ContractError 时整体回滚，
+        # 库里仍是删除前的完整数据，不会出现「删了没补上」的缺口
+        if rebuild_from is not None:
+            tx.execute("DELETE FROM bar WHERE trade_date >= ?", (rebuild_from,))
         for kind in csvio.KLINE_KINDS:
             codes = csvio.list_kline_codes(kind)
             if kind == "daily":
@@ -379,28 +394,37 @@ def ingest_all(conn: sqlite3.Connection) -> IngestStat:
     return _ingest_kinds(conn, None)
 
 
-def ingest_since(conn: sqlite3.Connection, since_date: str) -> IngestStat:
+def ingest_since(
+    conn: sqlite3.Connection,
+    since_date: str,
+    rebuild_from: str | None = None,
+) -> IngestStat:
     """增量灌入：只写 `trade_date >= since_date` 的行。
 
     功能：
         默认增量模式。仍然逐文件扫描（源文件是整份历史，没有按日切片），
         但只把目标日及之后的行放进批次——这样日常一天灌库不会重写 60 万行历史。
 
+        `rebuild_from` 非 None 即 `--full` 重建：先在同一事务里删掉该日及之后的
+        行再重灌。删除与灌入同事务是硬要求，否则中途坏表头会留下「删了没补上」
+        的数据缺口（W33 P0）。
+
     参数：
         conn: 已开启外键的连接。
         since_date: 起始交易日，`'YYYY-MM-DD'`，含当日。
+        rebuild_from: 重建起点，`'YYYY-MM-DD'`，含当日；None 表示纯增量不删行。
 
     返回：
         汇总统计。
 
     异常：
         sqlite3.Error: 写库失败时抛出。
-        ContractError: 文件表头不符或日期形状不对时抛出。
+        ContractError: 文件表头不符或日期形状不对时抛出（含 DELETE 一并回滚）。
 
     副作用：
-        写 `bar` 表。
+        写 `bar` 表；重建模式下先删该日及之后的行。
     """
-    return _ingest_kinds(conn, since_date)
+    return _ingest_kinds(conn, since_date, rebuild_from=rebuild_from)
 
 
 def count_rows(conn: sqlite3.Connection, kind: str | None = None) -> int:
