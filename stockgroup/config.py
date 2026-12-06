@@ -51,6 +51,13 @@ TRADE_DATA_DIR: Path = BOT_READONLY_ROOT / "trade_data"
 # 派生层目录：10 类数据集各有自己日期份与 meta
 DATA_HUB_DIR: Path = BOT_READONLY_ROOT / "data_hub"
 
+# 程序自采数据的落盘根目录。
+# 需求单 P-01「抓完写哪里」尚未拍板：三种候选是「只写本仓库 data/」「直接写
+# trade_data/」「本仓库为主 + 同步一份到 trade_data」。在拍板前统一写本仓库，
+# 决策点只留这一个常量与 `collect --out`，拍板后改这里（或让调用方始终传
+# --out）即可，不必去翻散落各处的路径拼接。
+COLLECT_OUT_DIR: Path = DATA_DIR / "collect"
+
 # 包内迁移脚本目录；注意不是仓库根的 data/migrations（那是运行期目录）
 MIGRATIONS_DIR: Path = PROJECT_ROOT / "stockgroup" / "data" / "migrations"
 

@@ -46,6 +46,7 @@ SUBCOMMAND_PURPOSE: dict[str, str] = {
     "init": "建库建表（新库第一步）",
     "account": "账户相关操作（当前只有 init 建三账户）",
     "ingest": "把 CSV 灌入 SQLite",
+    "collect": "抓行情层数据：日K+快照，落盘并直接灌库",
     "ingest-hub": "批量灌入派生层历史数据",
     "check": "跑十项数据门禁",
     "trader": "单个交易员跑一次决策",
@@ -155,6 +156,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common_options(ingest_parser)
     ingest_parser.set_defaults(handler=commands.cmd_ingest)
+
+    collect_parser = subparsers.add_parser("collect", help=SUBCOMMAND_PURPOSE["collect"])
+    # 日期用 type=parse_date：非法日期在解析阶段就以退出码 1 结束
+    collect_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date, help="采集到哪一天")
+    collect_parser.add_argument(
+        "--workers",
+        type=int,
+        default=16,
+        metavar="N",
+        help="并发数，2~32，缺省 16（超 32 会被腾讯限流）",
+    )
+    collect_parser.add_argument(
+        "--out",
+        metavar="DIR",
+        default=None,
+        help="落盘目录，缺省 data/collect/（P-01 未拍板前的默认值）",
+    )
+    _add_common_options(collect_parser)
+    collect_parser.set_defaults(handler=commands.cmd_collect)
 
     hub_parser = subparsers.add_parser("ingest-hub", help=SUBCOMMAND_PURPOSE["ingest-hub"])
     hub_parser.add_argument("--from", dest="date_from", type=parse_date, required=True, metavar="<YYYYMMDD>")

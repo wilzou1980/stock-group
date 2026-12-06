@@ -28,9 +28,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from stockgroup import config
@@ -41,7 +44,7 @@ from stockgroup.cli.schema import (
     _expected_table_columns,
     _verify_schema,
 )
-from stockgroup.data import db, store
+from stockgroup.data import csvio, db, fetch, store
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
 
 
@@ -412,3 +415,149 @@ def cmd_bench(args: argparse.Namespace) -> int:
     副作用：无。
     """
     raise NotImplementedError(SUBCOMMAND_PURPOSE["bench"])
+
+
+def cmd_collect(args: argparse.Namespace) -> int:
+    """`collect`：抓行情层数据，落盘 CSV 并直接写入 `bar` 表。
+
+    功能：
+        一条命令跑完「数据收集员每天做的事」：抓全池前复权日K（腾讯）→ 抓当日
+        快照（Wind 首发、腾讯兜底）→ 按 `trade_data` 同形落盘 → 直接灌库。
+        抓数口径全部照搬原脚本（同码四只加前缀、qfq 640 根、ETF 五只指数六只、
+        字段顺序开收高低…），逐条写在 `data/fetch.py` 的模块 docstring 里。
+
+        落盘目录由 `--out` 决定，缺省 `config.COLLECT_OUT_DIR`（本仓库
+        `data/collect/`）。**需求单 P-01「抓完写哪里」尚未拍板**，所以决策点
+        只留在这一处：拍板后改 `config.COLLECT_OUT_DIR`，或调用时一律带 `--out`。
+
+        `--json` 时标准输出只有一段纯 JSON（可被 `json.loads` 直接解析），
+        过程日志一律走标准错误——混在一起会让调用方解析不到。
+
+    参数：
+        args: 含 `as_of`（已归一化的 date）、`workers`、`out`、`db`、`json_output`。
+
+    返回：
+        进程退出码：0 全部成功；2 有证券抓取失败（`fail > 0`）；
+        3 数据源不可用（universe 不存在、目标库未初始化）。
+
+    异常：
+        `UsageError`: `--workers` 超出 2~32。
+        `DataMissingError`: universe 源不存在，或目标库缺 `bar` 表。
+
+    副作用：
+        创建 `--out` 目录与 CSV 文件；写 `bar` 表；打印日志。
+    """
+    if args.workers < 2 or args.workers > 32:
+        raise UsageError(f"collect 的 --workers 只能是 2~32，收到 {args.workers}")
+
+    out_dir = Path(args.out) if args.out else config.COLLECT_OUT_DIR
+    db_path = Path(args.db) if args.db else config.DB_PATH
+
+    started = time.monotonic()
+    stat = fetch.collect_all(out_dir, workers=args.workers)
+    fetch_elapsed = time.monotonic() - started
+
+    conn = db.connect(db_path)
+    try:
+        _require_bar_table(conn, db_path)
+        with _source_root(out_dir):
+            ingest_stat = store.ingest_since(conn, stat.first_day, rebuild_from=None)
+    finally:
+        conn.close()
+    elapsed = time.monotonic() - started
+
+    payload = {
+        "as_of": stat.last_day,
+        "generated_at": _now_text(),
+        "elapsed_sec": round(elapsed, 1),
+        "fetch_sec": round(fetch_elapsed, 1),
+        "stocks": stat.stocks,
+        "etf": stat.etf,
+        "index": stat.index,
+        "fail": stat.fail,
+        "wind_got": stat.wind_got,
+        "tencent_fallback": stat.tencent_fallback,
+        "suspended": stat.suspended,
+        "gaps": stat.gaps,
+        "rows_inserted": ingest_stat.rows,
+        "bad_rows": ingest_stat.bad,
+        "db": str(db_path),
+        "out_dir": str(out_dir),
+    }
+    if args.json_output:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(
+            f"[collect] as_of={stat.last_day} stocks={stat.stocks} "
+            f"etf={stat.etf} index={stat.index} fail={stat.fail}",
+            file=sys.stderr,
+        )
+        print(
+            f"[collect] snapshot wind={stat.wind_got} tencent={stat.tencent_fallback} "
+            f"suspended={len(stat.suspended)} gaps={len(stat.gaps)}",
+            file=sys.stderr,
+        )
+        print(
+            f"[collect] rows={ingest_stat.rows} inserted, elapsed={elapsed:.2f}s, "
+            f"db={_db_size_mb(db_path):.1f}MB, out={out_dir}",
+            file=sys.stderr,
+        )
+    if stat.fail:
+        print(f"[collect] fail={stat.fail} 只抓取失败（退出码 2）", file=sys.stderr)
+        return 2
+    return 0
+
+
+@contextmanager
+def _source_root(root: Path) -> Iterator[None]:
+    """临时把「K 线源目录」指向 `root`。
+
+    功能：
+        `store.ingest_all` / `ingest_since` 的签名被
+        `tests/unit/test_ingest_store.py:587-590` 逐字锁死（只允许
+        `conn` / `conn, since_date, rebuild_from`），因此不能加「源目录」参数。
+        而 `csvio.dataset_dir()` 每次调用都读 `config.TRADE_DATA_DIR`，所以临时
+        改写这个常量即可让灌库指向刚抓完的目录，退出时原样还原。
+
+        不用 monkeypatch 是为了不把测试库拖进运行时代码；`try/finally` 保证
+        异常路径也还原，避免同进程内后续调用读到被改过的路径。
+
+    参数：
+        root: 临时充当「K 线源根目录」的路径。
+
+    返回：无（作为上下文管理器使用）。
+
+    异常：
+        `DataMissingError`: `root` 下缺 `daily` / `etf` / `index` 任一个子目录。
+
+    副作用：
+        进程内改写并还原 `config.TRADE_DATA_DIR`。
+    """
+    for kind in csvio.KLINE_KINDS:
+        if not (root / kind).is_dir():
+            raise DataMissingError(f"抓数落盘目录缺 {kind} 子目录：{root}")
+    original = config.TRADE_DATA_DIR
+    config.TRADE_DATA_DIR = root
+    try:
+        yield
+    finally:
+        config.TRADE_DATA_DIR = original
+
+
+def _now_text() -> str:
+    """取当前本地时间，格式化成 `YYYY-MM-DD HH:MM:SS`。
+
+    功能：
+        `--json` 里的 `generated_at` 与 `meta.json` 同形（本地时间字符串），
+        便于人读；库内时间列一律 UTC，这一处只用于展示元数据。
+
+    参数：无。
+
+    返回：
+        形如 `2026-12-06 21:30:00` 的字符串。
+
+    异常：无。
+
+    副作用：无。
+    """
+    return time.strftime("%Y-%m-%d %H:%M:%S")
