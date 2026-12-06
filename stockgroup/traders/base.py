@@ -37,6 +37,7 @@ from stockgroup.account.models import (
     Holding,
 )
 from stockgroup.account.position import position_limit as _position_limit
+from stockgroup.traders import rules
 from stockgroup.traders.ports import DataPort
 from stockgroup.traders.types import (
     LOT_SIZE,
@@ -115,6 +116,34 @@ class TraderBase(metaclass=_TraderMeta):
     display_name: ClassVar[str]
     # 只读数据库连接：由调用方注入，基类不设默认值也不自己连接
     conn: Any = None
+
+    def __getattr__(self, name: str) -> Any:
+        """实例属性缺失时把 `trader_id` / `display_name` 转发到类级派生值。
+
+        功能：
+            `trader_id` 与 `display_name` 由元类按子类的 `_plugin_name` 派生，
+            本质是**类级**属性。Python 的属性查找顺序是「实例 `__dict__` → 类型链 →
+            元类 `__getattr__`」，实例在类型链上找不到时**不会**走到元类，
+            于是 `self.trader_id` 会直接抛 AttributeError。
+            禁买期判定取账户、止损与成交落账取账户都靠 `self.trader_id`，
+            缺了这条转发，真实调用面一定崩（2026-12-06 审计的缺陷 A）。
+            本方法只做转发，不往类体里写字段，`vars(cls)` 仍然干净。
+
+        参数：
+            name: 被查找的属性名。
+
+        返回：
+            `trader_id` 返回类级派生的插件标识；`display_name` 返回登记的中文名。
+
+        异常：
+            AttributeError: 名字不是上述两个（保持真正的"缺属性"语义，不静默吞成 None）。
+
+        副作用：无。
+        """
+        if name in ("trader_id", "display_name"):
+            # 转发到类型级查找：子类没写同名值时由 _TraderMeta.__getattr__ 派生
+            return getattr(type(self), name)
+        raise AttributeError(f"{type(self).__name__} 没有属性 {name}")
 
     @abstractmethod
     def scan_candidates(self, as_of: date, data: DataPort) -> list[Candidate]:
@@ -302,7 +331,12 @@ class TraderBase(metaclass=_TraderMeta):
                 )
                 continue
             # 甲：三条结构线各自独立计数，任一连续 3 个交易日收盘低于线即次日开盘卖
-            pending = self._pending_stop_line(holding, bars)
+            pending = self._pending_stop_line(
+                holding,
+                bars,
+                neckline_cents=rules.neckline_cents(holding),
+                chandelier_line_cents=rules.chandelier_line_cents(holding, self.conn),
+            )
             if pending is not None:
                 decisions.append(
                     ExitDecision(
@@ -321,7 +355,13 @@ class TraderBase(metaclass=_TraderMeta):
                 decisions.append(plugin_exit)
         return decisions
 
-    def _pending_stop_line(self, holding: Holding, bars: list[dict[str, Any]]) -> str | None:
+    def _pending_stop_line(
+        self,
+        holding: Holding,
+        bars: list[dict[str, Any]],
+        neckline_cents: int = 0,
+        chandelier_line_cents: int = 0,
+    ) -> str | None:
         """判断某条结构线是否已凑满连续确认天数。
 
         功能：
@@ -330,8 +370,10 @@ class TraderBase(metaclass=_TraderMeta):
             计数只数从末根往前连续满足的根数，中间断一天即归零。
 
         参数：
-            holding: 在手持仓。
+            holding: 在手持仓，提供止损价线。
             bars: 截至当日的最近若干根日 K，升序，末根为当日。
+            neckline_cents: 形态颈线价（分）；无形态传 0，表示该线不设。
+            chandelier_line_cents: 吊灯线（分）；未生成或未高于含费成本时传 0，表示该线不设。
 
         返回：触发线名；未触发返回 None。
 
@@ -339,10 +381,13 @@ class TraderBase(metaclass=_TraderMeta):
 
         副作用：无（纯内存判定）。
         """
+        # 三条线各自取自己的线价：止损价来自持仓，颈线与吊灯线由调用方按形态/棘轮传入。
+        # 不能把三条线都指向同一个值——那等于把「独立计数」合并成「有效防线」一个计数器，
+        # 会让「止损价破 2 日 + 颈线破 1 日」被误判成已满 3 日（trader-contracts.md §2.5）。
         limits: dict[str, int] = {
             LINE_STOP_PRICE: holding.stop_price_cents,
-            LINE_NECKLINE: holding.stop_price_cents,
-            LINE_CHANDELIER: holding.stop_price_cents,
+            LINE_NECKLINE: neckline_cents,
+            LINE_CHANDELIER: chandelier_line_cents,
         }
         for line_name in LINE_TYPES:
             limit = limits[line_name]
