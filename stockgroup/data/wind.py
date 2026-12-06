@@ -25,7 +25,7 @@
     见各函数；批量函数收 6 位代码列表。
 
 返回：
-    `fetch_wind_quotes()` 返回五列字典与失败代码集合。
+    `fetch_wind_quotes()` 返回五列字典、失败代码集合、耗时与批次失败明细。
 
 异常：
     本模块**不向上抛网络异常**——Wind 是「首发」不是「唯一」源，取不到就退腾讯。
@@ -354,7 +354,9 @@ def _as_text(value: Any) -> str:
     return str(value).strip()
 
 
-def fetch_wind_quotes(codes: list[str]) -> tuple[dict[str, dict[str, str]], set[str], float]:
+def fetch_wind_quotes(
+    codes: list[str],
+) -> tuple[dict[str, dict[str, str]], set[str], float, list[tuple[int, str]]]:
     """批量取 Wind 快照五列。
 
     功能：
@@ -368,12 +370,17 @@ def fetch_wind_quotes(codes: list[str]) -> tuple[dict[str, dict[str, str]], set[
         **不抛异常**：Wind 是首发不是唯一源，取不到就该退腾讯并如实上报，
         而不是让整条采集命令因为一个可选源崩掉。
 
+        单批失败不再静默 `continue`：批次序号与异常摘要（截 90 字）追加进
+        `batch_fail`，与 `trade_data/meta.json` 的 `batch_fail` 同形，采集员
+        能直接看出「退腾讯 454 只是分摊在哪几批、因为什么」。
+
     参数：
         codes: 6 位代码列表，顺序即返回字典的键集合。
 
     返回：
-        (五列字典, 失败代码集合, Wind 耗时秒数)。五列字典只含成功取到五列的代码，
-        每个值是 `{'last': '12.19', ...}` 形态的字符串。
+        (五列字典, 失败代码集合, Wind 耗时秒数, 批次失败明细)。五列字典只含成功
+        取到五列的代码，每个值是 `{'last': '12.19', ...}` 形态的字符串；批次失败
+        明细是 `[(批次序号, 异常摘要), ...]`，全成功时为空列表。
 
     异常：无。
 
@@ -383,19 +390,25 @@ def fetch_wind_quotes(codes: list[str]) -> tuple[dict[str, dict[str, str]], set[
     started = time.monotonic()
     quotes: dict[str, dict[str, str]] = {}
     failed: set[str] = set(codes)
+    # 单批彻底失败时登记的明细：批次序号从 1 起，异常摘要截 90 字
+    batch_fail: list[tuple[int, str]] = []
     try:
         url, token = _load_credentials()
         client = _McpClient(url, token)
-    except (RuntimeError, OSError, urllib.error.URLError):
+    except (RuntimeError, OSError, urllib.error.URLError) as err:
         # 凭据不可用或握手失败：整池退腾讯，由上层如实报 wind_got=0
-        return quotes, failed, time.monotonic() - started
+        batch_fail.append((1, f"credentials/handshake: {err!r}"[:90]))
+        return quotes, failed, time.monotonic() - started, batch_fail
 
     for offset in range(0, len(codes), WIND_BATCH):
+        # 本批序号（从 1 起），与旧脚本 `i // WIND_BATCH + 1` 一致
+        batch_no = offset // WIND_BATCH + 1
         chunk = codes[offset : offset + WIND_BATCH]
         # 本批的 Wind 代码串，带后缀天然避开同码四只
         wind_codes = ",".join(_wind_code(code) for code in chunk)
         rows: list[list[Any]] | None = None
         columns: list[str] = []
+        last_error = ""
         for attempt in range(_WIND_ATTEMPTS):
             try:
                 text = client.call_tool(
@@ -407,14 +420,16 @@ def fetch_wind_quotes(codes: list[str]) -> tuple[dict[str, dict[str, str]], set[
                 rows = list(data.get("rows") or [])
                 columns = [str(col.get("name") or "") for col in data.get("columns") or []]
                 if payload.get("error") or not rows:
-                    raise RuntimeError("data empty")
+                    raise RuntimeError(f"data empty err={payload.get('error')!r}")
                 break
-            except (RuntimeError, ValueError, OSError, urllib.error.URLError):
+            except (RuntimeError, ValueError, OSError, urllib.error.URLError) as err:
                 rows = None
+                last_error = repr(err)
                 if attempt + 1 < _WIND_ATTEMPTS:
                     time.sleep(_WIND_RETRY_SLEEP)
         if not rows:
-            # 本批彻底失败：这批代码保持「在失败集合里」，交上层退腾讯
+            # 本批彻底失败：这批代码保持「在失败集合里」，明细交上层写进 meta
+            batch_fail.append((batch_no, last_error[:90]))
             continue
         # Wind 代码列的位置：有「Wind代码」就用它，否则按原脚本约定取最后一列
         code_index = columns.index("Wind代码") if "Wind代码" in columns else len(columns) - 1
@@ -439,4 +454,4 @@ def fetch_wind_quotes(codes: list[str]) -> tuple[dict[str, dict[str, str]], set[
                 continue
             quotes[code] = values
             failed.discard(code)
-    return quotes, failed, time.monotonic() - started
+    return quotes, failed, time.monotonic() - started, batch_fail

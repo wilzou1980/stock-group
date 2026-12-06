@@ -109,8 +109,12 @@ class CollectStat:
     gaps: list[str] = field(default_factory=list)
     # Wind 取数耗时（秒）
     wind_elapsed: float = 0.0
-    # 快照整体耗时（秒）
+    # 快照整体耗时（秒）：腾讯全池快照 + Wind 取数两段之和，与旧脚本同口径
     snapshot_elapsed: float = 0.0
+    # Wind 单批彻底失败的明细：[(批次序号, 异常摘要), ...]，全成功时为空
+    batch_fail: list[tuple[int, str]] = field(default_factory=list)
+    # 快照段警告（如整体耗时超过 480 s），无异常时为空串
+    warn: str = ""
     # 全池最早交易日
     first_day: str = ""
     # 全池最新交易日
@@ -319,6 +323,8 @@ def write_meta_json(
             "gaps": stat.gaps,
             "wind_elapsed": stat.wind_elapsed,
             "snapshot_elapsed": stat.snapshot_elapsed,
+            "batch_fail": [list(item) for item in stat.batch_fail],
+            "warn": stat.warn,
         },
         "price_adjust": "前复权 qfq；复权基准为取数当日，除权后须重新生成",
         "collide_fixed": collide,

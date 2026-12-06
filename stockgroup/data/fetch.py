@@ -567,6 +567,9 @@ def collect_all(out_dir: Path, workers: int = WORKERS_DEFAULT) -> CollectStat:
     stat.gaps = snapshot_stat.gaps
     stat.wind_elapsed = snapshot_stat.wind_elapsed
     stat.snapshot_elapsed = snapshot_stat.snapshot_elapsed
+    # 快照段的两项异常登记原样带给 meta：单批失败明细与慢速警告
+    stat.batch_fail = snapshot_stat.batch_fail
+    stat.warn = snapshot_stat.warn
     stat.first_day = min(first_days) if first_days else ""
     stat.last_day = max(last_days) if last_days else ""
 

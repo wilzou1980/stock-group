@@ -29,6 +29,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from decimal import Decimal, InvalidOperation
 
@@ -38,6 +39,10 @@ from stockgroup.data.net import http_get
 
 # 腾讯行情一次最多塞多少只。原脚本用 60，实测稳定；再多会被截断成部分返回
 QUOTE_BATCH: int = 60
+
+# 快照段超时阈值（秒）。超了只打 WARN 不中断（原脚本 SNAPSHOT_SLOW_SEC = 480，
+# 单日 Wind 慢时也照常交付，由采集员按 warn 字段复核）
+SNAPSHOT_SLOW_SEC: int = 480
 
 # 腾讯行情字段下标。逐字取自原脚本 QMAP，少一个都会读到别的列
 # （vol 在下标 6，high/low 在 33/34，amplitude 在 43——不是连续的，别顺推）
@@ -137,11 +142,15 @@ def merge_snapshot(
     """
     codes = [row.code for row in universe]
     name_map = {row.code: row.name for row in universe}
+    # 快照整体计时的起点：腾讯全池快照 + Wind 取数两段都算进去（旧脚本同口径）
+    snap_started = time.monotonic()
     tencent = fetch_tencent_quotes(codes, prefix_of)
-    wind_quotes, wind_failed, wind_elapsed = wind.fetch_wind_quotes(codes)
+    wind_quotes, wind_failed, wind_elapsed, batch_fail = wind.fetch_wind_quotes(codes)
 
     stat = CollectStat()
     stat.wind_elapsed = round(wind_elapsed, 1)
+    # 单批失败的批次明细与警告原样登记，供 meta.json 如实上报
+    stat.batch_fail = batch_fail
     snapshot: dict[str, dict[str, str]] = {}
     for code in codes:
         local = tencent.get(code) or {}
@@ -187,6 +196,10 @@ def merge_snapshot(
             "amplitude": "0",
         }
         stat.gaps.append(code)
+    # 快照整体耗时：含腾讯全池快照与 Wind 两段，缺了会恒为 0（W36 已修）
+    stat.snapshot_elapsed = round(time.monotonic() - snap_started, 1)
+    if stat.snapshot_elapsed > SNAPSHOT_SLOW_SEC:
+        stat.warn = f"WARN snapshot_slow elapsed={stat.snapshot_elapsed:.1f}s"
     return snapshot, stat
 
 

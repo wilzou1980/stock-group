@@ -42,8 +42,13 @@ OUTPUTS_DIR: Path = DATA_DIR / "outputs"
 # 临时文件与跳过标记目录
 TMP_DIR: Path = DATA_DIR / "tmp"
 
+# 外部只读区根：`D:\AI文档\BOT` 整个目录本程序一律只读。
+# 写入权判定要用这个最外层根：下面的 `BOT_READONLY_ROOT` 只是它下面的
+# 「股票投资组」子目录，拿它判权限会漏掉 `D:\AI文档\BOT` 自身与兄弟目录
+BOT_ROOT: Path = Path("D:/AI文档/BOT")
+
 # 外部只读数据根：行情层 trade_data 与派生层 data_hub 都在这里，本程序只读不写
-BOT_READONLY_ROOT: Path = Path("D:/AI文档/BOT/groups/股票投资组")
+BOT_READONLY_ROOT: Path = BOT_ROOT / "groups" / "股票投资组"
 
 # 行情层目录：日 K 原始 CSV（daily/ etf/ index/ 三个子目录 + universe.csv + meta.json）
 TRADE_DATA_DIR: Path = BOT_READONLY_ROOT / "trade_data"

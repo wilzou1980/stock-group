@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -427,8 +428,8 @@ def cmd_collect(args: argparse.Namespace) -> int:
         字段顺序开收高低…），逐条写在 `data/fetch.py` 的模块 docstring 里。
 
         落盘目录由 `--out` 决定，缺省 `config.COLLECT_OUT_DIR`（本仓库
-        `data/collect/`）。**需求单 P-01「抓完写哪里」尚未拍板**，所以决策点
-        只留在这一处：拍板后改 `config.COLLECT_OUT_DIR`，或调用时一律带 `--out`。
+        `data/collect/`）。P-01 已拍板（2026-12-06）：只写本仓库 `data/` 下，
+        由数据收集员从那儿搬；`D:\\AI文档\\BOT` 是只读区，`--out` 指进去一律拒绝。
 
         `--json` 时标准输出只有一段纯 JSON（可被 `json.loads` 直接解析），
         过程日志一律走标准错误——混在一起会让调用方解析不到。
@@ -441,7 +442,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
         3 数据源不可用（universe 不存在、目标库未初始化）。
 
     异常：
-        `UsageError`: `--workers` 超出 2~32。
+        `UsageError`: `--workers` 超出 2~32；`--out` 落在只读区 `D:\\AI文档\\BOT`。
         `DataMissingError`: universe 源不存在，或目标库缺 `bar` 表。
 
     副作用：
@@ -451,6 +452,8 @@ def cmd_collect(args: argparse.Namespace) -> int:
         raise UsageError(f"collect 的 --workers 只能是 2~32，收到 {args.workers}")
 
     out_dir = Path(args.out) if args.out else config.COLLECT_OUT_DIR
+    # 写入权红线：只读区一律拒写，在 mkdir 之前拦下，绝不靠 ACL 碰巧挡住
+    _reject_readonly_out(out_dir)
     db_path = Path(args.db) if args.db else config.DB_PATH
 
     started = time.monotonic()
@@ -506,6 +509,43 @@ def cmd_collect(args: argparse.Namespace) -> int:
         print(f"[collect] fail={stat.fail} 只抓取失败（退出码 2）", file=sys.stderr)
         return 2
     return 0
+
+
+def _reject_readonly_out(out_dir: Path) -> None:
+    """拒绝把采集产物写进只读区。
+
+    功能：
+        需求单与派工都定死了写入权：`D:\\AI文档\\BOT` 整个目录归数据收集员，
+        本程序只读不写。**必须在建目录之前主动判**——只靠文件系统 ACL 挡的话，
+        失败形态是 `PermissionError`（退出码 1 但错误类型不对，且会先建出一半
+        目录、留下半成品）。这里判定命中的一律抛 `UsageError`（退出码 1），
+        一个目录都不创建。
+
+        四种绕过写法都要拒：绝对路径直指 trade_data、只读区根自身
+        `D:\\AI文档\\BOT`、带 `..` 的相对穿越、大小写变体（Windows 路径不区分
+        大小写）。所以先用 `os.path.realpath()` 把 `..` 与符号链接展开成绝对
+        值，再用 `os.path.normcase` 统一大小写后比较前缀。
+
+    参数：
+        out_dir: 用户指定的落盘目录（`--out` 或 `config.COLLECT_OUT_DIR`）。
+
+    返回：无。
+
+    异常：
+        `UsageError`: 落盘目录落在只读区 `D:\\AI文档\\BOT` 之内（含根本身）。
+
+    副作用：无（只做判定，不建目录、不写文件）。
+    """
+    # 只读区根，展开成绝对路径并统一大小写，供前缀比较
+    readonly_root = os.path.normcase(os.path.realpath(config.BOT_ROOT))
+    # 落盘目录同样展开；strict=False 允许路径尚不存在（本函数此时还没建它）
+    target = os.path.normcase(os.path.realpath(out_dir))
+    # 命中的两种形态：等于根，或在根之下。用 os.sep 结尾比，避免 D:\AI文档\BOT2 误判
+    if target == readonly_root or target.startswith(readonly_root + os.sep):
+        raise UsageError(
+            f"落盘目录不得指向只读区 {config.BOT_ROOT}，请用本仓库 data/ 下的路径；"
+            f"收到 {out_dir}"
+        )
 
 
 @contextmanager
