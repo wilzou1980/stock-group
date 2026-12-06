@@ -15,9 +15,9 @@
 | `research.md` | 约 460 行 | 研究决策 R-01~R-16（每条 Decision / Rationale / Alternatives） |
 | `data-model.md` | 约 600 行 | 七张业务表 DDL、迁移脚本、容量与迁移边界 |
 | `quickstart.md` | 约 545 行 | 从零到跑通的操作手册 + 故障表 |
-| `contracts/cli-contracts.md` | 约 420 行 | 11 条命令的入参、期望输出、退出码 |
+| `contracts/cli-contracts.md` | 798 行 | 12 条命令的入参、期望输出、退出码；附录 D 为 `--json` 字段契约 |
 | `contracts/csv-contracts.md` | 约 200 行 | CSV 数据集契约、BOM、混源与口径陷阱 |
-| `contracts/trader-contracts.md` | 约 355 行 | 交易员基类接口、插件边界、三个策略参数 |
+| `contracts/trader-contracts.md` | 578 行 | 交易员基类接口、插件边界、三个策略参数 |
 | `contracts/coding-standard-compliance.md` | 约 440 行 | v1.1 编码规范逐条映射、D-07/D-08/D-09 自检 |
 
 ## 二、状态口径
@@ -32,7 +32,7 @@
 
 ## 三、全局待确认总表
 
-### 3.1 仍开放（共 17 条：Q-10~Q-16、Q-19、Q-20、Q-26~Q-33）
+### 3.1 仍开放（共 18 条：Q-10~Q-16、Q-19、Q-20、Q-26~Q-34）
 
 | 编号 | 一句话 | 卡住哪个模块 | 是否阻塞开工 | 归属谁定 |
 |---|---|---|---|---|
@@ -53,6 +53,7 @@
 | **Q-31** | 「程序应能自动给出这种反证」中的反证指什么形态？ | UD-004、FR-158 的可验收形态 | 否（方案已定：并列打印两侧原始值） | 需求方 |
 | **Q-32** | 右交移动止盈的「持仓期间最高价」取**盘中最高价**还是**收盘价**？ | `traders/right.py` 的 `should_exit()` | 否（右交 10-19~12-04 从未建仓、0 笔成交，两种取法无差异可验） | **用户**（策略口径） |
 | **Q-33** | 左长「计划内分批建仓」现行有效还是已废止？手册两处结论相反 | `traders/leftlong.py` 建仓分支、`base.py:434-436` 是否对左长开口子 | 否（左长实盘加仓笔数 = 0，两种口径历史结果相同） | **用户** |
+| **Q-34** | 文本模式要不要也加退出码 `4`（未预期异常）？ | `stockgroup/cli/__init__.py` 的 `main()`、现有 4 条退出码断言 | 否（附录 D 已把 `4` 限定为仅 `--json`，文本模式行为未改） | 开发经理 |
 
 ### 3.2 本轮已定（原标「待确认」，现关闭）
 
@@ -74,9 +75,9 @@ Q-01 `.specify` 已补齐、Q-02 技术栈、Q-03 代码目录与 git 归属、Q
 
 | 核对项 | 文档写的 | 磁盘实测的 | 结论 |
 |---|---|---|---|
-| 用户表数 | `tables=8` | `init --db <tmp>` → `schema_version=4 tables=8` | **一致** |
+| 用户表数 | `tables=8` | `init --db <tmp>` → `schema_version=4 tables=8`；另 `data/w34_full.db` 实查 `PRAGMA table_info` 亦 8 张用户表 | **一致** |
 | 七张业务表字段 | `data-model.md` 各表列 | `PRAGMA table_info` 逐表比对：`bar` 11 / `account` 6 / `trade` 16 / `ratchet` 8 / `stopcount` 8 / `holding` 11 / `caliber` 8 | **完全一致，无缺列、无多列** |
-| 迁移脚本条目 | `data-model.md:303` 说 004 末尾 10 行（6 拍板 + 4 历史漂移） | `004_建口径表.sql` 共 11 条 `INSERT OR IGNORE`，其中 caliber 10 条 + schema_version 1 条 | **一致** |
+| 迁移脚本条目 | `data-model.md:303` 说 004 末尾 10 行（6 拍板 + 4 历史漂移） | `grep -c "^INSERT OR IGNORE INTO caliber" 004_建口径表.sql` = **10**（行号 34/42/50/58/66/74/86/94/102/110）；文件内**无** `schema_version` 字样 | **一致**。**原此处写「共 11 条 `INSERT OR IGNORE`，caliber 10 条 + schema_version 1 条」是错误表述**：`grep -c "INSERT OR IGNORE"` 得 11 是因为 `:5` 有一行注释也命中；`schema_version` 登记行由 `stockgroup/data/db.py:200` 的 `apply_migrations` 每跑一个迁移文件时另写 `INSERT INTO schema_version (version, file_name, applied_at)`，不在 004 文件里，两者不能相加。 |
 | `check` 的行数 | `rows=4606` | `check_daily.py:398` 取 `len(universe)`，全池 4,606 | **一致** |
 | `check` 的 gaps | 原写 `gaps=4` | 12-04 实跑 `gaps=6 FAIL=0`；同日跑 12-03 得 `gaps=4 FAIL=20` | **原文档错，已改**（`cli-contracts.md` 命令 5、`quickstart.md:155`）。**另发现**：任何历史日期复跑 `check_daily.py` 必然 FAIL——`_latest` 已翻到最新日，`latest 与当日份不是同一份字节`(6)、`meta 不同源`(6)、`latest md5 不一致`(4) 共 **16 条**镜像比对必然落空。12-03 复跑 FAIL=20，另 **4 条是真缺档**（`indicators_20261203.csv`/`f10_20261203.csv`/`valuation_20261203.csv`/`pct_local_20261203.csv` 磁盘上不存在），与 `ingest-hub` 的缺口统计互相印证。**故：`check` 只能验当日；历史回放走 `ingest-hub` 的 gap 记录，不用当日门禁命令。** |
 | Python 单文件行数 | 上限 600 行 | `stockgroup/cli.py` **701 行**（超出 101 行） | **不一致，见下** |
