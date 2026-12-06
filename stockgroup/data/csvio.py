@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from stockgroup import config
-from stockgroup.errors import GateFailure
+from stockgroup.errors import ContractError
 
 if TYPE_CHECKING:  # 类型检查期才需要，运行时零开销
     from collections.abc import Iterator, Sequence
@@ -57,25 +57,6 @@ KLINE_KINDS: tuple[str, ...] = ("daily", "etf", "index")
 
 # K 线 CSV 里必须逐字匹配的日期形状；格式不对的行计为坏行，不做「尽力解析」
 _KLINE_DATE_LENGTH: int = 10
-
-
-class ContractError(GateFailure):
-    """CSV 契约不符：数据到手了，但列名/列数/行结构不对。
-
-    功能：
-        与 `GateFailure` 同退出码（2），因为流水线对这两种情况的处置一致：
-        停跑、报警、查口径，而不是重跑抓数。单列一类是为了让错误信息能
-        明确指出「期望几列、实际几列、差在哪一列」。
-
-    参数：
-        继承自 `GateFailure`，无额外字段。
-
-    返回：无。
-
-    异常：无。
-
-    副作用：无。
-    """
 
 
 def dataset_dir(kind: str) -> Path:
