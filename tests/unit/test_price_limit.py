@@ -1,6 +1,7 @@
 """涨跌停价：必须 Decimal + ROUND_HALF_UP，禁用内置 round()。
 
-功能：守住 spec.md FR-119~FR-121 与 data-model.md §五「涨跌停价」一行。
+功能：守住 spec.md FR-119~FR-121 与 data-model.md:454-475「涨跌停价」一节
+      （符号名 :454/:463，pct 正值语义 :465，返回顺序 :466，板块映射 :467）。
       内置 round() 是银行家舍入，与交易所口径的 ROUND_HALF_UP 在 .005 边界上
       会差一分，直接导致涨停判定错、买卖被误判为失效。
 参数：无。
@@ -20,52 +21,49 @@ import pytest
 
 from stockgroup.data import contracts
 
-# 契约（spec.md FR-119 / data-model.md §五）只钉死了公式，**没有钉死函数名**。
-# 因此本用例在下列候选名中检索；一个都找不到就失败，并在消息里点名这是契约缺口，
-# 而不是悄悄跳过。
-LIMIT_FUNC_CANDIDATES: tuple[str, ...] = (
-    "limit_prices",
-    "compute_limit_prices",
-    "price_limits",
-    "price_limit",
-    "calc_limit_prices",
-)
+# 契约（data-model.md:454/:463）已钉死函数名与签名：
+#     def limit_prices(prev_close: str, pct: str) -> tuple[Decimal, Decimal]
+#     def board_price_limit_pct(board: str) -> str
+# 入参一律字符串不用 float（:463）；pct 是板块涨跌幅**正值**，跌停由函数内部取负
+# （:465）；返回顺序是 (涨停价, 跌停价)（:466）；板块幅度映射见 :467
+# （主板 0.10 / 创业板与科创板 0.20 / ST 0.05）。实现见 stockgroup/data/contracts.py:42。
 
 
 def _resolve_limit_func():
-    """在契约模块里定位涨跌停价计算函数。
+    """定位涨跌停价计算函数并校验签名与实现同一符号。
 
-    功能：按候选名检索涨跌停价函数，返回可调用的实现。
+    功能：契约 :463 已把符号名钉死为 ``limit_prices``，这里直接取出并断言可调用；
+          名字不存在或不可调用即失败（不再做候选名检索）。
     参数：无。
     返回：
-        接受 (prev_close, pct) 两个参数、返回 (涨停价, 跌停价) 的函数。
+        接受 (prev_close, pct) 两个参数、返回 (涨停价, 跌停价) 的 ``limit_prices``。
     异常：
-        AssertionError: 一个候选名都找不到时抛出，指出这是契约未钉死符号名的缺口。
+        AssertionError: 契约 :463 钉死的 ``limit_prices`` 在
+
+        ``stockgroup.data.contracts`` 中不存在或不可调用时抛出。
     副作用：无（只做属性检索）。
     """
-    for name in LIMIT_FUNC_CANDIDATES:
-        func = getattr(contracts, name, None)
-        if callable(func):
-            return func
-    pytest.fail(
-        "契约缺口：spec.md FR-119 只给了涨跌停公式，未钉死函数名；"
-        f"stockgroup.data.contracts 里找不到任何候选名 {LIMIT_FUNC_CANDIDATES}。"
-        "需由技术架构师在 contracts 中补充函数名后方可执行本组验收。"
+    func = getattr(contracts, "limit_prices", None)
+    assert callable(func), (
+        "契约 :463 已钉死函数名 limit_prices(prev_close: str, pct: str) -> "
+        "tuple[Decimal, Decimal]，但 stockgroup.data.contracts 里取不到可调用对象"
+        f"（实得 {type(func).__name__}）"
     )
+    return func
 
 
 
 def _limits(prev_close: str, pct: str) -> tuple[Decimal, Decimal]:
     """调用契约实现计算涨跌停价。
 
-    功能：把候选名检索收敛到一处，供各用例调用。
+    功能：把契约 :463 的 limit_prices 收敛到一处，供各用例调用。
     参数：
         prev_close: 前收盘价字符串。
         pct: 板块幅度字符串。
     返回：
         (涨停价, 跌停价)。
     异常：
-        AssertionError: 契约模块里找不到涨跌停价函数时由检索函数抛出。
+        AssertionError: 契约 :463 的 limit_prices 取不到时由 _resolve_limit_func 抛出。
     副作用：无。
     """
     return _resolve_limit_func()(prev_close, pct)

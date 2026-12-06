@@ -9,13 +9,16 @@
 副作用：每个用例用 SQLite 内存库，不落盘、不碰 data/stockgroup.db。
 
 契约行号索引（本文件所有「契约 :NNN」均指
-specs/001-stockgroup-pipeline/contracts/trader-contracts.md）：
-  :129-133  禁买期只认 op_type='止损'；止盈不进禁买期
-  :150-152  未绑定 self.conn 必须抛 AttributeError，不许静默返回
-  :157-161  止损日取 max(trade_date) 且必须带 trade_date <= :as_of
-  :163      账户口径 account_id = self.trader_id
-  :166-168  交易日取库内 bar 表 kind='daily' 的 DISTINCT trade_date
-  :173      返回值必须是 bool 字面量
+specs/001-stockgroup-pipeline/contracts/trader-contracts.md，578 行版，
+md5 0ea171ead0f1d66d75dabf21278e9f27）：
+  :176-186  §2.4 check_ban_period 签名与规则；:186 同时含「止盈不进禁买期」
+  :189      验收例子：止损日 2026-12-01（周二）→ 12-01/02/03/04/07 禁买、12-08 可买
+  :190      若最近一次是 op_type='止盈'，则不禁买
+  :196-198  §2.4.1 说明原 §2.4 缺「连接从哪来、交易日历从哪来」，已补口
+  :200-205  ① 连接来源 self.conn，未绑定必须抛 AttributeError
+  :210-219  ② 交易日历取 bar 表 DISTINCT trade_date；止损日 max(trade_date) 且带 <= :as_of
+  :220      账户口径 account_id = self.trader_id
+  :223-229  ③ as_of 无 bar 不报错；返回值必须是 bool 字面量
 data-model.md:188  op_type 三值不对称是故意的：只有「止损」触发禁买期
 """
 
@@ -58,17 +61,17 @@ def _ban(trader: RightLongTrader, code: str, as_of: str) -> bool:
     返回：
         True 表示禁买。
     异常：
-        TypeError: 返回值不是 bool 时抛出（契约 :173）。
+        TypeError: 返回值不是 bool 时抛出（契约 :229）。
     副作用：无。
     """
     result = trader.check_ban_period(code, date.fromisoformat(as_of))
     if not isinstance(result, bool):
-        raise TypeError(f"check_ban_period 必须返回 bool 字面量，收到 {type(result).__name__}（契约 :173）")
+        raise TypeError(f"check_ban_period 必须返回 bool 字面量，收到 {type(result).__name__}（契约 :229）")
     return result
 
 
 def test_ban_period_uses_trader_id_as_account_id() -> None:
-    """禁买期只查本交易员账户，契约 :163 规定 account_id = self.trader_id。
+    """禁买期只查本交易员账户，契约 :220 规定 account_id = self.trader_id。
 
     功能：止损记录挂在 rightlong 名下时，rightlong 实例必须判禁买，
           而 leftlong / right 实例判不禁买——否则会把别的账户的止损算到自己头上。
@@ -86,7 +89,7 @@ def test_ban_period_uses_trader_id_as_account_id() -> None:
             results[trader.trader_id] = trader.check_ban_period("600036", date(2026, 12, 2))
         assert results["rightlong"] is True, (
             f"止损记录挂在 rightlong 名下，2026-12-02 应判禁买，实得 {results['rightlong']}"
-            "（契约 :163 account_id = self.trader_id）"
+            "（契约 :220 account_id = self.trader_id）"
         )
         assert results["leftlong"] is False, (
             f"leftlong 无止损记录，不得被 rightlong 的止损牵连，实得 {results['leftlong']}"
@@ -98,7 +101,7 @@ def test_ban_period_uses_trader_id_as_account_id() -> None:
 
 @pytest.mark.parametrize(("as_of", "expected_banned"), BAN_CASES)
 def test_ban_period_after_stop_loss(as_of: str, expected_banned: bool) -> None:
-    """止损后 5 个交易日内禁买，第 6 个交易日起可买，契约 :129-133。
+    """止损后 5 个交易日内禁买，第 6 个交易日起可买，契约 :186、:189。
 
     功能：逐日校验禁买判定，覆盖离场当日、第 5 日与解禁日三个边界。
     参数：
@@ -115,7 +118,7 @@ def test_ban_period_after_stop_loss(as_of: str, expected_banned: bool) -> None:
         actual = _ban(trader, "600036", as_of)
         assert actual is expected_banned, (
             f"止损日 2026-12-01，{as_of} 的禁买判定应为 {expected_banned}，实得 {actual}"
-            "（契约 :133 离场日计第 1 日、第 6 日可买）"
+            "（契约 :186 离场日计第 1 日、第 6 日可买；:189 给出 12-01→12-08 的正向例子）"
         )
     finally:
         conn.close()
@@ -124,10 +127,11 @@ def test_ban_period_after_stop_loss(as_of: str, expected_banned: bool) -> None:
 def test_contract_example_matches_trading_day_rule() -> None:
     """契约例子与契约规则必须一致，本条把「两者相等」正向钉死。
 
-    功能：契约 :129-130 原文把 12-01 标成「周一」并把 12-05（周六休市）算作交易日，
-          均与真实日历不符（已作为勘误报出）。勘误后的例子是「止损日 2026-12-01，
-          则 12-01/02/03/04/07 禁买、12-08 可买」；本条断言例子集合恰好等于
-          按交易日数规则推出的禁买集合，任一侧被改动即失败。
+    功能：契约 :189 已按 2026-12 真实日历给出正向例子「止损日 2026-12-01（周二），
+          则 12-01/02/03/04/07 禁买（5 个交易日）、12-08 可买（第 6 日）」；
+          :194 明令旧例子（12-02/03/04/05/08 禁买、12-09 可买）作废、任何测试
+          不得引用。本条断言契约例子的禁买日集合恰好等于按交易日数规则推出的
+          集合，任一侧被改动即失败。
     参数：无。
     返回：无。
     异常：两侧集合不等即断言失败。
@@ -185,7 +189,7 @@ def test_ban_period_expires_after_window() -> None:
 
 
 def test_ban_period_ignores_stop_loss_after_as_of() -> None:
-    """止损日必须带 trade_date <= as_of，契约 :159-161。
+    """止损日必须带 trade_date <= as_of，契约 :219。
 
     功能：回放到 2026-11-30 时库里有 12-01 的止损记录，该记录属于「未来」，
           不得算进当日判定，应返回 False。
@@ -201,14 +205,14 @@ def test_ban_period_ignores_stop_loss_after_as_of() -> None:
         actual = _ban(trader, "600036", "2026-11-30")
         assert actual is False, (
             f"2026-11-30 早于止损日 2026-12-01，应判不禁买，实得 {actual}"
-            "（契约 :159-161 必须带 trade_date <= :as_of，否则会把未来算进来）"
+            "（契约 :219 必须带 trade_date <= :as_of，否则会把未来算进来）"
         )
     finally:
         conn.close()
 
 
 def test_ban_period_take_profit_does_not_trigger_ban() -> None:
-    """止盈不进禁买期，契约 :129-133、data-model.md:188。
+    """止盈不进禁买期，契约 :186、:190、data-model.md:188。
 
     功能：最近一次离场是 op_type='止盈' 时，同一代码不得被判禁买。
     参数：无。
@@ -223,14 +227,14 @@ def test_ban_period_take_profit_does_not_trigger_ban() -> None:
         for day_text in ("2026-12-01", "2026-12-02", "2026-12-04", "2026-12-07"):
             assert _ban(trader, "600036", day_text) is False, (
                 f"最近一次离场是止盈，{day_text} 不得判禁买"
-                "（契约 :129-133 止盈不进禁买期；data-model.md:188 op_type 三值不对称是故意的）"
+                "（契约 :186「止盈不进禁买期」、:190 验收「最近一次是 op_type='止盈' 则不禁买」；data-model.md:188 op_type 三值不对称是故意的）"
             )
     finally:
         conn.close()
 
 
 def test_ban_period_returns_bool_literal() -> None:
-    """返回值必须是 bool 字面量，契约 :173。
+    """返回值必须是 bool 字面量，契约 :229。
 
     功能：拦 int / None / 可 truthy 对象；报告层与门禁会按 is True 判定。
     参数：无。
@@ -245,14 +249,14 @@ def test_ban_period_returns_bool_literal() -> None:
         for day in (date(2026, 12, 1), date(2026, 12, 8)):
             result = trader.check_ban_period("600036", day)
             assert isinstance(result, bool), (
-                f"check_ban_period 必须返回 bool 字面量，收到 {type(result).__name__}（契约 :173）"
+                f"check_ban_period 必须返回 bool 字面量，收到 {type(result).__name__}（契约 :229）"
             )
     finally:
         conn.close()
 
 
 def test_ban_period_unbound_conn_raises_attribute_error() -> None:
-    """未绑定 self.conn 时必须抛 AttributeError，契约 :150-152。
+    """未绑定 self.conn 时必须抛 AttributeError，契约 :200-205（§2.4.1①）。
 
     功能：不许静默返回 True/False——吞掉会变成「静默不禁买」，属违规买入的风险方向。
     参数：无。
