@@ -28,6 +28,8 @@
 from __future__ import annotations
 
 import argparse
+import sys
+import time
 from pathlib import Path
 
 from stockgroup import config
@@ -38,7 +40,7 @@ from stockgroup.cli.schema import (
     _expected_table_columns,
     _verify_schema,
 )
-from stockgroup.data import db
+from stockgroup.data import db, store
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
 
 
@@ -152,30 +154,102 @@ def cmd_account_init(args: argparse.Namespace) -> int:
 
 
 def cmd_ingest(args: argparse.Namespace) -> int:
-    """`ingest`：把 CSV 灌入 SQLite（本批未实现）。
+    """`ingest`：把 `trade_data` 的 K 线 CSV 灌入 SQLite 的 `bar` 表。
 
     功能：
-        先做参数互斥校验：日期参数与 `--all` 只能给一个，也必须给一个。
-        校验放在抛 `NotImplementedError` 之前，这样 `ingest 2026-12-04 --all`
-        现在就能得到退出码 1，而不是被「尚未实现」盖掉。
+        三种模式，参数互斥校验放在最前，保证 `ingest <date> --all` 在任何读库
+        动作之前就以退出码 1 结束：
+        - `--all`：扫 `daily/` + `etf/` + `index/` 全部文件，`kind` 取目录名；
+        - 默认（给日期）：增量 UPSERT，只写该日及之后的行；
+        - `--full`（给日期）：先删该日及之后的行再重灌，用于该日数据重建。
+        文件数与行数一律现场数出来，不写死 4617 / 2906532——写死会让验收数字
+        永远「通过」而实际已偏离（规范 §3.6 判据型数字不许写死）。
 
     参数：
-        args: 含 `as_of`、`all_dates`、`full` 的命名空间。
+        args: 含 `as_of`（已归一化的 date 或 None）、`all_dates`、`full`、`db`。
 
     返回：
-        退出码（本批不会正常返回）。
+        进程退出码：0 成功；2 有坏行（解析失败）被跳过；3 源目录缺失或文件数为 0。
 
     异常：
         `UsageError`: 日期与 `--all` 同时给出，或两者都没给。
-        `NotImplementedError`: 本批尚未实现业务。
+        `DataMissingError`: 源目录不存在，或一个 K 线文件都没找到。
+        `GateFailure`: 有坏行时由主流程按退出码 2 处理（此处不抛，改为返回 2）。
 
-    副作用：无。
+    副作用：
+        写 `bar` 表；产生 `-wal`/`-shm` 旁文件；向标准输出打印两行汇总。
     """
     if args.all_dates and args.as_of is not None:
         raise UsageError("ingest 的日期参数与 --all 互斥，二者只能给一个")
     if not args.all_dates and args.as_of is None:
         raise UsageError("ingest 必须给日期参数，或使用 --all 做全量迁移")
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["ingest"])
+
+    source_root = config.TRADE_DATA_DIR
+    if not source_root.is_dir():
+        raise DataMissingError(f"行情源目录不存在：{source_root}")
+
+    db_path = Path(args.db) if args.db else config.DB_PATH
+    conn = db.connect(db_path)
+    started = time.monotonic()
+    try:
+        if args.all_dates:
+            stat = store.ingest_all(conn)
+        else:
+            since_date = args.as_of.isoformat()
+            if args.full:
+                # 全量重建：先清掉该日及之后的行，再按增量口径重灌；
+                # 只删这一段而不是整表，历史上游不动，重建范围可预期
+                with db.transaction(conn) as tx:
+                    tx.execute("DELETE FROM bar WHERE trade_date >= ?", (since_date,))
+            stat = store.ingest_since(conn, since_date)
+    finally:
+        conn.close()
+    elapsed = time.monotonic() - started
+
+    if stat.files == 0:
+        raise DataMissingError(f"源目录里没有任何 K 线 CSV：{source_root}")
+
+    if args.all_dates:
+        print(
+            f"[ingest] full rebuild from {stat.files} files "
+            f"(daily {stat.daily_files} / etf {stat.etf_files} / index {stat.index_files})"
+        )
+    else:
+        mode = "rebuild" if args.full else "incremental"
+        print(f"[ingest] {mode} since {args.as_of.isoformat()}, from {stat.files} files")
+    print(
+        f"[ingest] rows={stat.rows} inserted, elapsed={elapsed:.2f}s, "
+        f"db={_db_size_mb(db_path):.1f}MB"
+    )
+    if stat.bad:
+        print(f"[ingest] bad={stat.bad} 行解析失败已跳过（退出码 2）", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _db_size_mb(db_path: Path) -> float:
+    """给出库文件的体积（MB，含 `-wal` 旁文件）。
+
+    功能：
+        `-wal` 里可能还压着未 checkpoint 的页，只量主库文件会少算，所以要一并
+        累加。文件不存在时按 0 处理，不抛异常——体积只是输出信息，不该让一条
+        已经成功的灌库失败。
+
+    参数：
+        db_path: 库文件路径。
+
+    返回：
+        体积，单位 MB。
+
+    异常：无。
+
+    副作用：无，只读文件元信息。
+    """
+    total = 0
+    for candidate in (db_path, db_path.with_name(db_path.name + "-wal")):
+        if candidate.is_file():
+            total += candidate.stat().st_size
+    return total / (1024 * 1024)
 
 
 def cmd_ingest_hub(args: argparse.Namespace) -> int:
