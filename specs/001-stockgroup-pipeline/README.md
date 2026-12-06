@@ -76,7 +76,7 @@ Q-01 `.specify` 已补齐、Q-02 技术栈、Q-03 代码目录与 git 归属、Q
 | 七张业务表字段 | `data-model.md` 各表列 | `PRAGMA table_info` 逐表比对：`bar` 11 / `account` 6 / `trade` 16 / `ratchet` 8 / `stopcount` 8 / `holding` 11 / `caliber` 8 | **完全一致，无缺列、无多列** |
 | 迁移脚本条目 | `data-model.md:303` 说 004 末尾 10 行（6 拍板 + 4 历史漂移） | `004_建口径表.sql` 共 11 条 `INSERT OR IGNORE`，其中 caliber 10 条 + schema_version 1 条 | **一致** |
 | `check` 的行数 | `rows=4606` | `check_daily.py:398` 取 `len(universe)`，全池 4,606 | **一致** |
-| `check` 的 gaps | 原写 `gaps=4` | 12-04 实跑 `gaps=6 FAIL=0`（12-03 是 4） | **原文档错，已改**（`cli-contracts.md` 命令 5、`quickstart.md:155`） |
+| `check` 的 gaps | 原写 `gaps=4` | 12-04 实跑 `gaps=6 FAIL=0`；同日跑 12-03 得 `gaps=4 FAIL=20` | **原文档错，已改**（`cli-contracts.md` 命令 5、`quickstart.md:155`）。**另发现**：任何历史日期复跑 `check_daily.py` 必然 FAIL——`_latest` 已翻到最新日，`latest 与当日份不是同一份字节`(6)、`meta 不同源`(6)、`latest md5 不一致`(4) 共 **16 条**镜像比对必然落空。12-03 复跑 FAIL=20，另 **4 条是真缺档**（`indicators_20261203.csv`/`f10_20261203.csv`/`valuation_20261203.csv`/`pct_local_20261203.csv` 磁盘上不存在），与 `ingest-hub` 的缺口统计互相印证。**故：`check` 只能验当日；历史回放走 `ingest-hub` 的 gap 记录，不用当日门禁命令。** |
 | Python 单文件行数 | 上限 600 行 | `stockgroup/cli.py` **701 行**（超出 101 行） | **不一致，见下** |
 | 右交 `POOL_MAX` | 契约写 `0.15` 波幅/偏离语义 | 实现 `RIGHT_POOL_MAX: int = 260`，且 `right.py` 未使用 0.15 | **不一致，见 3.2 注** |
 

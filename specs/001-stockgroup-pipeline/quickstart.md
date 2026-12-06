@@ -154,8 +154,10 @@ skip_flag: NOT WRITTEN (mail pending)
 python -m stockgroup check 2026-12-04
 # 期望：SUMMARY as_of=2026-12-04 rows=4606 mismatch=0 gaps=6 FAIL=0
 #       （原写 gaps=4，现改为 6，依据：2026-12-06 实跑 check_daily.py 12-04 得 gaps=6、
-#        12-03 得 gaps=4；gaps 取自当天 gaps_<d>.json 的 count，是当日事实不是阈值。
-#        判据只有 mismatch=0 与 FAIL=0，gaps 不设上限）
+#        FAIL=0；同日跑 12-03 得 gaps=4 但 FAIL=20，其中 16 条是 latest 已翻到 12-04
+#        造成的镜像比对（历史复跑必然）、4 条是真缺档（indicators/f10/valuation/
+#        pct_local 的 20261203 不在磁盘）。gaps 取自当天 gaps_<d>.json 的 count，是
+#        当日事实不是阈值；判据只有 mismatch=0 与 FAIL=0，gaps 不设上限）
 
 # 只跑某一位交易员
 python -m stockgroup trader rightlong 2026-12-04
