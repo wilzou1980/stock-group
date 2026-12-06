@@ -263,7 +263,10 @@ class LeftLongTrader(TraderBase):
                 continue
             if int(item.get("st", 0) or 0) == 1:
                 continue
-            if str(item.get("delist_phase", "") or "").strip():
+            # delist_phase 是标记列：'0'/'' 表示未进入退市整理，非 0 值才算退市整理股；
+            # 不能直接判真值——字符串 '0' 在 Python 里是真值，直接判会把整池剔光
+            delist_flag = str(item.get("delist_phase", "") or "").strip()
+            if delist_flag not in ("", "0"):
                 continue
             # ①估值分位：三套取最小，≤15% 才过
             min_pct = _min_valuation_pct(data.valuation(code, as_of_text))
