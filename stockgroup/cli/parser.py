@@ -1,0 +1,204 @@
+"""命令行解析器组装：子命令注册、选项注册、参数错误的出口。
+
+功能：
+    把「怎么解析参数」与「参数解析完干什么」分开。本模块只做两件事：
+    ①定义子命令名到中文用途的对照表，供 `--help` 与「尚未实现」提示使用；
+    ②`build_parser()` 按契约顺序注册 11 个子命令，并用 `set_defaults(handler=...)`
+    把每个子命令绑定到 `commands.py` 的处理函数。
+
+    三条贯穿全模块的约定（原 `cli.py` 模块 docstring 的约定原样保留）：
+
+    1. **日期一律在 argparse 的 `type=` 上校验**。放在 handler 里校验的话，
+       尚未实现的子命令会先抛 `NotImplementedError`，非法日期就永远测不出来。
+    2. **退出码只有 0/1/2/3**（`cli-contracts.md:10-17`）：0 成功、1 用法错误、
+       2 数据在但不对、3 数据没到。`2` 与 `3` 必须可区分，混用会让流水线
+       判断不出该重跑抓数还是该报警。
+    3. **判据型数字不许写死**：`init` 输出的 `tables=N` 由
+       `data.db.count_user_tables()` 从 `sqlite_master` 数出来，
+       `schema_version=N` 由登记表 `max(version)` 给出。
+
+参数：
+    见各子命令的 `--help`；全局 `--db <path>` 覆盖库路径、`--json` 请求
+    机器可读输出（本批仅解析并透传，尚未有命令使用）。
+
+返回：无（本模块只提供函数，不执行）。
+
+异常：
+    `UsageError`: 任何参数错误（含非法日期、非法交易员标识）都转成这个异常，
+    由 `main()` 统一翻成退出码 1。
+
+副作用：无（只构造解析器对象）。
+
+依据：`contracts/cli-contracts.md` 第 0~9 节；`quickstart.md:30-53`。
+"""
+
+from __future__ import annotations
+
+import argparse
+from typing import NoReturn
+
+from stockgroup import config
+from stockgroup.cli.schema import parse_date
+from stockgroup.errors import UsageError
+
+# 子命令名到中文用途的对照，只用于 `--help` 与「尚未实现」的提示文案
+SUBCOMMAND_PURPOSE: dict[str, str] = {
+    "init": "建库建表（新库第一步）",
+    "account": "账户相关操作（当前只有 init 建三账户）",
+    "ingest": "把 CSV 灌入 SQLite",
+    "ingest-hub": "批量灌入派生层历史数据",
+    "check": "跑十项数据门禁",
+    "trader": "单个交易员跑一次决策",
+    "screen": "股票筛选与十判据分档",
+    "report": "生成四份产物",
+    "run": "一条命令跑完整个流水线",
+    "caliber-diff": "比对两个交易日的口径",
+    "bench": "性能基准与数据水位",
+}
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    """把 argparse 的 `SystemExit(2)` 统一改成项目的用法错误。
+
+    功能：
+        argparse 默认在参数非法时直接 `sys.exit(2)`，但本项目里 `2` 的含义是
+        「数据在但不对」，用法错误必须是 `1`。覆盖 `error()` 抛 `UsageError`，
+        由 `main()` 统一翻成退出码 1，避免两种语义撞在同一个数字上。
+
+    参数：
+        同 `argparse.ArgumentParser`。
+
+    返回：无。
+    异常：
+        `UsageError`：任何参数错误都转成这个异常。
+    副作用：无。
+    """
+
+    def error(self, message: str) -> NoReturn:
+        """把 argparse 的错误消息转成 `UsageError`。
+
+        功能：覆盖父类实现，阻止 argparse 直接退出进程。
+        参数：
+            message: argparse 生成的英文错误描述。
+        返回：无（标注 `NoReturn`，本函数必定抛异常）。
+        异常：
+            `UsageError`：始终抛出，消息前面补本程序的用法提示。
+        副作用：无。
+        """
+        raise UsageError(f"{message}（用法见 python -m stockgroup --help）")
+
+
+def _add_common_options(parser: argparse.ArgumentParser) -> None:
+    """给子命令挂上全局可用选项 `--db` 与 `--json`。
+
+    功能：
+        `cli-contracts.md:4` 要求所有命令都能用 `--db` 覆盖库路径、用 `--json`
+        要机器可读输出。用 add_argument 逐个挂而不是 parents，是为了让
+        `--help` 里看到的是「必填/可选」对照而不是继承来的分组标题。
+
+    参数：
+        parser: 目标子命令解析器。
+
+    返回：无。
+    异常：无。
+    副作用：向解析器注册两个选项。
+    """
+    parser.add_argument("--db", metavar="PATH", default=None, help="库文件路径，缺省 data/stockgroup.db")
+    parser.add_argument("--json", dest="json_output", action="store_true", help="输出机器可读 JSON")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """组装完整命令行解析器。
+
+    功能：
+        按契约顺序注册 11 个子命令（`init` / `account init` / `ingest` /
+        `ingest-hub` / `check` / `trader` / `screen` / `report` / `run` /
+        `caliber-diff` / `bench`），每个子命令用 `set_defaults(handler=...)`
+        绑定处理函数，由 `main()` 调用。
+
+        处理函数在函数体内延迟导入：`commands.py` 反过来要用本模块的
+        `SUBCOMMAND_PURPOSE`，模块级互相导入会形成循环依赖。
+
+    参数：无。
+    返回：
+        配好子命令的 `_ArgumentParser` 实例。
+    异常：无。
+    副作用：无（只构造对象）。
+    """
+    # 延迟导入，避免 parser ↔ commands 的模块级循环依赖
+    from stockgroup.cli import commands
+
+    parser = _ArgumentParser(
+        prog="python -m stockgroup",
+        description="股票投资组流水线：灌数、门禁、三交易员、筛选、报告",
+        add_help=True,
+    )
+    subparsers = parser.add_subparsers(dest="command", metavar="<子命令>")
+
+    init_parser = subparsers.add_parser("init", help=SUBCOMMAND_PURPOSE["init"])
+    _add_common_options(init_parser)
+    init_parser.set_defaults(handler=commands.cmd_init)
+
+    account_parser = subparsers.add_parser("account", help=SUBCOMMAND_PURPOSE["account"])
+    account_sub = account_parser.add_subparsers(dest="account_command", metavar="<子命令>")
+    account_init = account_sub.add_parser("init", help="建三个账户，本金各 20 万")
+    # 日期用 type=parse_date：非法日期在解析阶段就以退出码 1 结束
+    account_init.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date, help="建账日期")
+    _add_common_options(account_init)
+    account_init.set_defaults(handler=commands.cmd_account_init)
+
+    ingest_parser = subparsers.add_parser("ingest", help=SUBCOMMAND_PURPOSE["ingest"])
+    ingest_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", nargs="?", type=parse_date, default=None)
+    ingest_parser.add_argument("--full", action="store_true", help="只灌当日全量")
+    ingest_parser.add_argument(
+        "--all", dest="all_dates", action="store_true", help="历史全量迁移（与日期互斥）"
+    )
+    _add_common_options(ingest_parser)
+    ingest_parser.set_defaults(handler=commands.cmd_ingest)
+
+    hub_parser = subparsers.add_parser("ingest-hub", help=SUBCOMMAND_PURPOSE["ingest-hub"])
+    hub_parser.add_argument("--from", dest="date_from", type=parse_date, required=True, metavar="<YYYYMMDD>")
+    hub_parser.add_argument("--to", dest="date_to", type=parse_date, required=True, metavar="<YYYYMMDD>")
+    _add_common_options(hub_parser)
+    hub_parser.set_defaults(handler=commands.cmd_ingest_hub)
+
+    check_parser = subparsers.add_parser("check", help=SUBCOMMAND_PURPOSE["check"])
+    check_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    _add_common_options(check_parser)
+    check_parser.set_defaults(handler=commands.cmd_check)
+
+    trader_parser = subparsers.add_parser("trader", help=SUBCOMMAND_PURPOSE["trader"])
+    trader_parser.add_argument("trader_id", metavar="<trader_id>", choices=list(config.ACCOUNT_IDS))
+    trader_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    _add_common_options(trader_parser)
+    trader_parser.set_defaults(handler=commands.cmd_trader)
+
+    screen_parser = subparsers.add_parser("screen", help=SUBCOMMAND_PURPOSE["screen"])
+    screen_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    _add_common_options(screen_parser)
+    screen_parser.set_defaults(handler=commands.cmd_screen)
+
+    report_parser = subparsers.add_parser("report", help=SUBCOMMAND_PURPOSE["report"])
+    report_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    report_parser.add_argument("--send-mail", dest="send_mail", action="store_true", help="实发邮件")
+    _add_common_options(report_parser)
+    report_parser.set_defaults(handler=commands.cmd_report)
+
+    run_parser = subparsers.add_parser("run", help=SUBCOMMAND_PURPOSE["run"])
+    run_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    run_parser.add_argument("--send-mail", dest="send_mail", action="store_true", help="实发邮件")
+    run_parser.add_argument("--force", action="store_true", help="跳过当日已完成标记，不跳门禁")
+    _add_common_options(run_parser)
+    run_parser.set_defaults(handler=commands.cmd_run)
+
+    diff_parser = subparsers.add_parser("caliber-diff", help=SUBCOMMAND_PURPOSE["caliber-diff"])
+    diff_parser.add_argument("date_left", metavar="<YYYY-MM-DD>", type=parse_date)
+    diff_parser.add_argument("date_right", metavar="<YYYY-MM-DD>", type=parse_date)
+    _add_common_options(diff_parser)
+    diff_parser.set_defaults(handler=commands.cmd_caliber_diff)
+
+    bench_parser = subparsers.add_parser("bench", help=SUBCOMMAND_PURPOSE["bench"])
+    _add_common_options(bench_parser)
+    bench_parser.set_defaults(handler=commands.cmd_bench)
+
+    return parser

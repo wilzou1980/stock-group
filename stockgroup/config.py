@@ -158,8 +158,11 @@ LEFTLONG_SHRINK_AROUND_TOP: int = 10
 # 左长 L_S：门⑤回看的前 10 个交易日（不含当日）
 LEFTLONG_B5_WINDOW: int = 10
 
-# 右交形态池：候选池上限
-RIGHT_POOL_MAX: int = 260
+# 右交形态池：距 52 周低点的涨幅上限，超过即剔除（不是「池子最多多少只」）
+# 来源：原脚本 `scan_core.py:7` 的 `POOL_MAX = 0.15`，用于 `scan_core.py:193`
+# `if closes[t] > lo52 * (1 + POOL_MAX)` 的过滤判定，即当日收盘相对含当日往回
+# 最多 250 根的 52 周最低价涨幅超过 15% 者直接出池
+RIGHT_POOL_MAX_RATIO: Decimal = Decimal("0.15")
 
 # 右交形态池：底部区偏离容差
 RIGHT_BOT_DEV: Decimal = Decimal("0.03")
