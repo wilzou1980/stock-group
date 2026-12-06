@@ -1,0 +1,322 @@
+"""左侧长期持有交易员：估值分位 + 大幅回撤 + 缩量 + 止跌确认。
+
+功能：
+    按 `trader-contracts.md` §三（`LeftLongTrader`）实现五门，全部通过才算左侧候选：
+    ①估值：PE/PB/PS 三套 5 年分位取最小值 ≤ 15%；
+    ②回撤：`drop = close / top_close − 1 <= −0.30`（相对历史最高收盘价）；
+    ③时间：距最高收盘日至少 90 个自然日（避免刚见顶就抄）；
+    ④缩量：两套口径**双通过**（峰前 20 日均量比、峰前后各 10 日均量比），
+       均要求 ≥ 0.40；换手率用 `vol × 100 / (流通股 × 1e4) × 100` 口径；
+    ⑤止跌：前 10 个交易日（不含当日）收盘最小值与最低价最小值双双被当日突破。
+    **Q-06 已拍板：不得实现 60 日时间止损**，`should_exit` 里不许出现等价写法；
+    只保留手册 8.4 的 12 个月亏损减半 / 15 个月清仓两档（本批未接入手册档位，
+    因此 `should_exit` 返回 None，等 `report` 层按手册判定）。
+
+参数：无。
+返回：无。
+异常：无（个股数据缺失静默跳过）。
+副作用：无（只读 DataPort，不写库）。
+
+依据：`trader-contracts.md` §三 ②、`spec.md` FR-031~FR-045、拍板记录 Q-06/Q-16。
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
+
+from stockgroup import config
+from stockgroup.account.models import Holding
+from stockgroup.traders.base import Candidate, DataPort, ExitDecision, TraderBase
+
+# 距离刻度：回撤与缩量比都保留 4 位小数，与契约阈值比较
+_RATIO_STEP: Decimal = Decimal("0.0001")
+
+# 换手率口径里的百分比换算：成交量单位是手，1 手 = 100 股
+_SHARES_PER_LOT: Decimal = Decimal(100)
+
+# 流通股市值的单位换算：float_mv 单位是万元，× 1e4 得到元
+_WAN_TO_YUAN: Decimal = Decimal(10000)
+
+
+def _min_valuation_pct(valuation: dict[str, Any] | None) -> Decimal | None:
+    """取 PE/PB/PS 三套 5 年分位里的最小值。
+
+    功能：
+        契约①要求三套分位取最小 ≤ 15%，任一套缺失就跳过该套而不是当 0
+        （当 0 会让缺失数据的票假通过，`csv-contracts.md` 明令禁止 fillna(0)）。
+
+    参数：
+        valuation: 估值字典，含 pe_pct_5y / pb_pct_5y / ps_pct_5y。
+
+    返回：三套里的最小值；三套全缺失返回 None。
+
+    异常：无（无法解析的项按缺失处理）。
+
+    副作用：无。
+    """
+    if not valuation:
+        return None
+    values: list[Decimal] = []
+    for key in ("pe_pct_5y", "pb_pct_5y", "ps_pct_5y"):
+        raw = valuation.get(key)
+        if raw is None or raw == "":
+            continue
+        try:
+            values.append(Decimal(str(raw)))
+        except (ArithmeticError, ValueError):
+            continue
+    if not values:
+        return None
+    return min(values)
+
+
+def _drop_from_top(bars: list[dict[str, Any]]) -> Decimal | None:
+    """算当日收盘相对历史最高收盘价的回撤幅度。
+
+    功能：`drop = close / top_close − 1`；契约②要求 ≤ −0.30。
+
+    参数：
+        bars: 日 K 升序列表，末根为当日。
+
+    返回：回撤幅度（负数，保留 4 位）；无数据返回 None。
+
+    异常：无。
+
+    副作用：无。
+    """
+    if not bars:
+        return None
+    top_close = max(int(bar["close_cents"]) for bar in bars)
+    if top_close <= 0:
+        return None
+    last_close = int(bars[-1]["close_cents"])
+    return (Decimal(last_close) / Decimal(top_close) - 1).quantize(
+        _RATIO_STEP, rounding=ROUND_HALF_UP
+    )
+
+
+def _days_since_top(bars: list[dict[str, Any]]) -> int:
+    """算距最高收盘日的自然日数。
+
+    功能：契约③要求至少 90 个自然日，用 `date.fromisoformat` 做真实日历差。
+
+    参数：
+        bars: 日 K 升序列表，每项含 trade_date。
+
+    返回：自然日数；无数据返回 0。
+
+    异常：无（日期解析失败按 0 处理）。
+
+    副作用：无。
+    """
+    if not bars:
+        return 0
+    top_index = 0
+    top_close = -1
+    for index, bar in enumerate(bars):
+        close = int(bar["close_cents"])
+        if close > top_close:
+            top_close = close
+            top_index = index
+    try:
+        top_day = date.fromisoformat(str(bars[top_index]["trade_date"]))
+        last_day = date.fromisoformat(str(bars[-1]["trade_date"]))
+    except ValueError:
+        return 0
+    return (last_day - top_day).days
+
+
+def _turnover_rate_pct(vol: int, float_shares: Decimal) -> Decimal:
+    """按契约定口径算换手率（百分点）。
+
+    功能：
+        `turnover = vol × 100 / (流通股 × 1e4) × 100`，其中 `流通股 = float_mv / last`。
+        这一口径与 `csv-contracts.md` 的 snapshot.turnover_rate 不同源，属左长④专用，
+        不能拿 snapshot 那一列来替代（否则峰前峰后两侧量能不可比）。
+
+    参数：
+        vol: 成交量（手）。
+        float_shares: 流通股数（股），必须为正。
+
+    返回：换手率（百分点，4 位小数）。
+
+    异常：
+        ValueError: 流通股非正时抛出。
+
+    副作用：无。
+    """
+    if float_shares <= 0:
+        raise ValueError(f"流通股数必须为正，收到 {float_shares}")
+    return (Decimal(vol) * _SHARES_PER_LOT / float_shares * Decimal(100)).quantize(
+        _RATIO_STEP, rounding=ROUND_HALF_UP
+    )
+
+
+def _shrink_ratio_pair(
+    bars: list[dict[str, Any]],
+    top_index: int,
+) -> tuple[Decimal, Decimal] | None:
+    """算两套缩量比（峰前 20 日 / 峰前后各 10 日）。
+
+    功能：
+        契约④要求两套**双通过**：
+        · s4a：峰值前 20 个交易日的均量 ÷ 当前 20 日均量；
+        · s4b：峰值前后各 10 个交易日的均量 ÷ 当前 20 日均量。
+        两个比值都 ≥ 0.40 才算缩量成立（即"现在明显比见顶时安静"）。
+        根数不够就返回 None，由调用方剔除而不是硬算。
+
+    参数：
+        bars: 日 K 升序列表，每项含 vol。
+        top_index: 最高收盘价所在下标。
+
+    返回：(s4a, s4b) 两个比值；样本不足返回 None。
+
+    异常：无。
+
+    副作用：无。
+    """
+    window = config.LEFTLONG_SHRINK_BEFORE_TOP
+    if len(bars) < window * 2 or top_index < window:
+        return None
+    current_bars = bars[-window:]
+    current_sum = sum(int(bar["vol"]) for bar in current_bars)
+    if current_sum <= 0:
+        return None
+    current_avg = Decimal(current_sum) / Decimal(window)
+    before_bars = bars[top_index - window : top_index]
+    before_avg = Decimal(sum(int(bar["vol"]) for bar in before_bars)) / Decimal(window)
+    around_span = config.LEFTLONG_SHRINK_AROUND_TOP
+    around_bars = bars[max(0, top_index - around_span) : top_index + around_span]
+    if not around_bars:
+        return None
+    around_avg = Decimal(sum(int(bar["vol"]) for bar in around_bars)) / Decimal(len(around_bars))
+    s4a = (before_avg / current_avg).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
+    s4b = (around_avg / current_avg).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
+    return s4a, s4b
+
+
+def _stabilized(bars: list[dict[str, Any]]) -> bool:
+    """判断是否止跌（契约⑤）。
+
+    功能：
+        取前 10 个交易日（**不含当日**）的收盘最小值与最低价最小值，
+        要求当日收盘高于前者、当日最低价高于后者，即两线同时被突破。
+
+    参数：
+        bars: 日 K 升序列表，末根为当日。
+
+    返回：True 表示止跌成立。
+
+    异常：无。
+
+    副作用：无。
+    """
+    window = config.LEFTLONG_B5_WINDOW
+    if len(bars) < window + 1:
+        return False
+    history = bars[-(window + 1) : -1]
+    today = bars[-1]
+    min_close = min(int(bar["close_cents"]) for bar in history)
+    min_low = min(int(bar["low_cents"]) for bar in history)
+    return int(today["close_cents"]) > min_close and int(today["low_cents"]) > min_low
+
+
+class LeftLongTrader(TraderBase):
+    """左侧长期持有交易员。
+
+    功能：
+        在可交易池里找"估值低位 + 大幅回撤 + 缩量 + 止跌"的票。
+        五门全部通过才进候选，按回撤深度降序（回撤越深越优先，等幅震荡的票后置）。
+
+    参数：无。
+    返回：无。
+    异常：无。
+    副作用：无（只读数据端口）。
+    """
+
+    # 插件标识：元类据此派生 trader_id 与 display_name；类体里不许直接写这两个名字
+    _plugin_name = "leftlong"
+
+    def scan_candidates(self, as_of: date, data: DataPort) -> list[Candidate]:
+        """挑出当日左长候选。
+
+        功能：五门依次过滤，任一不过即跳过该只；通过者按回撤深度降序返回。
+
+        参数：
+            as_of: 交易日。
+            data: 只读数据端口。
+
+        返回：候选列表，按回撤深度降序；全部不合格返回空列表。
+
+        异常：无（个股数据缺失即跳过）。
+
+        副作用：无（只读）。
+        """
+        as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
+        rows: list[tuple[Decimal, Candidate]] = []
+        for item in data.pool(as_of_text):
+            code = str(item.get("code", ""))
+            name = str(item.get("name", ""))
+            if not code:
+                continue
+            if int(item.get("st", 0) or 0) == 1:
+                continue
+            if str(item.get("delist_phase", "") or "").strip():
+                continue
+            # ①估值分位：三套取最小，≤15% 才过
+            min_pct = _min_valuation_pct(data.valuation(code, as_of_text))
+            if min_pct is None or min_pct > Decimal(str(config.LEFTLONG_PCT_LIMIT)):
+                continue
+            bars = data.bars(code, as_of_text, config.RIGHTLONG_MIN_BARS + 60)
+            if len(bars) < config.LEFTLONG_SHRINK_BEFORE_TOP * 2:
+                continue
+            # ②回撤幅度：相对历史最高收盘价，≤ −30% 才过
+            drop = _drop_from_top(bars)
+            if drop is None or drop > Decimal(str(config.LEFTLONG_DROP_LIMIT)):
+                continue
+            # ③距最高收盘日至少 90 个自然日
+            if _days_since_top(bars) < config.LEFTLONG_MIN_DAYS_FROM_TOP:
+                continue
+            # ④缩量两套双通过：两个比值都 ≥ 0.40
+            top_index = max(range(len(bars)), key=lambda i: int(bars[i]["close_cents"]))
+            shrink = _shrink_ratio_pair(bars, top_index)
+            if shrink is None:
+                continue
+            s4a, s4b = shrink
+            limit = Decimal(str(config.LEFTLONG_SHRINK_LIMIT))
+            if s4a < limit or s4b < limit:
+                continue
+            # ⑤止跌确认：前 10 个交易日（不含当日）的双低被当日突破
+            if not _stabilized(bars):
+                continue
+            reason = (
+                f"估值分位 {min_pct}%（≤{config.LEFTLONG_PCT_LIMIT}%），回撤 {drop * Decimal(100)}%，"
+                f"距顶 {_days_since_top(bars)} 个自然日，缩量比 {s4a}/{s4b}"
+            )
+            rows.append((drop, Candidate(code=code, name=name, reason=reason)))
+        rows.sort(key=lambda pair: pair[0])
+        return [candidate for _, candidate in rows]
+
+    def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
+        """左长不额外离场（Q-06 拍板：不得实现 60 日时间止损）。
+
+        功能：
+            拍板记录 Q-06 明确「左长 60 日时间止损停用，以手册 8.4 为准」，
+            而手册 8.4 的 12 个月亏损减半 / 15 个月清仓两档依赖持仓时长与账户状态，
+            属报告层判定，不属插件逐日离场。所以本方法恒返回 None，
+            **不得**出现任何"持仓满 60 日即卖"的等价写法。
+
+        参数：
+            holding: 在手持仓（本方法不使用）。
+            as_of: 交易日（本方法不使用）。
+            data: 只读数据端口（本方法不使用）。
+
+        返回：恒为 None。
+
+        异常：无。
+
+        副作用：无。
+        """
+        return None
