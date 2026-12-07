@@ -107,7 +107,7 @@ Q-01 `.specify` 已补齐、Q-02 技术栈、Q-03 代码目录与 git 归属、Q
 
 > **本轮只补到「取价链路」，没补到「写入链路」**：`Holding.neckline_cents` 与 `holding.neckline_cents` 已就位，`rules.neckline_cents()` 现在读的是真字段；但**全仓没有任何持仓读写代码**——`grep "FROM holding"` 0 条、`INSERT INTO holding` 0 条（`bar`/`account`/`trade`/`ratchet` 都有 SQL，唯 `holding`/`stopcount`/`caliber` 无），也就是说**目前还没有一段代码把 `Candidate.structure_cents` 写进 `holding.neckline_cents`**。要让颈线真正参与甲判定，还必须在实现持仓落库时把这一列一起写进去；本方案不把没写的事说成已写。
 
-**005 不是幂等脚本**：001~004 都用 `CREATE TABLE IF NOT EXISTS` / `INSERT OR IGNORE`，重跑无害；`ALTER TABLE ADD COLUMN` 在 SQLite 没有 `IF NOT EXISTS` 语法，重跑必报 `duplicate column name`。它靠**现有执行器**保证只跑一次——`stockgroup/data/db.py:227-254` 先查 `schema_version` 有无该 `version`，有则 `continue` 跳过整个文件。执行逻辑一行未改。
+**005 不是幂等脚本**：001~004 都用 `CREATE TABLE IF NOT EXISTS` / `INSERT OR IGNORE`，重跑无害；`ALTER TABLE ADD COLUMN` 在 SQLite 没有 `IF NOT EXISTS` 语法，重跑必报 `duplicate column name`。它靠**现有执行器**保证只跑一次——`stockgroup/data/db.py:227` 起按文件名排序遍历、`:233-237` 先查 `schema_version` 有无该 `version`，有则 `continue` 跳过整个文件。执行逻辑一行未改。
 
 
 ## 五、方案自检命令

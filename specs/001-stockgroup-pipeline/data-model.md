@@ -360,7 +360,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | 004 | `stockgroup/data/migrations/004_建口径表.sql` | `caliber` + 唯一索引 + **10 行 `INSERT OR IGNORE` 初值**（6 行 2026-12-05 拍板项 + 4 行历史 M1 漂移） | 是 |
 | 005 | `stockgroup/data/migrations/005_给持仓加颈线价.sql` | `holding` 加一列 `neckline_cents INTEGER NOT NULL DEFAULT 0`（形态颈线价，0=无形态） | **否**（`ALTER TABLE ADD COLUMN` 在 SQLite 不支持 `IF NOT EXISTS`，靠执行器按 `schema_version` 版本号跳过已执行文件保证不重复） |
 
-> **005 为什么不写成幂等**：001~004 都是 `CREATE TABLE IF NOT EXISTS` / `INSERT OR IGNORE`，重跑无害；005 是 `ALTER TABLE ADD COLUMN`，SQLite 没有 `ADD COLUMN IF NOT EXISTS` 语法，重跑必然报 `duplicate column name`。**因此它依赖执行器的一次性保证**——`stockgroup/data/db.py:227-254` 会先查 `schema_version` 表有没有该 `version`，有则 `continue` 跳过整个文件。这不是新机制，是读取现有机制；执行逻辑一行没改。
+> **005 为什么不写成幂等**：001~004 都是 `CREATE TABLE IF NOT EXISTS` / `INSERT OR IGNORE`，重跑无害；005 是 `ALTER TABLE ADD COLUMN`，SQLite 没有 `ADD COLUMN IF NOT EXISTS` 语法，重跑必然报 `duplicate column name`。**因此它依赖执行器的一次性保证**——`stockgroup/data/db.py:227` 起按文件名排序遍历、`:233-237` 先查 `schema_version` 表有没有该 `version`，有则 `continue` 跳过整个文件。这不是新机制，是读取现有机制；执行逻辑一行没改。
 
 **执行器契约**：`stockgroup/data/migrations/run.py` 按文件名排序逐个执行，每个文件包在**一个 `BEGIN IMMEDIATE` 事务**里（规范 3.1-2），失败即整文件回滚并抛 `MigrationError`。已执行记录写在 `schema_version` 表（`version INTEGER PRIMARY KEY`、`file_name TEXT`、`applied_at TEXT`），重复执行同一文件时按 `version` 跳过。
 
