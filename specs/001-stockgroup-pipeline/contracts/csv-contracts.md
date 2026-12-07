@@ -75,6 +75,7 @@
 | `财务/indicators/indicators_<d>.csv` | **33** | 4,606 | `code,name,report_date,report_name,eps,eps_ly,eps_ttm,eps_kcf,bps,np_ytd,np_ly,np_ttm,np_kcf_ytd,np_kcf_ttm,rev_ytd,rev_ly,rev_ttm,rev_yoy,np_yoy,kcf_yoy,roe_w,roe_kcf,net_margin,gross_margin,debt_ratio,cfps,close,pb,pe_ttm,pe_status,np_total,cf_to_np,cf_to_np_status` |
 | `财务/statements/income_<报告期>.csv` | — | — | 利润表，按报告期分文件（`income_2026-09-30.csv`） |
 | `财务/derived/working_capital_<期>.csv` | — | — | 派生指标（需求未登记） |
+| `财务/derived/derived_<期>.csv` | **16** | 16,756（3 个报告期 × 5,599 只） | `code,name,period,rev_q,cost_q,np_parent_q,deduct_q,kcf_q,gross_margin_q,rev_ytd,np_parent_ytd,deduct_ytd,kcf_ytd,np_qoq,deduct_qoq,rev_qoq` |
 | `基础资料/f10_<d>.csv` | **6** | 4,606 | `code,name,industry,boards,listing_date,province` |
 | `行情索引/price_index_<d>.csv` | **6** | 4,606 | `code,name,rows,first_day,last_day,last_close` |
 | `事件/lhb_<d>.csv` | 可选 | 最新 20261201 | 龙虎榜 |
@@ -82,6 +83,14 @@
 | `名单请求/pct_watchlist_<d>.txt` | — | **35** 只 | 纯文本，UTF-8-BOM，前 2 行 `#` 注释 |
 
 **⚠️ `data_hub/财务/` 有三层子目录**（`indicators/ statements/ derived/`），需求 §2.1 只列了一层。契约按真实层级写。
+
+**⚠️ F2 需要的 `deduct_q` / `deduct_qoq` 不在 `indicators` 里，在 `财务/derived/derived_<期>.csv`**（2026-12-07 W52 实测）：
+
+- 需求文档 `docs/需求/股票投资组程序化_需求文档_v1.md:283` 的 F2 判据是 `deduct_q_Q3 > 0 and deduct_qoq is not None and deduct_qoq > 0`，`spec.md:248`（FR-104）照抄。
+- 实测 `财务/indicators/indicators_20261106.csv` 表头**恰好 33 列**（`head -1 | awk -F, '{print NF}'` → `33`），**无 `deduct_q` / `deduct_qoq`**，`grep -c "deduct" stockgroup/data/contracts.py` → **0**。**因此不能把这两列写进 `indicators` 的 33 列契约——那会与磁盘不符。**
+- 两列真实存在于 `财务/derived/derived_2026Q3.csv`（16 列、16,756 行 = 2026Q1/2/3 各 5,577~5,594 行、去重 5,599 只）：`deduct_q` 非空 **16,754**、`deduct_qoq` 非空 **11,155**（空 5,601）。
+- **契约要求（实现侧尚未做）**：`DataPort.indicators()` 返回的字典**必须能取到这两列**——或由实现层把 `derived` 与 `indicators` 按 `code` 合并后一并返回，或在 `DataPort` 上另开一个 `derived()` 端口。**取哪条路由实现决定，契约只约束「`indicators` 字典里必须能读到 `deduct_q` / `deduct_qoq`」这一行为。**
+- **当前实跑后果（如实登记）**：`stockgroup/traders/addposition.py:170-173` 的 F2 在缺这两列时返回「缺 deduct_q / deduct_qoq」，**加仓全部被拒**。这是 fail-closed 而非判据错误，但意味着**左长分批现在实际跑不通**。缺口已在 `addposition.py:147-151` 注释与本条登记。
 
 **⚠️ 事件/政策是可选数据集**：`lhb_latest.csv` 停在 20261201，若断言「当日必有」会天天 FAIL。`check_daily.py:149` 已按可选处理，契约沿用。
 

@@ -407,6 +407,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | `data_hub/估值/pct_local_<d>.csv` | **9** | 4,606 | `code,name,pe_ttm,pe_pct_5y,pe_n,pe_reliable,as_of_date,src,note` |
 | `data_hub/估值/pct_watchlist_<d>.csv` | **15** | **35** | `code,name,pe_pct_5y,pb_pct_5y,ps_pct_5y,dv_ratio,as_of,src,window,pe_ttm,pb,ps_ttm,pe_window_days,pb_window_days,ps_window_days` |
 | `data_hub/财务/indicators/indicators_<d>.csv` | **33** | 4,606 | `code,name,report_date,report_name,eps,eps_ly,eps_ttm,eps_kcf,bps,np_ytd,np_ly,np_ttm,np_kcf_ytd,np_kcf_ttm,rev_ytd,rev_ly,rev_ttm,rev_yoy,np_yoy,kcf_yoy,roe_w,roe_kcf,net_margin,gross_margin,debt_ratio,cfps,close,pb,pe_ttm,pe_status,np_total,cf_to_np,cf_to_np_status` |
+| `data_hub/财务/derived/derived_<期>.csv` | **16** | 16,756（3 个报告期 × 5,599 只） | `code,name,period,rev_q,cost_q,np_parent_q,deduct_q,kcf_q,gross_margin_q,rev_ytd,np_parent_ytd,deduct_ytd,kcf_ytd,np_qoq,deduct_qoq,rev_qoq` |
 | `data_hub/基础资料/f10_<d>.csv` | **6** | 4,606 | `code,name,industry,boards,listing_date,province` |
 | `data_hub/行情索引/price_index_<d>.csv` | **6** | 4,606 | `code,name,rows,first_day,last_day,last_close` |
 | `data_hub/事件/lhb_<d>.csv` | 可选 | 最新到 20261201 | 龙虎榜（**稀疏，不可断言当日必有**） |
