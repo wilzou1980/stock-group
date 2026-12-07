@@ -172,10 +172,15 @@ CREATE TABLE IF NOT EXISTS trade (
     trade_date            TEXT    NOT NULL,      -- 成交日，日期型，格式 'YYYY-MM-DD'
     op_type               TEXT    NOT NULL,      -- 操作类型，取值仅 '买入' / '止盈' / '止损'；ST强制清仓与逻辑失效清仓一律记 '止损'（Q-27 拍板，2026-12-07）
     reason                TEXT    NOT NULL,      -- 成交理由，自由中文文本，简报会原样引用
+    close_reason          TEXT,                  -- 清仓原因枚举，仅卖出填；买入填 NULL；5 项见下方 ck_trade_close_reason（Q-36 拍板，2026-12-07）
     created_at            TEXT    NOT NULL,      -- 行创建时刻，UTC，格式 'YYYY-MM-DD HH:MM:SS'
     updated_at            TEXT    NOT NULL,      -- 行最后更新时刻，UTC，同上格式
     CONSTRAINT ck_trade_side    CHECK (side    IN ('买入', '卖出')),
     CONSTRAINT ck_trade_op_type CHECK (op_type IN ('买入', '止盈', '止损')),
+    CONSTRAINT ck_trade_close_reason CHECK (
+        close_reason IS NULL
+        OR close_reason IN ('主动止损', '吊灯离场', 'ST强制', '退市强制', '逻辑失效')
+    ),
     CONSTRAINT ck_trade_qty     CHECK (qty > 0),
     CONSTRAINT fk_trade_account FOREIGN KEY (account_id) REFERENCES account(id)
 );
@@ -187,15 +192,28 @@ CREATE INDEX IF NOT EXISTS idx_trade_code_trade_date ON trade(code, trade_date);
 
 **`op_type` 三值的不对称是故意的**：买入不再细分，卖出必须区分止盈与止损，因为**丙·禁买期只对「止损」生效**（需求 §4.3）。这个区分是唯一能让禁买期自动判定的依据，不能合并。
 
-**Q-27 拍板后（用户 2026-12-07）：三值不变，但「止损」是三类离场的并集**——正常止损、ST/退市强制清仓、逻辑失效清仓**一律记 `'止损'`**。后果有两个，都必须照实写进报告：
+**Q-27 拍板后（用户 2026-12-07）：三值不变，但「止损」是四类离场的并集**——正常止损、吊灯离场（Q-37）、ST/退市强制清仓、逻辑失效清仓**一律记 `'止损'`**。后果两条：
 
-1. **三类都进 5 个交易日禁买期**（丙只认 `op_type='止损'`，见 `contracts/trader-contracts.md` §2.4），这是拍板明确接受的。
-2. **`op_type` 本身无法区分三类清仓**。要用它反推「这条是正常止损还是 ST 强制清仓」是错的，报告、复盘、验收**一律不得这么写**。
-   - **订正（2026-12-07 W39 实测）**：`trade` 表**有** `reason TEXT NOT NULL` 列（`stockgroup/data/migrations/003_建成交与持仓表.sql:35`，`data-model.md:174`，自由中文文本，简报会原样引用）。所以「表内没有原因列」的说法**不成立**，`reason` 是可以承载「ST强制清仓」「逻辑失效清仓」这类文字的。
-   - 但 `reason` 是**自由文本、不是受约束的枚举字段**：同一类清仓今天写「ST强制」明天写「强制清仓-ST」，库内无法可靠按它统计或做门禁断言。**要能按原因统计/断言，须另加受约束的字段**（登记为 **Q-36**，见 `contracts/trader-contracts.md` §五），本轮不加。
-   - 本轮落地口径：`op_type` 记 `'止损'`；`reason` 里**照实写明是哪一类清仓**（人工可读）；程序**不得**用 `reason` 做任何判定。
+1. **四类都进 5 个交易日禁买期**（丙只认 `op_type='止损'`，见 `contracts/trader-contracts.md` §2.4），这是拍板明确接受的。
+2. **`op_type` 本身仍无法区分是哪一类清仓**，报告、复盘、验收**一律不得从 `op_type` 反推原因**——原因改由下面的 `close_reason` 承载。
 
-**为什么不加第四值**：`ck_trade_op_type` 是 CHECK 约束（`stockgroup/data/migrations/003_建成交与持仓表.sql:43`、`stockgroup/account/models.py:35`），加值要改迁移与模型，且会让「卖出扣不扣禁买期」的判定从一处 `op_type='止损'` 变成一个集合判断，反而更容易漏。拍板选择「宁可丢原因，不扩枚举」。
+**Q-36 拍板后（用户 2026-12-07）：原因改由受约束的 `close_reason` 枚举承载，Q-27 的已知信息损失消除。**
+
+- 列定义（本表 DDL 内 `:175` 行，紧跟 `reason` 之后）：`close_reason TEXT`，**卖出填、买入填 NULL**。
+- 约束 `ck_trade_close_reason`（与 `ck_trade_op_type` 同级）：`close_reason IS NULL OR close_reason IN ('主动止损', '吊灯离场', 'ST强制', '退市强制', '逻辑失效')`，**共 5 项**。
+- 五项的含义与写入时机：`主动止损`（甲-止损价线 3 日确认、乙-5% 线）／`吊灯离场`（甲-吊灯线 3 日确认，Q-37 归止损）／`ST强制`（持仓股被 ST 强制清仓）／`退市强制`（退市整理或退市）／`逻辑失效`（右长三道止盈③基本面恶化、行业逻辑破坏、估值锚失效，盘面触及即走）。**五项对应的 `op_type` 全部是 `'止损'`，全部进禁买期。**
+- **真正的止盈不填 `close_reason`，留 NULL**（右长估值兑现减仓、右长趋势透支降档、右交移动止盈），对应 `op_type='止盈'`，不进禁买期。日后若要细分止盈原因，另立需求。
+- **⚠️ 5 项待用户确认**：用户 Q-36 拍板时给的枚举原型只有 4 项（`主动止损` / `ST强制` / `退市强制` / `逻辑失效`），第 5 项「吊灯离场」是开发经理基于 Q-37 提的实现建议（吊灯的 `op_type` 是 `'止损'`，若不单列会与「主动止损」混在一起，复盘无法区分「被 5% 线扫出」与「浮盈回撤被棘轮锁走」，两者策略含义相反）。**若用户只要 4 项，把「吊灯离场」并回「主动止损」即可，程序侧只改 `models.py` 枚举常量与 CHECK 一处。**
+- **迁移编号 `006`**（`005` 已被 W44 颈线价 `holding.neckline_cents` 占用）：`stockgroup/data/migrations/006_给成交加清仓原因.sql`。写法已实测确定——SQLite 3.53.1 的 `ALTER TABLE ... ADD COLUMN ... CHECK (...)` **可直接带 CHECK 且真实生效**（实测 NULL 通过、`'吊灯离场'` 通过、`'主动止损2'` 与 `''` 均 `IntegrityError`），**故只需一条 `ALTER TABLE trade ADD COLUMN close_reason TEXT CHECK (...)`，不建新表、不拷数据**。存量行的新列为 NULL，满足 CHECK 的 `IS NULL` 分支，不违约。
+- **本条 DDL 与将来 `006` 的对应关系（2026-12-07 W45 实测，勿按「逐字一致」要求 `006`）**：**列名 `close_reason`、类型 `TEXT`、CHECK 的 5 个字面值与顺序**必须一致；但**约束的书写形态必然不同**——本节的 `CREATE TABLE` 用的是**命名表级约束** `CONSTRAINT ck_trade_close_reason CHECK (...)`，而 `ALTER TABLE ... ADD COLUMN` **不能**带表级命名约束（实测 `ALTER TABLE t ADD COLUMN close_reason TEXT, CONSTRAINT ck_x CHECK (...)` → `OperationalError: near ",": syntax error`），只能写成**列级内联 CHECK**：`ALTER TABLE trade ADD COLUMN close_reason TEXT CHECK (close_reason IS NULL OR close_reason IN ('主动止损','吊灯离场','ST强制','退市强制','逻辑失效'))`（实测通过，NULL/`'吊灯离场'` 通过、`'主动止损2'` 与 `''` 均 `IntegrityError`）。**故 `006` 落地后库里该约束无名字**，比对时以 `PRAGMA table_info(trade)` 的列名+类型、以及 `sqlite_master.sql` 里的 CHECK 文本为准，不要按约束名断言。这是**文档与迁移的唯一允许差异**，已在此写明，验收时不得据此判为不一致。
+
+**`close_reason` 与 `op_type` 的分工（硬约束）**：
+- **丙·禁买期判定只看 `op_type='止损'`，不看 `close_reason`**（`stockgroup/traders/base.py:265-269` 的 SQL 只有 `op_type = ?`）。给 `close_reason` 加值不会改变禁买期行为。
+- `close_reason` 只用于**统计、分组、门禁断言**（如「本月被吊灯扫出几次」）。
+- `reason`（自由文本）继续写人读理由，**程序仍不得用 `reason` 做任何判定**；`close_reason` 出现后，`reason` 与它内容重复不违规。
+- 判定与写入**不要互串**：不许用 `close_reason` 反推 `op_type`，也不许用 `op_type` 反推 `close_reason`（`'止损'` 对应四项）。
+
+**为什么不加第四值 `op_type`**：`ck_trade_op_type` 是 CHECK 约束（`stockgroup/data/migrations/003_建成交与持仓表.sql:43`、`stockgroup/account/models.py:35`），加值要改迁移与模型，且会让「卖出扣不扣禁买期」的判定从一处 `op_type='止损'` 变成一个集合判断，反而更容易漏。Q-36 拍板选择**另开 `close_reason` 列**而不是扩 `op_type` 枚举——这样禁买期判定代码一行不改。
 
 **`fee_cents` 与 `tax_cents` 拆两列而不是一列总费用**：简报要分别披露佣金与印花税，且四等式里卖出净得的扣减项是两项相加，拆开后能让「卖出净得 = 成交额 − fee − tax」这条等式独立成立。
 
@@ -359,6 +377,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | 003 | `stockgroup/data/migrations/003_建成交与持仓表.sql` | `trade` + `holding` + `ratchet` + `stopcount` + 五个索引 | 是 |
 | 004 | `stockgroup/data/migrations/004_建口径表.sql` | `caliber` + 唯一索引 + **10 行 `INSERT OR IGNORE` 初值**（6 行 2026-12-05 拍板项 + 4 行历史 M1 漂移） | 是 |
 | 005 | `stockgroup/data/migrations/005_给持仓加颈线价.sql` | `holding` 加一列 `neckline_cents INTEGER NOT NULL DEFAULT 0`（形态颈线价，0=无形态） | **否**（`ALTER TABLE ADD COLUMN` 在 SQLite 不支持 `IF NOT EXISTS`，靠执行器按 `schema_version` 版本号跳过已执行文件保证不重复） |
+| 006 | `stockgroup/data/migrations/006_给成交加清仓原因.sql` | `trade` 加一列 `close_reason TEXT`（清仓原因枚举，5 项，见 §2.3；Q-36 拍板）**+ `CHECK` 约束** | **否**（同上，`ALTER TABLE ADD COLUMN` 靠执行器跳过；本机 SQLite 3.53.1 的 `ADD COLUMN` 带 `CHECK` 实测真实生效，无需重建表） |
+
+> **006 尚未创建**（截至 2026-12-07 21:09 实测，`ls stockgroup/data/migrations/` 只有 `001`~`005`）。本行是**契约先行登记**，开发师实现时按以下三点对齐 §2.3：列名 `close_reason`、类型 `TEXT`、CHECK 措辞 `close_reason IS NULL OR close_reason IN ('主动止损','吊灯离场','ST强制','退市强制','逻辑失效')`。**注意书写形态**：`006` 只能用**列级内联 CHECK**（`ALTER TABLE trade ADD COLUMN close_reason TEXT CHECK (...)`），不能照抄 §2.3 `CREATE TABLE` 里的 `CONSTRAINT ck_trade_close_reason CHECK (...)` 表级命名约束——后者在 `ALTER` 里是语法错误（实测 `near ",": syntax error`）。**允许的差异只有「约束有没有名字」，列名/类型/5 项字面量必须完全一致。** **4 项 vs 5 项待用户确认，见 §2.3。**
 
 > **005 为什么不写成幂等**：001~004 都是 `CREATE TABLE IF NOT EXISTS` / `INSERT OR IGNORE`，重跑无害；005 是 `ALTER TABLE ADD COLUMN`，SQLite 没有 `ADD COLUMN IF NOT EXISTS` 语法，重跑必然报 `duplicate column name`。**因此它依赖执行器的一次性保证**——`stockgroup/data/db.py:227` 起按文件名排序遍历、`:233-237` 先查 `schema_version` 表有没有该 `version`，有则 `continue` 跳过整个文件。这不是新机制，是读取现有机制；执行逻辑一行没改。
 
