@@ -117,6 +117,27 @@ STOP_CONFIRM_DAYS: int = 3
 # 丙·禁买期交易日数：止损离场日计第 1 日，第 6 日方可再买
 BAN_PERIOD_TRADING_DAYS: int = 5
 
+# 左长计划内分批：批间距交易日数（契约 §2.7② 条件 3）
+# 「距上一批成交日 >= 5 个交易日，上一批日计第 1 日，第 6 个交易日才可加」，
+# 即区间内交易日个数必须 > 本值。数值与禁买期同为 5，但语义不同
+# （那是「离场后多久可买」，这是「两批之间隔多久」），不许互相替代。
+ADD_POSITION_MIN_TRADING_DAYS: int = 5
+
+# 左长计划内分批：每批金额上限的分母（契约 §2.7② 条件 4）
+# 「本批金额 <= 该标的预算 × 1/3」，预算本身已是总资产的 1/3
+# （POSITION_SIZE_DIVISOR），所以每批实际不超过总资产的 1/9。
+ADD_POSITION_BATCH_DIVISOR: Decimal = Decimal(3)
+
+# 左长计划内分批：禁止高位追涨加仓的 MA60 正乖离上限（左长手册第 12.2 条
+# 「🚫 高位追涨加仓（距 MA60 正乖离 >30% 或已入 8.2 降档区间）」）
+ADD_POSITION_MAX_MA60_DEVIATION: Decimal = Decimal("0.30")
+
+# 左长计划内分批：四道基本面门槛之一，加权 ROE 下限（需求文档 F3，单位百分点）
+FUNDAMENTAL_ROE_MIN: Decimal = Decimal(8)
+
+# 左长计划内分批：四道基本面门槛之一，现金/净利下限（需求文档 F4）
+FUNDAMENTAL_CF_TO_NP_MIN: Decimal = Decimal("0.5")
+
 # 吊灯线参数：peak_close - 3×ATR14 的 3
 CHANDELIER_ATR_MULTIPLE: Decimal = Decimal(3)
 

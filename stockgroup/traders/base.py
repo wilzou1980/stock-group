@@ -32,7 +32,6 @@ from stockgroup.account.models import (
     LINE_STOP_PRICE,
     LINE_TYPES,
     OP_TYPE_STOP_LOSS,
-    SIDE_BUY,
     SIDE_SELL,
     Holding,
 )
@@ -412,12 +411,22 @@ class TraderBase(metaclass=_TraderMeta):
         cash_cents: int,
         total_asset_cents: int,
         held_codes: list[str],
+        holding: Holding | None = None,
+        bars: list[dict[str, Any]] | None = None,
+        valuation: dict[str, Any] | None = None,
+        indicators: dict[str, Any] | None = None,
     ) -> dict[str, Any] | None:
         """按仓位上限与同持上限决定是否买入、买多少。
 
         功能：
-            三条硬约束在此收口：①单只金额 ≤ 总资产/3；②同账户同持 ≤ 3 只；
-            ③资金不足按可买股数取整到一手（100 股）。任一条不满足返回 None。
+            首仓三条硬约束与「已持仓能否再加一批」都收口在这里，但判定逻辑本身
+            在 `traders/addposition.py`（`plan_buy`）——本方法只做薄委托，因为
+            本文件已接近单文件 600 行上限（Q-23）。
+
+            已持仓时按账户类型分流：
+            - 右长 / 右交：**一律返回 None**，契约 §2.7① 硬禁止，无例外；
+            - 左长：交给 `check_add_position` 判契约 §2.7② 五条件与两条禁止项，
+              全过才返回合并后的成交计划（含 `is_add_position=True` 与合并后成本）。
 
         参数：
             candidate: 候选股。
@@ -426,41 +435,37 @@ class TraderBase(metaclass=_TraderMeta):
             cash_cents: 可用现金（分）。
             total_asset_cents: 当时总资产（分）。
             held_codes: 当前已持仓代码列表。
+            holding: 该代码的在手持仓；加仓时必传，首仓不传（None）。
+            bars: 截至当日的日 K；加仓时必传。
+            valuation: 估值分位字典；加仓时用于复检门①。
+            indicators: 财务指标字典；加仓时用于四道基本面门槛。
 
-        返回：成交计划字典（含 qty/cost_total_cents/fee_cents）；不可买返回 None。
+        返回：
+            成交计划字典（含 qty/cost_total_cents/fee_cents）；不可买返回 None。
+            加仓成功时额外含 `is_add_position` / `qty_new` /
+            `cost_total_new_cents` / `cost_px_new_cents`。
 
         异常：无。
 
         副作用：无（本方法只算不下单，落库由 `account/ledger.py` 负责）。
         """
-        if len(held_codes) >= config.MAX_HOLDINGS_PER_ACCOUNT:
-            return None
-        if candidate.code in held_codes:
-            return None
-        if price_cents <= 0 or cash_cents <= 0:
-            return None
-        # 仓位上限是金额上限：先把总资产分换算成元，再除以 3
-        limit_yuan = _position_limit(Decimal(total_asset_cents) / Decimal(100))
-        limit_cents = int(limit_yuan * Decimal(100))
-        budget_cents = min(limit_cents, cash_cents)
-        lots = budget_cents // (price_cents * LOT_SIZE)
-        qty = int(lots) * LOT_SIZE
-        if qty <= 0:
-            return None
-        amount = Decimal(price_cents) * Decimal(qty) / Decimal(100)
-        fee, tax = self.compute_fees(SIDE_BUY, amount)
-        fee_cents = int(fee * Decimal(100))
-        tax_cents = int(tax * Decimal(100))
-        return {
-            "code": candidate.code,
-            "name": candidate.name,
-            "qty": qty,
-            "price_cents": price_cents,
-            "cost_total_cents": price_cents * qty + fee_cents + tax_cents,
-            "fee_cents": fee_cents,
-            "tax_cents": tax_cents,
-            "trade_date": as_of.strftime(config.DATE_FORMAT_DASHED),
-        }
+        # 延迟 import：`buy` 依赖 `addposition`，`addposition` 又依赖 `leftlong`，
+        # 而 `leftlong` 要 `base`——顶层互相 import 会成环。只在真正调用 buy 时导入。
+        from stockgroup.traders import buy as _buy
+
+        return _buy.plan_buy(
+            self,
+            candidate,
+            as_of,
+            price_cents,
+            cash_cents,
+            total_asset_cents,
+            held_codes,
+            holding=holding,
+            bars=bars,
+            valuation=valuation,
+            indicators=indicators,
+        )
 
     def sell(
         self,

@@ -223,6 +223,63 @@ def _stabilized(bars: list[dict[str, Any]]) -> bool:
     return int(today["close_cents"]) > min_close and int(today["low_cents"]) > min_low
 
 
+def recheck_five_gates(
+    valuation: dict[str, Any] | None,
+    bars: list[dict[str, Any]],
+) -> tuple[bool, str]:
+    """按契约 §2.7② 条件 1 复检 L_S 五门（`b2 and b3 and b4a and b4b and b5`）。
+
+    功能：
+        左长「计划内分批」加仓前，该标的必须当日重新通过五门。本函数与
+        `scan_candidates` 用的是**同一批私有公式函数**（`_min_valuation_pct`
+        / `_drop_from_top` / `_days_since_top` / `_shrink_ratio_pair`
+        / `_stabilized`），不另写一套判据，满足「一份逻辑只有一个实现」。
+        `scan_candidates` 保留自己的过滤顺序与理由串（它还要排序与剔除 ST），
+        这里只回答「过 / 不过」并给出第一处不过的门。
+
+    参数：
+        valuation: 估值字典，含 pe_pct_5y / pb_pct_5y / ps_pct_5y。
+        bars: 截至当日的日 K 升序列表。
+
+    返回：
+        (是否全过, 说明)。不过时说明里点明卡在哪个门与实测值；全过时说明为 `''`。
+
+    异常：无（数据缺失按不过处理，不放宽）。
+
+    副作用：无。
+    """
+    # ①估值分位：三套取最小，≤15% 才过
+    min_pct = _min_valuation_pct(valuation)
+    if min_pct is None:
+        return False, "门①估值分位缺失（PE/PB/PS 三套全无数据）"
+    if min_pct > Decimal(str(config.LEFTLONG_PCT_LIMIT)):
+        return False, f"门①估值分位 {min_pct}% 高于 {config.LEFTLONG_PCT_LIMIT}%"
+    # 根数不足时后续门全部无法判定，按不过处理而不是硬算
+    if len(bars) < config.LEFTLONG_SHRINK_BEFORE_TOP * 2:
+        return False, f"门②日 K 仅 {len(bars)} 根，不足 {config.LEFTLONG_SHRINK_BEFORE_TOP * 2} 根"
+    # ②回撤幅度：相对历史最高收盘价，≤ −30% 才过
+    drop = _drop_from_top(bars)
+    if drop is None or drop > Decimal(str(config.LEFTLONG_DROP_LIMIT)):
+        return False, f"门②回撤 {drop} 未达 {config.LEFTLONG_DROP_LIMIT}"
+    # ③距最高收盘日至少 90 个自然日
+    days = _days_since_top(bars)
+    if days < config.LEFTLONG_MIN_DAYS_FROM_TOP:
+        return False, f"门③距顶 {days} 个自然日少于 {config.LEFTLONG_MIN_DAYS_FROM_TOP} 日"
+    # ④缩量两套双通过：两个比值都 ≥ 0.40
+    top_index = max(range(len(bars)), key=lambda i: int(bars[i]["close_cents"]))
+    shrink = _shrink_ratio_pair(bars, top_index)
+    if shrink is None:
+        return False, "门④缩量窗口样本不足"
+    s4a, s4b = shrink
+    limit = Decimal(str(config.LEFTLONG_SHRINK_LIMIT))
+    if s4a < limit or s4b < limit:
+        return False, f"门④缩量比 {s4a}/{s4b} 低于 {limit}（双条件必须都过）"
+    # ⑤止跌确认：前 10 个交易日（不含当日）的双低被当日突破
+    if not _stabilized(bars):
+        return False, "门⑤当日未同时突破前 10 日收盘低点与最低价低点"
+    return True, ""
+
+
 class LeftLongTrader(TraderBase):
     """左侧长期持有交易员。
 
