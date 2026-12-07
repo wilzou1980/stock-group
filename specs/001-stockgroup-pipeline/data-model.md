@@ -170,7 +170,7 @@ CREATE TABLE IF NOT EXISTS trade (
     fee_cents             INTEGER NOT NULL,      -- 手续费，单位：分，万三双边
     tax_cents             INTEGER NOT NULL,      -- 印花税，单位：分，卖出单边 0.05%，买入填 0
     trade_date            TEXT    NOT NULL,      -- 成交日，日期型，格式 'YYYY-MM-DD'
-    op_type               TEXT    NOT NULL,      -- 操作类型，取值仅 '买入' / '止盈' / '止损'
+    op_type               TEXT    NOT NULL,      -- 操作类型，取值仅 '买入' / '止盈' / '止损'；ST强制清仓与逻辑失效清仓一律记 '止损'（Q-27 拍板，2026-12-07）
     reason                TEXT    NOT NULL,      -- 成交理由，自由中文文本，简报会原样引用
     created_at            TEXT    NOT NULL,      -- 行创建时刻，UTC，格式 'YYYY-MM-DD HH:MM:SS'
     updated_at            TEXT    NOT NULL,      -- 行最后更新时刻，UTC，同上格式
@@ -186,6 +186,16 @@ CREATE INDEX IF NOT EXISTS idx_trade_code_trade_date ON trade(code, trade_date);
 ```
 
 **`op_type` 三值的不对称是故意的**：买入不再细分，卖出必须区分止盈与止损，因为**丙·禁买期只对「止损」生效**（需求 §4.3）。这个区分是唯一能让禁买期自动判定的依据，不能合并。
+
+**Q-27 拍板后（用户 2026-12-07）：三值不变，但「止损」是三类离场的并集**——正常止损、ST/退市强制清仓、逻辑失效清仓**一律记 `'止损'`**。后果有两个，都必须照实写进报告：
+
+1. **三类都进 5 个交易日禁买期**（丙只认 `op_type='止损'`，见 `contracts/trader-contracts.md` §2.4），这是拍板明确接受的。
+2. **`op_type` 本身无法区分三类清仓**。要用它反推「这条是正常止损还是 ST 强制清仓」是错的，报告、复盘、验收**一律不得这么写**。
+   - **订正（2026-12-07 W39 实测）**：`trade` 表**有** `reason TEXT NOT NULL` 列（`stockgroup/data/migrations/003_建成交与持仓表.sql:35`，`data-model.md:174`，自由中文文本，简报会原样引用）。所以「表内没有原因列」的说法**不成立**，`reason` 是可以承载「ST强制清仓」「逻辑失效清仓」这类文字的。
+   - 但 `reason` 是**自由文本、不是受约束的枚举字段**：同一类清仓今天写「ST强制」明天写「强制清仓-ST」，库内无法可靠按它统计或做门禁断言。**要能按原因统计/断言，须另加受约束的字段**（登记为 **Q-36**，见 `contracts/trader-contracts.md` §五），本轮不加。
+   - 本轮落地口径：`op_type` 记 `'止损'`；`reason` 里**照实写明是哪一类清仓**（人工可读）；程序**不得**用 `reason` 做任何判定。
+
+**为什么不加第四值**：`ck_trade_op_type` 是 CHECK 约束（`stockgroup/data/migrations/003_建成交与持仓表.sql:43`、`stockgroup/account/models.py:35`），加值要改迁移与模型，且会让「卖出扣不扣禁买期」的判定从一处 `op_type='止损'` 变成一个集合判断，反而更容易漏。拍板选择「宁可丢原因，不扩枚举」。
 
 **`fee_cents` 与 `tax_cents` 拆两列而不是一列总费用**：简报要分别披露佣金与印花税，且四等式里卖出净得的扣减项是两项相加，拆开后能让「卖出净得 = 成交额 − fee − tax」这条等式独立成立。
 
