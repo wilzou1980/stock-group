@@ -2,8 +2,9 @@
 
 功能：
     甲判定要求「止损价 / 颈线 / 吊灯线」三条线**各自独立计数**，因此每条线都要拿到
-    属于自己的线价。止损价来自 `holding` 表，吊灯线来自 `ratchet` 表，颈线在选股阶段
-    算出但没有承接字段。本模块只负责"取价"，不负责计数——计数仍在
+    属于自己的线价。三条线各有来源：止损价与颈线都落在 `holding` 表（颈线自
+    2026-12-07 起有 `neckline_cents` 承接字段，见迁移 `005_给持仓加颈线价.sql`），
+    吊灯线来自 `ratchet` 表。本模块只负责"取价"，不负责计数——计数仍在
     `TraderBase._pending_stop_line`，因为契约要求三条线的计数在同一处收口。
 
 参数：无。
@@ -27,26 +28,27 @@ def neckline_cents(holding: Holding) -> int:
 
     功能：
         甲判定的第二条线要独立计数，就必须拿到颈线自己的价格，不能借用止损价。
-        颈线价在选股阶段由 `right.py` 算进 `Candidate.structure_cents`（`right.py:266`
-        传 `structure_cents=neckline_cents`），但 `holding` 表（`data-model.md` §2.6）
-        只有 11 列、没有颈线列，买入落库时没有承接字段。
+        颈线价在选股阶段由插件算进 `Candidate.structure_cents`（`right.py` 的
+        `structure_cents=neckline_cents`），2026-12-07 起 `holding` 表有
+        `neckline_cents` 列承接（见迁移 `005_给持仓加颈线价.sql`），这里直接读字段。
+
+        注意：**持仓的读写代码目前尚未实现**（全仓无 `FROM holding` 查询、
+        也无 `INSERT INTO holding`），所以"买入时把 `Candidate.structure_cents`
+        写进 `holding.neckline_cents`"这一步还没有落地；本函数只保证
+        「一旦库里有这个值，取价链路能读到它」。
 
     参数：
-        holding: 在手持仓（当前无承接字段可读，保留形参以便补字段后在此切换）。
+        holding: 在手持仓。
 
     返回：
-        颈线价（分）；当前无承接字段，恒返回 0，表示该线不参与计数。
+        颈线价（分）。0 表示该持仓无形态（迁移的列默认值），调用方
+        `_pending_stop_line` 会据此跳过该线，不计入甲判定。
 
     异常：无。
 
     副作用：无（不读库、不写库）。
-
-    待确认：
-        颈线价缺承接字段（详见 `docs/开发/_回执_20261206_缺陷修复.md`「契约缺口」一节）。
-        补字段前该线不计数：不会产生误判，也不会干扰另外两条线的独立计数。
     """
-    del holding
-    return 0
+    return holding.neckline_cents
 
 
 def chandelier_line_cents(holding: Holding, conn: Any) -> int:

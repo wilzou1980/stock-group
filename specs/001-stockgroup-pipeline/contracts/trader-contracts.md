@@ -357,7 +357,7 @@ def report(self, payload: dict[str, Any]) -> dict[str, Any]:
 **① 默认禁止（右长与右交：硬禁止，无例外）**
 - 右长手册 `右侧交易原则与纪律（重建）.md:449`「❌ **越跌越买**：下跌趋势中摊低成本（**仅右侧适用**；左侧的计划内分批是另一回事，见《左侧交易原则与纪律》）」——同句亦见 `右侧A级交易策略手册（重建）.md:405`。同手册第八章禁止行为清单另有「❌ 把止盈当止损」「❌ 下调止损线（棘轮只上移）」。
 - 右交 `A股筑底突破颈线选股策略_定稿v1.0_20261107.md:110`「**不设**固定目标价、不设 ATR 三线止损、不设回撤百分比止损」，其建仓为一次性全仓，无分批设计。
-- 实现侧现为统一硬拦截：`stockgroup/traders/base.py:438-439` `if candidate.code in held_codes: return None`——**当前对所有账户一视同仁，已持仓代码再想买一律返回 None**。**Q-33 拍板后这一段需要改**：把 `return None` 收窄为「右长 / 右交才返回 None」，左长走 ② 的五条件判定分支（见 §五 Q-33 的实现工作项）。
+- 实现侧（**2026-12-07 20:28 提交 `c0e7f3d` 后已不是统一硬拦截**）：`stockgroup/traders/base.py:406` 的 `buy()` 现在只是薄委托，把 `holding` / `bars` / `valuation` / `indicators` 一并转给 `stockgroup/traders/buy.py:43` 的 `plan_buy()`；拦截点在 `buy.py:92-93`（持仓数上限 `len(held_codes) >= config.MAX_HOLDINGS_PER_ACCOUNT`）与 `buy.py:95-126`（已持仓分流）——`buy.py:95` `if candidate.code in held_codes:` 后转 `addposition.check_add_position()`，而 `stockgroup/traders/addposition.py:377` `if trader_id != ADD_POSITION_ACCOUNT: return 不允许`（`ADD_POSITION_ACCOUNT = "leftlong"`，`addposition.py:53`），**因此右长/右交传已持仓代码仍在 `buy.py:111 return None` 被拦下，左长满足五条件才放行**。Q-33 的收窄要求**已落地**。
 
 **② 唯一例外：左长的计划内分批（五个条件必须同时满足；2026-12-07 已拍板启用）**
 依据 `左侧长期持有交易员/output/左侧长期持有_执行手册v1.1切换登记_20261024.md:76` 逐字：「🚫 无计划的越跌越买（**计划内分批合法**，判定五条件：**4/4 门槛 + 预算内 + 批间距 ≥5 交易日 + 每批 ≤ 该标的预算 1/3 + 合计不超上限**）」。逐个给可判定定义：
@@ -398,8 +398,8 @@ cost_px_new    = cost_total_new / qty_new，quantize(Decimal('0.0001'), ROUND_HA
 | 持仓 601398 已 7,700 股、`cost_total=65,014.95`（含费 8.4435×7700），再买 1,000 股 @8.50 | 本批成交额 `8,500.00` → `buy_cost_total=8,502.55`；`qty_new=8,700`、`cost_total_new=73,517.50`、`cost_px_new=8.4503`（=73,517.50/8,700，4 位小数 ROUND_HALF_UP） |
 | 上一批成交日 2026-12-01（周二），下一批最早可买 | **2026-12-08**（第 6 个交易日；12-05/06 休市，12-07 是第 5 日） |
 | 距 MA60 正乖离 31.2%、且 L_S 五门全过 | **不得加仓**（正乖离 >30%） |
-| `buy()` 传入已持仓代码（右长 / 右交账户） | 返回 `None`（`base.py:438-439`） |
-| `buy()` 传入已持仓代码（左长账户，五条件全满足） | **不再返回 `None`**，按 §2.7② 放行本批（Q-33 拍板后新增行为，实现尚未落地） |
+| `buy()` 传入已持仓代码（右长 / 右交账户） | 返回 `None`（`buy.py:95` 进分支 → `addposition.py:377` 账户不符 → `buy.py:111` 返回） |
+| `buy()` 传入已持仓代码（左长账户，五条件全满足） | **不再返回 `None`**，按 §2.7② 放行本批（已实现：`buy.py:95-126` → `addposition.check_add_position()`，`c0e7f3d`） |
 
 ### 2.8 止盈判据（W23 补充）
 

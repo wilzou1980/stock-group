@@ -276,6 +276,7 @@ CREATE TABLE IF NOT EXISTS holding (
     cost_total_cents INTEGER NOT NULL,     -- 建仓总支出（含费），单位：分
     cost_px_cents   INTEGER NOT NULL,      -- 含费成本价 = cost_total_cents / qty，单位：分
     stop_price_cents INTEGER NOT NULL,     -- 止损价 = 买入日 close - 2×ATR14，单位：分
+    neckline_cents  INTEGER NOT NULL DEFAULT 0, -- 形态颈线价（分）；0 表示无形态、该线不参与甲判定计数
     buy_date        TEXT    NOT NULL,      -- 买入日，日期型 'YYYY-MM-DD'，用于 T+1 与禁买期
     created_at      TEXT    NOT NULL,      -- 行创建时刻，UTC，'YYYY-MM-DD HH:MM:SS'
     updated_at      TEXT    NOT NULL,      -- 行最后更新时刻，UTC，同上格式
@@ -285,6 +286,12 @@ CREATE TABLE IF NOT EXISTS holding (
 -- 一个账户一只票只允许一条持仓
 CREATE UNIQUE INDEX IF NOT EXISTS uk_holding_code_account_id ON holding(code, account_id);
 ```
+
+**`neckline_cents` 是 2026-12-07 由 `005_给持仓加颈线价.sql` 补的**（原 `holding` 只有 11 列、没有颈线承接字段，导致甲判定的第二条线恒被跳过）。三点必须写明：
+
+1. **它是落库量，不是派生量**：与本节顶部「派生量一律按需重算、不落库」不冲突——`cost_px_cents`、`hard_stop_line_cents()` 这类能从已有列算出来的才是派生量；颈线由**选股阶段**算出（`traders/right.py` 的 `Candidate.structure_cents`），买入之后无法从持仓表任何一列反推，所以必须存。
+2. **上表里的位置是逻辑顺序，物理顺序在末列**：SQLite 的 `ALTER TABLE ... ADD COLUMN` 只能追加到末尾，实测 `cid=11`（证据见 `docs/架构/_回执_20261207_W44.md` §4）。DDL 里排在 `stop_price_cents` 之后是为了可读性，与 `buy_date` 等「止损相关列」放一起；**没有任何代码按列序号取值**（全仓无 `SELECT * FROM holding`，`cli/schema.py:_verify_schema` 只做「期望列是否缺失」的成员判断、不比顺序）。
+3. **`0` 表示「无形态」**：`traders/rules.py:neckline_cents()` 返回 0，`traders/base.py` 的 `if limit <= 0: continue` 据此跳过该线，**不参与甲判定计数**。这与「颈线价恰好为 0」不可混——真实颈线价是正的，0 只作哨兵值。
 
 **为什么 `holding` 可以存余额**：它是 `trade` 的物化视图，每次成交后在同一事务内重算并覆写，任何人不得手改。加一条测试：`holding.qty` 必须等于 `SUM(买入 qty) − SUM(卖出 qty)`。
 
@@ -341,7 +348,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 
 ### 2.8 迁移脚本清单
 
-规范 3.1-5 要求「迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号」。本方案四个文件，序号从 001 起连排：
+规范 3.1-5 要求「迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号」。本方案**五个**文件，序号从 001 起连排：
 
 **⚠️ 路径前缀必须看清**：迁移脚本在**包内** `stockgroup/data/migrations/`，不是仓库根的 `data/migrations/`。仓库根的 `data/` 是运行期产物目录（`stockgroup.db`、`outputs/`），**不进 git**；包内 `stockgroup/data/` 是源码目录，**进 git**。两者同名不同物，`tools/check_sql.py` 默认扫包内路径、同时兼容根路径以免放错漏检。
 
@@ -351,6 +358,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | 002 | `stockgroup/data/migrations/002_建账户表.sql` | `account` + 三条初值 `INSERT OR IGNORE` | 是 |
 | 003 | `stockgroup/data/migrations/003_建成交与持仓表.sql` | `trade` + `holding` + `ratchet` + `stopcount` + 五个索引 | 是 |
 | 004 | `stockgroup/data/migrations/004_建口径表.sql` | `caliber` + 唯一索引 + **10 行 `INSERT OR IGNORE` 初值**（6 行 2026-12-05 拍板项 + 4 行历史 M1 漂移） | 是 |
+| 005 | `stockgroup/data/migrations/005_给持仓加颈线价.sql` | `holding` 加一列 `neckline_cents INTEGER NOT NULL DEFAULT 0`（形态颈线价，0=无形态） | **否**（`ALTER TABLE ADD COLUMN` 在 SQLite 不支持 `IF NOT EXISTS`，靠执行器按 `schema_version` 版本号跳过已执行文件保证不重复） |
+
+> **005 为什么不写成幂等**：001~004 都是 `CREATE TABLE IF NOT EXISTS` / `INSERT OR IGNORE`，重跑无害；005 是 `ALTER TABLE ADD COLUMN`，SQLite 没有 `ADD COLUMN IF NOT EXISTS` 语法，重跑必然报 `duplicate column name`。**因此它依赖执行器的一次性保证**——`stockgroup/data/db.py:227-254` 会先查 `schema_version` 表有没有该 `version`，有则 `continue` 跳过整个文件。这不是新机制，是读取现有机制；执行逻辑一行没改。
 
 **执行器契约**：`stockgroup/data/migrations/run.py` 按文件名排序逐个执行，每个文件包在**一个 `BEGIN IMMEDIATE` 事务**里（规范 3.1-2），失败即整文件回滚并抛 `MigrationError`。已执行记录写在 `schema_version` 表（`version INTEGER PRIMARY KEY`、`file_name TEXT`、`applied_at TEXT`），重复执行同一文件时按 `version` 跳过。
 

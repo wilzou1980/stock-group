@@ -24,19 +24,19 @@ python -m stockgroup init [--db PATH]
 |---|---|---|
 | `--db PATH` | 否 | 目标库路径，缺省 `data/stockgroup.db`；父目录不存在时创建 |
 
-**行为**：按序执行 `stockgroup/data/migrations/001_建行情表.sql` ~ `004_建口径表.sql`（序号连续、不跳号，规范 3.1-5），建 7 张业务表（`bar` / `account` / `trade` / `ratchet` / `stopcount` / `holding` / `caliber`）加 `schema_version` 1 张，**合计 8 张用户表**；写入 `schema_version` 当前版本号。
+**行为**：按序执行 `stockgroup/data/migrations/001_建行情表.sql` ~ `005_给持仓加颈线价.sql`（序号连续、不跳号，规范 3.1-5），建 7 张业务表（`bar` / `account` / `trade` / `ratchet` / `stopcount` / `holding` / `caliber`）加 `schema_version` 1 张，**合计 8 张用户表**；写入 `schema_version` 当前版本号。
 
 **期望输出（首次建库，2026-12-05 规格）**：
 ```
-init db=data\stockgroup.db schema_version=4 tables=8
+init db=data\stockgroup.db schema_version=5 tables=8
 ```
 
 **期望输出（重复执行，幂等）**：
 ```
-init db=data\stockgroup.db schema_version=4 (existing, verified)
+init db=data\stockgroup.db schema_version=5 (existing, verified)
 ```
 
-> `schema_version=4` 的取值依据：`schema_version` 是**迁移登记表**（`data-model.md:345`：`version INTEGER PRIMARY KEY`、`file_name`、`applied_at`），`init` 按序跑完 001~004 四份迁移后 `max(version)` 必然 = 4；输出取 `SELECT coalesce(max(version),0)`（`stockgroup/cli.py:286`），不写字面量，加迁移会自动跟上。旧稿写 1 是错的，已由开发经理 2026-12-05 裁定「契约文本错、代码对」。
+> `schema_version=5` 的取值依据：`schema_version` 是**迁移登记表**（`data-model.md:345`：`version INTEGER PRIMARY KEY`、`file_name`、`applied_at`），`init` 按序跑完 001~005 五份迁移后 `max(version)` 必然 = 5；输出取 `SELECT coalesce(max(version),0)`（`stockgroup/cli.py:286`），不写字面量，加迁移会自动跟上。旧稿写 1 是错的，已由开发经理 2026-12-05 裁定「契约文本错、代码对」。
 
 **验收**：
 - `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'` = `8`
@@ -598,7 +598,7 @@ data/collect/
 
 > 「已实现」的口径是本机实测：`init` / `account init` / `ingest` 三条 `cmd_*` 有实体代码；其余 8 条一律 `raise NotImplementedError`（`commands.py:319/333/347/361/375/389/403/417`）。下表字段**全部来自现有输出与现有 `Stat` 数据类**，没有一个是凭空设计的。
 
-**命令 1 `init`**（现输出 `init db=data\tmp\w36\j.db schema_version=4 tables=8`）
+**命令 1 `init`**（现输出 `init db=data\tmp\w44\w44.db schema_version=5 tables=8`；此数由 `max(version)` 数出，2026-12-07 加 005 迁移后自动变 5，不是写字面量）
 
 | 字段 | 类型 | 含义 | 取值来源 |
 |---|---|---|---|
@@ -784,7 +784,7 @@ data/collect/
 
 | 项 | 契约要求 | 当前实现 | 差距 |
 |---|---|---|---|
-| `init --json` | 一行 JSON | 实测输出 `init db=data\tmp\w36\j.db schema_version=4 tables=8`（纯文本） | 未实现 |
+| `init --json` | 一行 JSON | 实测输出 `init db=data\tmp\w44\w44.db schema_version=5 tables=8`（纯文本） | 未实现 |
 | `account init --json` | 一行 JSON | 实测输出 `account init date=2026-10-19 created=0 (rightlong, leftlong, right) principal=200000` | 未实现 |
 | `ingest --json` | 一行 JSON | 实测输出两行 `[ingest] ...`；`bad` 分支走 stderr | 未实现 |
 | `collect --json` | 一行 JSON | 已实现（`commands.py:487-488` 有 `if args.json_output: print(json.dumps(...))`） | 字段缺 `ok` / 成功形态无 `ok:true`；`suspended`/`gaps` 现为裸数组而非 `{"count","codes"}`；`generated_at` 现为 `2026-12-06 21:32:31` 老形态，须改 ISO+08:00（D.4） |

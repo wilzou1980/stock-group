@@ -83,7 +83,9 @@ class Holding:
 
     功能：
         承载止损判据需要的全部派生量入口：含费成本价、5% 无条件止损线、
-        棘轮峰值。派生量一律**按需重算**，不落库，避免两份真相互相打架。
+        棘轮峰值。**可从已有列算出来的**派生量一律按需重算、不落库，避免两份
+        真相互相打架；**买入后无法从持仓反推的**量（如形态颈线价）则必须落库，
+        它们不是派生量，没有第二真相可言。
 
     参数：
         account_id: 账户标识。
@@ -93,6 +95,8 @@ class Holding:
         cost_total_cents: 含费总成本（分）= 成交额 + 手续费，买入税为 0。
         cost_px_cents: 含费成本价（分/股），用于算 5% 线。
         stop_price_cents: 买入时按 close − 2×ATR14 定的止损价（分）。
+        neckline_cents: 形态颈线价（分），选股阶段算出后落库；0 表示无形态、
+            该线不参与甲判定计数。
         buy_date: 买入日 `'YYYY-MM-DD'`。
 
     返回：无。
@@ -116,6 +120,8 @@ class Holding:
     stop_price_cents: int
     # 买入日
     buy_date: str
+    # 形态颈线价（分）；0 表示无形态、该线不参与甲判定计数
+    neckline_cents: int = 0
 
     def hard_stop_line_cents(self) -> int:
         """算「乙」的 5% 无条件止损线。
