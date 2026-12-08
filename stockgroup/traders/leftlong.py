@@ -161,10 +161,18 @@ def _shrink_ratio_pair(
     """算两套缩量比（峰前 20 日 / 峰前后各 10 日）。
 
     功能：
-        契约④要求两套**双通过**：
-        · s4a：峰值前 20 个交易日的均量 ÷ 当前 20 日均量；
-        · s4b：峰值前后各 10 个交易日的均量 ÷ 当前 20 日均量。
+        契约④要求两套**双通过**（公式见 `trader-contracts.md:657`）：
+        · s4a：`1 − 当前 20 日均量 / 峰值前 20 日均量`；
+        · s4b：`1 − 当前 20 日均量 / 峰值前后各 10 日均量`。
+        注意是「当前 ÷ 历史」再取 1 减，**不是**「历史 ÷ 当前」——后者是契约式的
+        倒数，会把放量判成缩量（当前量 = 顶部 2 倍时，倒数式给 0.5000 误判 PASS，
+        契约式给 −1.0000 正确 FAIL）。
         两个比值都 ≥ 0.40 才算缩量成立（即"现在明显比见顶时安静"）。
+
+        峰前窗口按原脚本 `ls_scan_20261203.py:77-78` 的 `i0 = max(0, top_i - 20)`
+        + `/(top_i - i0)` 处理：顶部落在前 20 根内时，左边界截到 0、分母取实际
+        切到的根数，而不是把整只票剔掉或硬除以 20。
+
         根数不够就返回 None，由调用方剔除而不是硬算。
 
     参数：
@@ -178,22 +186,30 @@ def _shrink_ratio_pair(
     副作用：无。
     """
     window = config.LEFTLONG_SHRINK_BEFORE_TOP
-    if len(bars) < window * 2 or top_index < window:
+    if len(bars) < window * 2:
         return None
     current_bars = bars[-window:]
     current_sum = sum(int(bar["vol"]) for bar in current_bars)
     if current_sum <= 0:
         return None
     current_avg = Decimal(current_sum) / Decimal(window)
-    before_bars = bars[top_index - window : top_index]
-    before_avg = Decimal(sum(int(bar["vol"]) for bar in before_bars)) / Decimal(window)
+    # 峰前窗口：顶部靠前时左边界截到 0，分母用实际切到的根数（对齐 i0 = max(0, top_i-20)）
+    before_start = max(0, top_index - window)
+    before_bars = bars[before_start:top_index]
+    if not before_bars:
+        return None
+    before_avg = Decimal(sum(int(bar["vol"]) for bar in before_bars)) / Decimal(len(before_bars))
+    if before_avg <= 0:
+        return None
     around_span = config.LEFTLONG_SHRINK_AROUND_TOP
     around_bars = bars[max(0, top_index - around_span) : top_index + around_span]
     if not around_bars:
         return None
     around_avg = Decimal(sum(int(bar["vol"]) for bar in around_bars)) / Decimal(len(around_bars))
-    s4a = (before_avg / current_avg).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
-    s4b = (around_avg / current_avg).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
+    if around_avg <= 0:
+        return None
+    s4a = (Decimal(1) - current_avg / before_avg).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
+    s4b = (Decimal(1) - current_avg / around_avg).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
     return s4a, s4b
 
 
@@ -329,7 +345,9 @@ class LeftLongTrader(TraderBase):
             min_pct = _min_valuation_pct(data.valuation(code, as_of_text))
             if min_pct is None or min_pct > Decimal(str(config.LEFTLONG_PCT_LIMIT)):
                 continue
-            bars = data.bars(code, as_of_text, config.RIGHTLONG_MIN_BARS + 60)
+            # 日 K 取 250 根，对齐原脚本 `ls_scan_20261203.py:62` 的 `w = bars[-250:]`；
+            # 不能复用 RIGHTLONG_MIN_BARS + 60（=190 根），那会让 250 日窗口被截短、回撤与缩量都算偏
+            bars = data.bars(code, as_of_text, config.LEFTLONG_MIN_BARS)
             if len(bars) < config.LEFTLONG_SHRINK_BEFORE_TOP * 2:
                 continue
             # ②回撤幅度：相对历史最高收盘价，≤ −30% 才过

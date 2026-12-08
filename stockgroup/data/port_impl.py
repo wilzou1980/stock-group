@@ -628,6 +628,14 @@ class HubDataPort:
         if raw is None:
             return None
         payload: dict[str, Any] = dict(raw)
+        # 本地名次法只有 pe_reliable='1' 才采信（原脚本 `ls_scan_20261203.py:44`：
+        # `if r.get('pe_reliable') != '1': continue`）。不可信的 PE 分位当**缺失**处理，
+        # 即置空串让 `_min_valuation_pct` 跳过这一套；不置 0（会把缺数据的票假通过），
+        # 也不整只跳过（PB/PS 仍可能有值，只是本表不提供）。
+        # 12-03 实测 `pct_local_latest.csv` 共 4,606 行：pe_reliable=1 有 2,216 只、
+        # =0 有 2,390 只，故这一条会砍掉过半的 PE 分位来源。
+        if str(payload.get("pe_reliable", "")).strip() != "1":
+            payload["pe_pct_5y"] = ""
         # 本地名次法没有 PB/PS 分位，补空串而不是补 0（补 0 会让缺数据的票假通过）
         payload.setdefault("pb_pct_5y", "")
         payload.setdefault("ps_pct_5y", "")

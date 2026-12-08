@@ -197,6 +197,10 @@ LEFTLONG_MIN_DAYS_FROM_TOP: int = 90
 # 左长 L_S：缩量门槛，两套窗口的 s4a/s4b 都要 >= 0.40
 LEFTLONG_SHRINK_LIMIT: Decimal = Decimal("0.40")
 
+# 左长 L_S：日 K 取数根数，与原脚本 `ls_scan_20261203.py:62` 的 `w = bars[-250:]` 对齐
+# 左长专用，不复用 RIGHTLONG_MIN_BARS（那是右长 130 根口径，改动会连累右长）
+LEFTLONG_MIN_BARS: int = 250
+
 # 左长 L_S：缩量窗口 s4a 的峰前天数
 LEFTLONG_SHRINK_BEFORE_TOP: int = 20
 
