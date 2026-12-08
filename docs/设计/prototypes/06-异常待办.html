@@ -11,8 +11,8 @@
 
 <p class="demo-banner" role="note">
   <strong>原型演示数据</strong>
-  待确认项（Q-27、Q-28…）与作废挂单的字段口径来自需求文档与 12-05 拍板记录；
-  具体条目文字为排版示例。
+  待确认项（Q-28、Q-29）与作废挂单字段口径来自需求文档；
+  Q-27/Q-36/Q-37/Q-38 已于 12-07 拍板，落地状态见第 02 节；具体条目文字为排版示例。
 </p>
 
 <div class="app">
@@ -32,7 +32,7 @@
       <a class="rail__link" href="05-数据状态.html"><span class="rail__idx">05</span>数据状态与口径</a>
       <a class="rail__link" href="06-异常待办.html" aria-current="page"><span class="rail__idx">06</span>异常与待办</a>
     </div>
-    <div class="rail__foot">原型 v1.0 · 2026-12-05<br>数据口径 2026-12-03</div>
+    <div class="rail__foot">原型 v2.0 · 2026-12-07<br>离场语义按 12-07 拍板重画</div>
   </nav>
 
   <div class="main">
@@ -40,7 +40,8 @@
       <span class="topbar__title">异常与待办</span>
       <div class="topbar__meta">
         <span class="badge badge--a">2 项阻断</span>
-        <span class="badge badge--b">3 项待确认</span>
+        <span class="badge badge--b">2 项待确认</span>
+        <span class="badge badge--exit-takeprofit">4 项 12-07 已拍板</span>
         <span class="badge badge--c">4 项作废</span>
       </div>
     </header>
@@ -88,40 +89,11 @@
       <!-- 待确认 -->
       <section class="section" aria-labelledby="pending">
         <div class="section__head">
-          <h2 class="section__title" id="pending"><span class="section__num">02</span>待用户拍板</h2>
+          <h2 class="section__title" id="pending"><span class="section__num">03</span>待用户拍板</h2>
           <span class="section__note">拍板前按保守口径执行，结果需标注</span>
         </div>
 
         <div class="todo">
-          <div class="todo__item">
-            <button class="todo__check" type="button" aria-pressed="false" aria-labelledby="td1">
-              <span aria-hidden="true">□</span><span class="sr-only">标记已处理</span>
-            </button>
-            <div>
-              <div class="todo__title" id="td1">Q-27 · op_type 三值与「逻辑失效 / ST强制」的归类冲突</div>
-              <p class="todo__desc">
-                op_type 只允许 买入 / 止盈 / 止损 三值，但 reason 里存在「逻辑失效」「ST强制」两种离场原因，
-                无法归入三值。冲突-3 至今未消。当前保守处理：一律记 op_type=止损，reason 保留原文。
-              </p>
-            </div>
-            <div class="todo__side">影响 3 笔历史流水</div>
-          </div>
-
-          <div class="todo__item">
-            <button class="todo__check" type="button" aria-pressed="true" aria-labelledby="td2">
-              <span aria-hidden="true">✓</span><span class="sr-only">标记未处理</span>
-            </button>
-            <div>
-              <div class="todo__title" id="td2" style="text-decoration:line-through;color:var(--fg-subtle)">
-                Q-31 · 「自动给出反证」的形态已确认
-              </div>
-              <p class="todo__desc">
-                已拍板：报告在结论后必须并列打印反向证据（如「偏差恒等于 0」时须并列两侧原始值）。
-              </p>
-            </div>
-            <div class="todo__side">已于 12-05 关闭</div>
-          </div>
-
           <div class="todo__item">
             <button class="todo__check" type="button" aria-pressed="false" aria-labelledby="td3">
               <span aria-hidden="true">□</span><span class="sr-only">标记已处理</span>
@@ -150,10 +122,56 @@
         </div>
       </section>
 
+      <!-- 12-07 已拍板落地状态 -->
+      <section class="section" aria-labelledby="landed">
+        <div class="section__head">
+          <h2 class="section__title" id="landed"><span class="section__num">02</span>12-07 已拍板 · 落地状态</h2>
+          <span class="section__note">已拍板不再列为待办；此处追踪实现进度，不是让用户重新拍板</span>
+        </div>
+
+        <div class="statuslist" role="table" aria-label="12-07 拍板落地状态">
+          <div class="statusrow statusrow--head" role="row">
+            <span role="columnheader">编号 / 结论</span>
+            <span role="columnheader">界面影响</span>
+            <span role="columnheader">落地状态</span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-27 · 清仓一律记「止损」<small>op_type 三值不变，不加第四值</small></span>
+            <span role="cell">不能从 op_type 反推原因；原因改由 close_reason 承载。待拍板项已删</span>
+            <span role="cell"><span class="badge badge--full">已拍板 · 字段已落库</span><small class="cell-sub">理由列由 Q-36 close_reason 承载（迁移 006 已建）</small></span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-36 · trade 加 close_reason<small>五值枚举，卖出填、买入 NULL</small></span>
+            <span role="cell">03 页流水已加「清仓原因」列；吊灯离场加「记止损·进禁买期」标记</span>
+            <span role="cell"><span class="badge badge--full">字段已落库</span><small class="cell-sub">trade 表 17 列、第 17 列为 close_reason；成交写入待实现（INSERT 零命中）</small></span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-37 · 吊灯离场记「止损」<small>进 5 交易日禁买期</small></span>
+            <span role="cell">止盈语义 / 止损记账的错位如实并列展示，不抹平</span>
+            <span role="cell"><span class="badge badge--full">已拍板 · 契约已写</span></span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-38 · 强制清仓触发与执行价<small>每交易日扫全持仓；执行价=当日收盘价</small></span>
+            <span role="cell">流水对 ST/退市/逻辑失效成交加「当日收盘价成交」标注</span>
+            <span role="cell"><span class="badge badge--lite">已拍板 · 未实现</span><small class="cell-sub">apply_stops() 无第 0 步分支</small></span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-33/35 · 左长计划内分批<small>首批 40%、递减 ≤80%、批间距 ≥5 日</small></span>
+            <span role="cell">03 页持仓加批次标记（仅 leftlong）；右长/右交无批次</span>
+            <span role="cell"><span class="badge badge--lite">已拍板 · 未实现</span></span>
+          </div>
+        </div>
+      </section>
+
       <!-- 作废挂单 -->
       <section class="section" aria-labelledby="void">
         <div class="section__head">
-          <h2 class="section__title" id="void"><span class="section__num">03</span>当日作废挂单</h2>
+          <h2 class="section__title" id="void"><span class="section__num">04</span>当日作废挂单</h2>
           <span class="section__note">未触及即作废，次日重挂 · 需交易员自行上报后核对</span>
         </div>
 
@@ -213,7 +231,7 @@
       </section>
 
       <footer class="pagefoot">
-        <span>严重度顺序不可调换：阻断在上，作废在下</span>
+        <span>严重度顺序：阻断 → 已拍板落地 → 待拍板 → 作废</span>
         <span>数据源 <span class="num">report/alerts.py</span></span>
       </footer>
     </main>

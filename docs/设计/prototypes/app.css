@@ -257,6 +257,51 @@ a:hover { color: var(--primary-700); }
 .badge--none { background: var(--neutral-100); color: var(--neutral-600); border-color: var(--neutral-300); }
 .badge--live { background: var(--primary-100); color: var(--primary-800); border-color: var(--primary-300); }
 
+/* ---------- 离场语义徽标（12-07 新增，走令牌不用随手值） ---------- */
+.badge--exit-stoploss   { background: var(--exit-stoploss-bg);   color: var(--exit-stoploss-fg);   border-color: var(--error-300); }
+.badge--exit-chandelier { background: var(--exit-chandelier-bg); color: var(--exit-chandelier-fg); border-color: var(--warning-300); }
+.badge--exit-force      { background: var(--exit-force-bg);      color: var(--exit-force-fg);      border-color: var(--error-400); }
+.badge--exit-logic      { background: var(--exit-logic-bg);      color: var(--exit-logic-fg);      border-color: var(--warning-400); }
+.badge--exit-takeprofit { background: var(--exit-takeprofit-bg); color: var(--exit-takeprofit-fg); border-color: var(--success-300); }
+.badge--ban-mark        { background: var(--ban-mark-bg);        color: var(--ban-mark-fg);        border-color: var(--warning-400); }
+.badge--batch           { background: var(--batch-bg);           color: var(--batch-fg);           border-color: var(--primary-300); }
+.badge--sameday         { background: var(--sameday-bg);         color: var(--sameday-fg);         border-color: var(--info-300); }
+
+/* 错位提示条：吊灯离场「止盈语义 / 记账止损」并列，不抹平 */
+.exit-mismatch {
+  display: flex; gap: var(--space-2); align-items: baseline; flex-wrap: wrap;
+  font-size: var(--text-xs); line-height: var(--leading-snug);
+  color: var(--warning-800);
+}
+.exit-mismatch__arrow { font-family: var(--font-num); color: var(--fg-muted); }
+
+/* 止损组 / 结构位 / 止盈组 分组表头（三色左边框，语义分组） */
+.group-head { border-collapse: collapse; width: 100%; margin-bottom: var(--space-3); }
+.group-head td {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs); font-weight: var(--weight-bold);
+  border-left: var(--border-rule) solid var(--line-strong);
+  background: var(--bg-rail);
+}
+.group-head td:first-child { border-left-color: var(--group-loss-line); }
+.group-head td:nth-child(2) { border-left-color: var(--group-struct-line); }
+.group-head td:last-child  { border-left-color: var(--group-profit-line); }
+
+/* 颈线未接入空态单元格 */
+.cell-unwired { color: var(--fg-muted); font-family: var(--font-sans); }
+.cell-unwired small { display: block; font-size: var(--text-xs); color: var(--fg-subtle); }
+
+/* 缺数据整页空态（四表全空） */
+.empty-state {
+  border: var(--border-hairline) dashed var(--line-strong);
+  background: var(--bg-surface);
+  padding: var(--space-12) var(--space-6);
+  text-align: center;
+}
+.empty-state__title { font-size: var(--text-lg); font-weight: var(--weight-bold); color: var(--fg-strong); }
+.empty-state__body { font-size: var(--text-sm); color: var(--fg-muted); margin-top: var(--space-3); line-height: var(--leading-normal); }
+.empty-state__sql { font-family: var(--font-num); font-size: var(--text-xs); color: var(--fg-subtle); margin-top: var(--space-4); }
+
 /* 数字 */
 .num { font-family: var(--font-num); font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
 .up   { color: var(--up-500); }

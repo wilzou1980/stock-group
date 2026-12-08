@@ -4,6 +4,9 @@
 # 依赖：Microsoft Edge（本机路径见 EDGE），无需 browser-use（本机未安装）。
 # 注意：必须在 danger-full-access 权限下运行 —— 沙箱下 Edge 无法建立 mojo 命名管道，
 #       会报 FATAL:platform_channel.cc 拒绝访问且不产出 PNG。
+# 提权后若仍 FAIL（全部 net::ERR_FILE_NOT_FOUND），多为路径问题：Edge 不认 MSYS 的
+#       /d/... 路径，必须用 cygpath -w 转成 Windows 路径（并把反斜杠改成正斜杠，
+#       因为 file:/// 后必须跟正斜杠）。shell 自己的 mkdir/cp/stat/ls 仍用 MSYS 路径。
 # 做法：把中文名原型复制成 ASCII 名（Edge headless 对 file:// 中文路径会 ERR_FILE_NOT_FOUND），
 #       并把 app.css 的 @import 改成相对路径，再用 file:// 绝对 URL 逐页截图。
 # -----------------------------------------------------------------------------
@@ -15,6 +18,22 @@ SITE="$TMP/site"
 OUT="$TMP/out"
 SHOTS="$SRC/screenshots"
 EDGE="/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+
+# ---- 前置自检：缺依赖就明确报错退出，不静默 FAIL 12 次 ----
+if ! command -v cygpath >/dev/null 2>&1; then
+  echo "FAIL: cygpath 不存在，无法把 MSYS 路径转成 Windows 路径" >&2
+  exit 2
+fi
+if [ ! -f "$EDGE" ]; then
+  echo "FAIL: Edge 不存在或不可读: $EDGE" >&2
+  exit 2
+fi
+
+# ---- 喂给 Edge 的路径：MSYS 路径转 Windows 正斜杠路径 ----
+SITE_W="$(cygpath -w "$SITE" | tr '\\' '/')"
+OUT_W="$(cygpath -w "$OUT" | tr '\\' '/')"
+TMP_W="$(cygpath -w "$TMP" | tr '\\' '/')"
+
 mkdir -p "$SITE" "$OUT" "$SHOTS"
 
 cp "$SRC/tokens.css" "$SITE/tokens.css"
@@ -30,9 +49,9 @@ done
 shoot () { # $1=ASCII文件名 $2=输出名 $3=宽 $4=高
   "$EDGE" --headless=new --disable-gpu --no-first-run --no-default-browser-check \
     --disable-crash-reporter --disable-features=msEdgeFirstRunExperience \
-    --user-data-dir="$TMP/profile" --hide-scrollbars --force-device-scale-factor=1 \
-    --window-size="$3,$4" --screenshot="$OUT/$2.png" \
-    "file://$SITE/$1" > "$OUT/$2.log" 2>&1
+    --user-data-dir="$TMP_W/profile" --hide-scrollbars --force-device-scale-factor=1 \
+    --window-size="$3,$4" --screenshot="$OUT_W/$2.png" \
+    "file:///$SITE_W/$1" > "$OUT/$2.log" 2>&1
   if [ -f "$OUT/$2.png" ]; then
     echo "OK   $2.png  $(stat -c%s "$OUT/$2.png") bytes  ${3}x${4}"
     cp "$OUT/$2.png" "$SHOTS/$2.png"

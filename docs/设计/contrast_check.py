@@ -99,6 +99,15 @@ CASES = [
     ("账户总资产(大字)",       "fg-strong",  "bg-canvas",   3.0, "40px 粗体"),
     ("上涨指标(大字)",         "up-500",     "bg-canvas",   3.0, "32px 粗体"),
     ("下跌指标(大字)",         "down-500",   "bg-canvas",   3.0, "32px 粗体"),
+    # ---- v2.0 新增：12-07 离场语义徽标（Q-27/36/37/38、Q-33/35）----
+    ("主动止损徽标",           "exit-stoploss-fg",   "exit-stoploss-bg",   4.5, "12px 粗体"),
+    ("吊灯离场徽标",           "exit-chandelier-fg", "exit-chandelier-bg", 4.5, "12px 粗体"),
+    ("ST强制徽标",             "exit-force-fg",      "exit-force-bg",      4.5, "12px 粗体"),
+    ("逻辑失效徽标",           "exit-logic-fg",      "exit-logic-bg",      4.5, "12px 粗体"),
+    ("真止盈徽标",             "exit-takeprofit-fg", "exit-takeprofit-bg", 4.5, "12px 粗体"),
+    ("禁买错位标记",           "ban-mark-fg",        "ban-mark-bg",        4.5, "12px 粗体"),
+    ("leftlong批次徽标",       "batch-fg",           "batch-bg",           4.5, "12px 粗体"),
+    ("当日收盘价成交标记",     "sameday-fg",         "sameday-bg",         4.5, "12px 粗体"),
 ]
 
 print(f"tokens: {TOKENS}")
