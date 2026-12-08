@@ -1,0 +1,449 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>异常与待办 · stockgroup</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<p class="demo-banner" role="note">
+  <strong>原型演示数据</strong>
+  分档只数、m1_mode 三段与口径沿革日期取自需求文档 12-03 验收基准；
+  mismatch 明细、作废挂单价格、待办条目是排版用示例值，不是真实异常记录。
+  本页承接旧「数据状态」与旧「异常待办」两页的全部字段。
+</p>
+
+<div class="app">
+  <nav class="rail" aria-label="主导航">
+    <div class="rail__brand">
+      <span class="rail__mark">stockgroup</span>
+      <span class="rail__sub">A 股程序化流水线</span>
+    </div>
+    <div class="rail__nav">
+      <a class="rail__link" href="00-首页.html"><span class="rail__idx">01</span>首页</a>
+      <a class="rail__link" href="01-交易情况.html"><span class="rail__idx">02</span>交易情况</a>
+      <a class="rail__link" href="02-异常与待办.html" aria-current="page"><span class="rail__idx">03</span>异常与待办</a>
+    </div>
+    <div class="rail__foot">
+      原型 v3.0 · 2026-12-08<br>
+      原 05/06 页内容并入本页
+    </div>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <span class="topbar__title">异常与待办</span>
+      <div class="topbar__meta">
+        <span class="badge badge--full">断言全过</span>
+        <span class="badge badge--lite">口径 full</span>
+        <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">as_of 2026-12-03</span>
+      </div>
+    </header>
+
+    <main class="page" id="main">
+      <div class="pagehead">
+        <span class="pagehead__kicker">2026-12-03 · 星期四 · 数据日</span>
+        <div class="pagehead__row">
+          <h1 class="pagehead__title">数据能不能信 · 还欠什么动作</h1>
+          <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">生成于 20:28</span>
+        </div>
+        <p class="pagehead__dek">
+          先看阻断项与数据断言，再看口径沿革与断点，最后看已拍板的落地追踪、待用户拍板与作废记录。
+          严重度顺序：阻断 → 数据状态 → 口径断点 → 已拍板落地 → 待拍板 → 作废。
+        </p>
+      </div>
+
+      <!-- ========== 01 阻断项 ========== -->
+      <section class="section" aria-labelledby="block">
+        <div class="section__head">
+          <h2 class="section__title" id="block"><span class="section__num">01</span>阻断项</h2>
+          <span class="section__note">不处理就不出报告</span>
+        </div>
+
+        <div class="empty" role="status">
+          <strong>本次无阻断项</strong>
+          八项断言全部通过，价对账 mismatch = 0，gaps = 0，流水线正常出报告。<br>
+          下方「口径三段」与「口径沿革」仍展示，因为它们决定跨日数字能否比较。
+        </div>
+
+        <div class="notice notice--error" style="margin-top:var(--space-5)" role="alert">
+          <span class="notice__tag">FAIL 示例</span>
+          <span>
+            <strong>价对账 mismatch = 3（历史示例，非本次）</strong><br>
+            容差 0.5%，3 只超出：600xxx（snapshot 23.41 / price_index 23.02）、
+            002xxx（11.20 / 11.02）、300xxx（48.60 / 47.95）。
+            按规则流水线应停在此处，不出报告。
+          </span>
+        </div>
+
+        <div class="notice notice--warn" style="margin-top:var(--space-3)" role="alert">
+          <span class="notice__tag">MISS 示例</span>
+          <span>
+            <strong>周更数据 as_of 缺失（历史示例，非本次）</strong><br>
+            财务数据表未带真实 as_of，被默认填成流水线日 20261203。
+            周更数据默认等于当日会让引用日期全部错误。
+          </span>
+        </div>
+      </section>
+
+      <!-- ========== 02 数据层八项断言 ========== -->
+      <section class="section" aria-labelledby="assert">
+        <div class="section__head">
+          <h2 class="section__title" id="assert"><span class="section__num">02</span>数据层八项断言</h2>
+          <span class="section__note">任一 FAIL 即停，不生成报告</span>
+        </div>
+
+        <div class="statuslist" role="table" aria-label="数据层断言结果">
+          <div class="statusrow statusrow--head" role="row">
+            <span role="columnheader">检查项</span>
+            <span role="columnheader">结果</span>
+            <span role="columnheader">说明</span>
+            <span role="columnheader" style="text-align:right">耗时</span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">标的池完整性<small>universe</small></span>
+            <span role="cell"><span class="badge badge--full">PASS</span></span>
+            <span role="cell">4,606 只，ST 180 / 退市 2，字段 6 列齐全</span>
+            <span class="statusrow__num" role="cell">0.8s</span>
+          </div>
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">收盘快照行数<small>snapshot</small></span>
+            <span role="cell"><span class="badge badge--full">PASS</span></span>
+            <span role="cell">4,606 行，16 列齐全，无全空列</span>
+            <span class="statusrow__num" role="cell">2.1s</span>
+          </div>
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">价对账<small>snapshot.last vs price_index.last_close</small></span>
+            <span role="cell"><span class="badge badge--full">PASS</span></span>
+            <span role="cell">容差 0.5%，<strong>mismatch = 0</strong></span>
+            <span class="statusrow__num" role="cell">3.4s</span>
+          </div>
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">资金流两源覆盖<small>moneyflow</small></span>
+            <span role="cell"><span class="badge badge--full">PASS</span></span>
+            <span role="cell">Wind 4,152 / 东财兜底 270 / 停牌 2，合计 4,424</span>
+            <span class="statusrow__num" role="cell">1.2s</span>
+          </div>
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">估值三套表<small>valuation / pct_local / pct_watchlist</small></span>
+            <span role="cell"><span class="badge badge--full">PASS</span></span>
+            <span role="cell">11 / 9 / 15 列全纳入校验，整列为空即进 gaps</span>
+            <span class="statusrow__num" role="cell">1.9s</span>
+          </div>
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">财务/事件/政策引用 as_of<small>周更数据</small></span>
+            <span role="cell"><span class="badge badge--full">PASS</span></span>
+            <span role="cell">均带真实 as_of，无默认等于流水线日</span>
+            <span class="statusrow__num" role="cell">0.6s</span>
+          </div>
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">latest 与带日期文件字节一致<small>逐数据集</small></span>
+            <span role="cell"><span class="badge badge--full">PASS</span></span>
+            <span role="cell">字节相同校验通过</span>
+            <span class="statusrow__num" role="cell">4.2s</span>
+          </div>
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">分档闭合<small>A+B+C+D == 可交易池</small></span>
+            <span role="cell"><span class="badge badge--full">PASS</span></span>
+            <span role="cell">14 + 33 + 11 + 4,366 = 4,424</span>
+            <span class="statusrow__num" role="cell">0.3s</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 03 口径三段 ========== -->
+      <section class="section" aria-labelledby="mode">
+        <div class="section__head">
+          <h2 class="section__title" id="mode"><span class="section__num">03</span>m1_mode 三段划分</h2>
+          <span class="section__note">跨段数字不可拼接比较</span>
+        </div>
+
+        <div class="tiers" role="group" aria-label="m1_mode 三段">
+          <div class="tier">
+            <span class="badge badge--full tier__badge">full</span>
+            <span class="tier__n">4,152</span>
+            <span class="tier__def">Wind 20 日有值，M1 用完整三窗口</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--lite tier__badge">lite / east_fallback</span>
+            <span class="tier__n">270</span>
+            <span class="tier__def">Wind 20 日空、非停牌，东财 20 日兜底</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--none tier__badge">none</span>
+            <span class="tier__n">2</span>
+            <span class="tier__def">停牌不可判，M1 不参与分档</span>
+          </div>
+          <div class="tier">
+            <span class="badge badge--none tier__badge">合计</span>
+            <span class="tier__n">4,424</span>
+            <span class="tier__def">= 可交易池 · Wind 空 272 ≠ lite 270（含 2 只停牌）</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 04 口径沿革（用户口中的「扣紧」） ========== -->
+      <section class="section" aria-labelledby="tl">
+        <div class="section__head">
+          <h2 class="section__title" id="tl"><span class="section__num">04</span>口径沿革与断点</h2>
+          <span class="section__note">红点 = 断点，红点两侧数字禁止互比</span>
+        </div>
+
+        <div class="timeline">
+          <div class="tl tl--break">
+            <div class="tl__date">2026-12-03 <span class="badge badge--lite tl__tag">断点</span></div>
+            <div class="tl__body">
+              口径换血：Wind 20 日为主 + 东财兜底正式生效。A 档由 16 只变 14 只，
+              <strong>12-02 的 16 只只留存 2 只，新进 12 只</strong>。此日之前的所有分档数字与本日不可比。
+            </div>
+          </div>
+          <div class="tl">
+            <div class="tl__date">2026-12-02</div>
+            <div class="tl__body">A 档 16 只 · 资金流口径：东财四窗口齐全。</div>
+          </div>
+          <div class="tl">
+            <div class="tl__date">2026-12-01</div>
+            <div class="tl__body">A 档 18 只 · 资金流口径同上。</div>
+          </div>
+          <div class="tl tl--break">
+            <div class="tl__date">2026-11-30 <span class="badge badge--lite tl__tag">断点</span></div>
+            <div class="tl__body">
+              A 档 27 只。与 12-01 起的数字不在同一口径下，不可环比。
+            </div>
+          </div>
+          <div class="tl">
+            <div class="tl__date">2026-11-18</div>
+            <div class="tl__body">
+              资金流 20 / 60 日整列留空（东财 fflow 探针 1/3），M1 降级为「当日 + 5 日」。
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 05 数据缺口 ========== -->
+      <section class="section" aria-labelledby="gap">
+        <div class="section__head">
+          <h2 class="section__title" id="gap"><span class="section__num">05</span>数据缺口（gaps）</h2>
+          <span class="section__note">有缺口时逐条列出，不允许静默补 0</span>
+        </div>
+
+        <div class="empty">
+          <strong>本次无数据缺口</strong>
+          八项断言全部通过，gaps = 0。<br>
+          历史上出现过的缺口类型：估值分位无源、资金流 20/60 日整列留空、停牌不可判。
+        </div>
+      </section>
+
+      <!-- ========== 06 附件与指纹 ========== -->
+      <section class="section" aria-labelledby="fp">
+        <div class="section__head">
+          <h2 class="section__title" id="fp"><span class="section__num">06</span>附件与指纹</h2>
+          <span class="section__note">两处副本字节数、md5 必须一致</span>
+        </div>
+
+        <div class="tablewrap">
+          <table class="data">
+            <caption>指纹由程序生成，本页只做展示；md5 截断显示，完整值见 CSV。</caption>
+            <thead>
+              <tr>
+                <th scope="col">文件</th>
+                <th scope="col" class="is-num">字节数</th>
+                <th scope="col">md5</th>
+                <th scope="col">副本一致</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="is-mono">复盘简报_20261203.md</td>
+                <td class="is-num">48,213</td>
+                <td class="is-mono">a3f9c2…7b41</td>
+                <td><span class="badge badge--full">一致</span></td>
+              </tr>
+              <tr>
+                <td class="is-mono">微信待推送_复盘_20261203.txt</td>
+                <td class="is-num">1,842</td>
+                <td class="is-mono">3e17ba…9c02</td>
+                <td><span class="badge badge--full">一致</span></td>
+              </tr>
+              <tr>
+                <td class="is-mono">tier_main_20261203.csv</td>
+                <td class="is-num">2,184,900</td>
+                <td class="is-mono">77d0a4…31fe</td>
+                <td><span class="badge badge--full">一致</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ========== 07 已拍板落地状态 ========== -->
+      <section class="section" aria-labelledby="landed">
+        <div class="section__head">
+          <h2 class="section__title" id="landed"><span class="section__num">07</span>12-07 已拍板 · 落地状态</h2>
+          <span class="section__note">已拍板不再列为待办；此处追踪实现进度，不是让用户重新拍板</span>
+        </div>
+
+        <div class="statuslist" role="table" aria-label="12-07 拍板落地状态">
+          <div class="statusrow statusrow--head" role="row">
+            <span role="columnheader">编号 / 结论</span>
+            <span role="columnheader">界面影响</span>
+            <span role="columnheader">落地状态</span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-27 · 清仓一律记「止损」<small>op_type 三值不变，不加第四值</small></span>
+            <span role="cell">不能从 op_type 反推原因；原因改由 close_reason 承载。待拍板项已删</span>
+            <span role="cell"><span class="badge badge--full">已拍板 · 字段已落库</span><span class="cell-sub">理由列由 Q-36 close_reason 承载（迁移 006 已建）</span></span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-36 · trade 加 close_reason<small>五值枚举，卖出填、买入 NULL</small></span>
+            <span role="cell">交易情况页流水已加「清仓原因」列；吊灯离场加「记止损·进禁买期」标记</span>
+            <span role="cell"><span class="badge badge--full">字段已落库</span><span class="cell-sub">trade 表 17 列、第 17 列为 close_reason；成交写入待实现</span></span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-37 · 吊灯离场记「止损」<small>进 5 交易日禁买期</small></span>
+            <span role="cell">止盈语义 / 止损记账的错位如实并列展示，不抹平</span>
+            <span role="cell"><span class="badge badge--full">已拍板 · 契约已写</span></span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-38 · 强制清仓触发与执行价<small>每交易日扫全持仓；执行价=当日收盘价</small></span>
+            <span role="cell">流水对 ST/退市/逻辑失效成交加「当日收盘价成交」标注</span>
+            <span role="cell"><span class="badge badge--lite">已拍板 · 未实现</span><span class="cell-sub">apply_stops() 无第 0 步分支</span></span>
+          </div>
+
+          <div class="statusrow" role="row">
+            <span class="statusrow__name" role="cell">Q-33/35 · 左长计划内分批<small>首批 40%、递减 ≤80%、批间距 ≥5 日</small></span>
+            <span role="cell">交易情况页持仓加批次标记（仅 leftlong）；右长/右交无批次</span>
+            <span role="cell"><span class="badge badge--lite">已拍板 · 未实现</span></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 08 待用户拍板 ========== -->
+      <section class="section" aria-labelledby="pending">
+        <div class="section__head">
+          <h2 class="section__title" id="pending"><span class="section__num">08</span>待用户拍板</h2>
+          <span class="section__note">拍板前按保守口径执行，结果需标注</span>
+        </div>
+
+        <div class="todo">
+          <div class="todo__item">
+            <button class="todo__check" type="button" aria-pressed="false" aria-labelledby="td3">
+              <span aria-hidden="true">□</span><span class="sr-only">标记已处理</span>
+            </button>
+            <div>
+              <div class="todo__title" id="td3">Q-28 · trade_data 文件数三处不一致</div>
+              <p class="todo__desc">
+                文档写 4,624 / 约 4,600 / 实测 4,617 三个数字。需确认以哪个为准，或将三者差异逐条解释。
+              </p>
+            </div>
+            <div class="todo__side">影响数据层断言 1</div>
+          </div>
+
+          <div class="todo__item">
+            <button class="todo__check" type="button" aria-pressed="false" aria-labelledby="td4">
+              <span aria-hidden="true">□</span><span class="sr-only">标记已处理</span>
+            </button>
+            <div>
+              <div class="todo__title" id="td4">Q-29 · 邮件凭据存放位置</div>
+              <p class="todo__desc">
+                凭据不得进日志、不得回显。当前以环境变量注入，尚未确认是否需要落盘加密配置。
+              </p>
+            </div>
+            <div class="todo__side">影响发信环节</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ========== 09 作废挂单 ========== -->
+      <section class="section" aria-labelledby="void">
+        <div class="section__head">
+          <h2 class="section__title" id="void"><span class="section__num">09</span>当日作废挂单</h2>
+          <span class="section__note">未触及即作废，次日重挂 · 需交易员自行上报后核对</span>
+        </div>
+
+        <div class="tablewrap">
+          <table class="data">
+            <caption>作废不是失败：判定规则是「买单当日最低 ≤ 挂单价」才成交，未触及即作废，次日重新挂单。</caption>
+            <thead>
+              <tr>
+                <th scope="col">账户</th>
+                <th scope="col">标的</th>
+                <th scope="col">方向</th>
+                <th scope="col" class="is-num">挂单价</th>
+                <th scope="col" class="is-num">当日最低 / 最高</th>
+                <th scope="col">结论</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>右长</td>
+                <td class="cell-strong">601899 紫金矿业</td>
+                <td class="up">买入</td>
+                <td class="is-num">24.20</td>
+                <td class="is-num">24.35</td>
+                <td><span class="badge badge--c">未触及 · 作废</span></td>
+              </tr>
+              <tr>
+                <td>左长</td>
+                <td class="cell-strong">000651 格力电器</td>
+                <td class="up">买入</td>
+                <td class="is-num">32.10</td>
+                <td class="is-num">32.28</td>
+                <td><span class="badge badge--c">未触及 · 作废</span></td>
+              </tr>
+              <tr>
+                <td>右交</td>
+                <td class="cell-strong">002026 山东威达</td>
+                <td class="up">买入</td>
+                <td class="is-num">10.42</td>
+                <td class="is-num">10.55</td>
+                <td><span class="badge badge--c">未触及 · 作废</span></td>
+              </tr>
+              <tr>
+                <td>右长</td>
+                <td class="cell-strong">000858 五粮液</td>
+                <td class="down">止盈</td>
+                <td class="is-num">141.00</td>
+                <td class="is-num">139.20</td>
+                <td><span class="badge badge--c">未触及 · 作废</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p style="margin-top:var(--space-3);font-size:var(--text-xs);color:var(--fg-subtle)">
+          成交与否由交易员自行上报，其中任一判断被交易员以行情快照验算推翻，以交易员上报为准。
+        </p>
+      </section>
+
+      <footer class="pagefoot">
+        <span>严重度顺序：阻断 → 数据状态 → 口径断点 → 已拍板落地 → 待拍板 → 作废</span>
+        <span>数据源 <span class="num">data/validate.py · report/alerts.py</span></span>
+      </footer>
+    </main>
+  </div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var checks = document.querySelectorAll('.todo__check');
+  for (var i = 0; i < checks.length; i++) {
+    checks[i].addEventListener('click', function () {
+      var pressed = this.getAttribute('aria-pressed') === 'true';
+      this.setAttribute('aria-pressed', pressed ? 'false' : 'true');
+      var glyph = this.querySelector('[aria-hidden="true"]');
+      if (glyph) { glyph.textContent = pressed ? '□' : '✓'; }
+    });
+  }
+})();
+</script>
+</body>
+</html>

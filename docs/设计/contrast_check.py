@@ -108,6 +108,26 @@ CASES = [
     ("禁买错位标记",           "ban-mark-fg",        "ban-mark-bg",        4.5, "12px 粗体"),
     ("leftlong批次徽标",       "batch-fg",           "batch-bg",           4.5, "12px 粗体"),
     ("当日收盘价成交标记",     "sameday-fg",         "sameday-bg",         4.5, "12px 粗体"),
+    # ---- v3.0 新增：首页「启动复盘」弹窗四态 + 结果区空态 ----
+    ("启动按钮文字",           "fg-on-primary", "primary-600",           4.5, "16px 粗体"),
+    ("空闲徽标 idle",          "neutral-700",   "neutral-100",           4.5, "12px 粗体"),
+    ("进行中徽标 running",     "info-800",      "info-100",              4.5, "12px 粗体"),
+    ("完成徽标 done",          "success-800",   "success-100",           4.5, "12px 粗体"),
+    ("失败徽标 fail",          "error-800",     "error-100",             4.5, "12px 粗体"),
+    ("运行提示条",             "warning-800",   "warning-100",           4.5, "12px"),
+    ("错误原文",               "error-800",     "error-50",              4.5, "12px"),
+    ("空态标题 on 白底",       "fg-strong",     "bg-surface",            4.5, "18px 粗体"),
+    ("空态正文 on 白底",       "fg-muted",      "bg-surface",            4.5, "14px"),
+    # ---- W67 新增：七步五态徽标 + 两分支提示条（契约 §9.1）----
+    ("PENDING徽标",            "neutral-700",   "neutral-100",           4.5, "12px 粗体"),
+    ("RUNNING徽标",            "info-800",      "info-100",              4.5, "12px 粗体"),
+    ("OK徽标",                 "success-800",   "success-100",           4.5, "12px 粗体"),
+    ("FAIL徽标",               "error-800",     "error-100",             4.5, "12px 粗体"),
+    ("SKIP徽标(灰虚线)",       "neutral-700",   "neutral-100",           4.5, "12px 粗体"),
+    ("data_missing提示条",     "warning-800",   "warning-50",            4.5, "14px"),
+    ("疑似中断提示条",         "info-800",      "info-50",               4.5, "14px"),
+    ("未运行提示条",           "neutral-700",   "neutral-50",            4.5, "14px"),
+    ("进度来源脚注",           "fg-subtle",     "bg-surface",            4.5, "12px"),
 ]
 
 print(f"tokens: {TOKENS}")

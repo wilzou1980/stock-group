@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>首页 · stockgroup</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<p class="demo-banner" role="note">
+  <strong>原型演示</strong>
+  弹窗四态、步骤名与进度为界面设计演示，不代表后端已经能跑；
+  当前 <span class="num">cmd_run = raise NotImplementedError</span>，<span class="num">pipeline/report/screener</span> 尚无实现。
+  持仓与资金曲线按「数据未接入」空态呈现，<strong>不画假数据</strong>。
+</p>
+
+<div class="app">
+  <nav class="rail" aria-label="主导航">
+    <div class="rail__brand">
+      <span class="rail__mark">stockgroup</span>
+      <span class="rail__sub">A 股程序化流水线</span>
+    </div>
+    <div class="rail__nav">
+      <a class="rail__link" href="00-首页.html" aria-current="page"><span class="rail__idx">01</span>首页</a>
+      <a class="rail__link" href="01-交易情况.html"><span class="rail__idx">02</span>交易情况</a>
+      <a class="rail__link" href="02-异常与待办.html"><span class="rail__idx">03</span>异常与待办</a>
+    </div>
+    <div class="rail__foot">
+      原型 v3.0 · 2026-12-08<br>
+      三页重构 · 启动复盘收成一条线
+    </div>
+  </nav>
+
+  <div class="main">
+    <header class="topbar">
+      <span class="topbar__title">首页</span>
+      <div class="topbar__meta">
+        <span class="badge badge--idle">后端待接入</span>
+        <span class="num" style="font-size:var(--text-xs);color:var(--fg-subtle)">as_of —（未跑）</span>
+      </div>
+    </header>
+
+    <main class="page" id="main">
+      <div class="pagehead">
+        <span class="pagehead__kicker">复盘总览 · 默认落地页</span>
+        <div class="pagehead__row">
+          <h1 class="pagehead__title">一天的事，从这一个按钮开始</h1>
+        </div>
+        <p class="pagehead__dek">
+          启动一次完整复盘：采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件。
+          全过程在弹窗里逐步呈现，跑完首页展示持仓与资金曲线。
+        </p>
+      </div>
+
+      <!-- 启动复盘主操作 -->
+      <section class="run-hero" aria-labelledby="run-title">
+        <div class="run-hero__text">
+          <h2 class="run-hero__title" id="run-title">启动今日复盘</h2>
+          <p class="run-hero__dek">
+            一次跑完整条流水线；运行中按钮禁用，同一时刻只允许一个复盘。
+            失败时弹窗直接指出卡在哪一步、错误原文是什么。
+          </p>
+          <p class="runtime-note" style="margin-top:var(--space-3)">
+            <span class="badge badge--idle">后端待接入</span>
+            原型可点可演；实际执行要等 <span class="num">python -m stockgroup run</span> 实现后接上。
+          </p>
+        </div>
+        <button type="button" class="btn btn--primary btn--launch" id="launchBtn"
+                aria-haspopup="dialog" aria-controls="runDialog" onclick="openRun('idle')">
+          启动复盘
+        </button>
+      </section>
+
+      <!-- 状态演示开关：供设计评审与截图切换四态，非产品控件 -->
+      <section class="section" aria-labelledby="demo-title">
+        <div class="section__head">
+          <h2 class="section__title" id="demo-title"><span class="section__num">A</span>弹窗状态 · 设计评审切换</h2>
+          <span class="section__note">仅原型所有，正式版删除；URL 参数 ?state=idle|running|stalled|data_missing|failed|done</span>
+        </div>
+        <div class="form" style="flex-direction:row;flex-wrap:wrap;gap:var(--space-3)">
+          <button type="button" class="btn btn--ghost" onclick="openRun('idle')">未运行</button>
+          <button type="button" class="btn btn--ghost" onclick="openRun('running')">运行中</button>
+          <button type="button" class="btn btn--ghost" onclick="openRun('stalled')">疑似中断</button>
+          <button type="button" class="btn btn--ghost" onclick="openRun('data_missing')">派生层未就绪</button>
+          <button type="button" class="btn btn--ghost" onclick="openRun('failed')">门禁失败</button>
+          <button type="button" class="btn btn--ghost" onclick="openRun('done')">全部完成</button>
+        </div>
+      </section>
+
+      <!-- 跑完结果区：Q-40 按「跑完才出现」，默认占位，?phase=done 展开为已运行 -->
+      <section class="result-phase" aria-labelledby="result-title">
+        <div class="result-phase__head">
+          <h2 class="result-phase__title" id="result-title">持仓情况与资金曲线</h2>
+          <span id="resultFlag" class="badge badge--idle">复盘尚未完成 · 完成后显示</span>
+        </div>
+        <div id="resultPending">
+          <div class="empty">
+            <strong>复盘完成后显示</strong>
+            这里将展示三位交易员的当前持仓与三账户资金曲线；现在还没有跑过复盘，先不显示任何数字。
+          </div>
+        </div>
+        <div id="resultBody" hidden>
+          <div class="section__head">
+            <h3 class="section__title" style="font-size:var(--text-lg)">当前持仓</h3>
+            <span class="section__note">数据源 <span class="num">holding</span> 表 · 当前零写入</span>
+          </div>
+          <div class="empty-state">
+            <div class="empty-state__title">数据未接入 · 持仓为空</div>
+            <p class="empty-state__body">
+              <span class="num">holding</span> 与 <span class="num">trade</span> 表当前没有写入，
+              按空态呈现，不画示例持仓。后端接通后这里显示三账户持仓明细与离场线分组。
+            </p>
+            <p class="empty-state__sql">SELECT * FROM holding WHERE as_of = 当日 → 0 行</p>
+          </div>
+
+          <div class="section__head" style="margin-top:var(--space-10)">
+            <h3 class="section__title" style="font-size:var(--text-lg)">资金曲线</h3>
+            <span class="section__note">分母恒 200,000 · 含最大回撤 / 胜率</span>
+          </div>
+          <div class="curve-empty">
+            <div class="curve-empty__title">数据未接入 · 曲线为空</div>
+            <p class="curve-empty__body">
+              资金曲线 = 三账户累计收益率走势图（分母恒 200,000，含最大回撤与胜率），对应原 04 页。
+              逐日序列尚无来源，按空态呈现。资金流水（逐笔成交明细）已并入「交易情况」页。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <footer class="pagefoot">
+        <span>本页为视图层设计稿；启动复盘唯一写入口为 <span class="num">python -m stockgroup run &lt;当日&gt;</span>，日期取服务器当日。</span>
+        <span>后端待接入 · 未接任何 HTTP 处理器</span>
+      </footer>
+    </main>
+  </div>
+</div>
+
+<!-- ===================== 启动复盘弹窗 ===================== -->
+<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle">
+  <div class="modal__head">
+    <h2 class="modal__title" id="runDlgTitle">复盘流程 · <span id="dlgStateLabel">待跑</span></h2>
+    <button type="button" class="modal__close" aria-label="关闭弹窗" onclick="closeRun()">×</button>
+  </div>
+  <div class="modal__body">
+    <div class="notice" id="runNotice" role="status" hidden>
+      <div class="run-notice__title" id="runNoticeTitle"></div>
+      <div class="run-notice__body" id="runNoticeBody"></div>
+    </div>
+    <div class="progress" id="progressWrap" hidden>
+      <div class="progress__meta">
+        <span id="progressText">整体进度 0 / 7</span>
+        <span class="num" id="progressPct">0%</span>
+      </div>
+      <div class="progress__track" role="progressbar" id="progressBar"
+           aria-label="复盘整体进度" aria-valuemin="0" aria-valuemax="7" aria-valuenow="0">
+        <span class="progress__bar" id="progressFill" style="width:0%"></span>
+      </div>
+    </div>
+    <div id="runLoading" class="run-loading" role="status" hidden>
+      <span class="run-loading__spin" aria-hidden="true"></span>
+      <span>正在读取进度文件 <span class="num">run_progress.json</span>…</span>
+    </div>
+    <div class="steps" id="stepList" aria-live="polite"></div>
+    <div class="run-error" id="runError" role="alert" hidden>
+      <div class="run-error__title" id="runErrorTitle"></div>
+      <pre id="runErrorText"></pre>
+    </div>
+    <p class="source-note" id="sourceNote">
+      进度数据来源：<span class="num">data/outputs/&lt;YYYYMMDD&gt;/run_progress.json</span>（紧凑 8 位日期）。
+      本弹窗每 1 秒只读该文件，不读 SQLite、不写不删任何文件。字段与状态枚举逐字取
+      <span class="num">cli-contracts.md §9.1</span>。下方阶段名、状态与耗时均为<strong>示例值</strong>，非真实跑批结果。
+    </p>
+  </div>
+  <div class="modal__foot">
+    <button type="button" class="btn btn--ghost" onclick="closeRun()">关闭</button>
+    <button type="button" class="btn btn--primary" id="launchInDlg" onclick="startRun()">启动复盘</button>
+    <button type="button" class="btn btn--primary" id="viewResultBtn" onclick="closeRun();showResult()" hidden>查看结果</button>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  "use strict";
+  /* 七阶段名逐字取 cli-contracts.md §9.1；desc 为本原型说明文字，不是契约字段 */
+  var STEP_NAMES = ["采集行情", "数据门禁", "选股", "交易员决策", "全轮校验", "报告", "邮件"];
+  var STEP_DESC = [
+    "抓当日全池行情与前复权日K（本段 514~914s）", "派生层断言 + 价对账 mismatch/gaps",
+    "全池分档 A/B/C/D 与观察名单", "右长/左长/右交三账户定当日买卖",
+    "四等式平衡 + 漏斗闭合", "渲染简报与附件指纹", "未给 --send-mail 时跳过发信"
+  ];
+  /* 五态徽标：status 逐字取契约 PENDING/RUNNING/OK/FAIL/SKIP */
+  var BADGE = {
+    PENDING: "badge--pending", RUNNING: "badge--running", OK: "badge--ok",
+    FAIL: "badge--fail", SKIP: "badge--skip"
+  };
+  var BADGE_LABEL = {
+    PENDING: "待运行", RUNNING: "进行中", OK: "完成", FAIL: "失败", SKIP: "已跳过（未要求发信）"
+  };
+  /* 全部为标注示例值的 run_progress.json 片段；真实版由 1 秒轮询读取同名文件 */
+  var DEMO = {
+    idle: { overall_status: "NOT_STARTED", stages: [] },
+    running: {
+      overall_status: "RUNNING", current_stage: "采集行情", updated_at: "2026-12-08 11:30:08",
+      stages: [
+        { name: "采集行情", status: "RUNNING", message: "抓全池日K 4606 只（示例）" },
+        { name: "数据门禁", status: "PENDING", message: "未开始" },
+        { name: "选股", status: "PENDING", message: "未开始" },
+        { name: "交易员决策", status: "PENDING", message: "未开始" },
+        { name: "全轮校验", status: "PENDING", message: "未开始" },
+        { name: "报告", status: "PENDING", message: "未开始" },
+        { name: "邮件", status: "PENDING", message: "未开始" }
+      ]
+    },
+    stalled: {
+      overall_status: "RUNNING", current_stage: "采集行情", updated_at: "2026-12-08 10:58:00",
+      stages: [
+        { name: "采集行情", status: "RUNNING", message: "抓全池日K 4606 只（示例）" },
+        { name: "数据门禁", status: "PENDING", message: "未开始" },
+        { name: "选股", status: "PENDING", message: "未开始" },
+        { name: "交易员决策", status: "PENDING", message: "未开始" },
+        { name: "全轮校验", status: "PENDING", message: "未开始" },
+        { name: "报告", status: "PENDING", message: "未开始" },
+        { name: "邮件", status: "PENDING", message: "未开始" }
+      ]
+    },
+    data_missing: {
+      overall_status: "FAILED", exit_code: 3,
+      error: { stage: "数据门禁", code: "data_missing", message: "派生层 data_hub 当日份不存在" },
+      stages: [
+        { name: "采集行情", status: "OK", elapsed_sec: 914.6, message: "stocks=4606 fail=0（示例）" },
+        { name: "数据门禁", status: "FAIL", elapsed_sec: 24.8, message: "data_missing（示例）" },
+        { name: "选股", status: "PENDING", message: "未开始（上游失败，不跑）" },
+        { name: "交易员决策", status: "PENDING", message: "未开始（上游失败，不跑）" },
+        { name: "全轮校验", status: "PENDING", message: "未开始（上游失败，不跑）" },
+        { name: "报告", status: "PENDING", message: "未开始（上游失败，不跑）" },
+        { name: "邮件", status: "PENDING", message: "未开始（上游失败，不跑）" }
+      ]
+    },
+    failed: {
+      overall_status: "FAILED", exit_code: 2,
+      error: { stage: "数据门禁", code: "gate_failure", message: "FAIL=3 mismatch=0" },
+      stages: [
+        { name: "采集行情", status: "OK", elapsed_sec: 914.6, message: "stocks=4606 fail=0（示例）" },
+        { name: "数据门禁", status: "FAIL", elapsed_sec: 24.8, message: "FAIL=3 mismatch=0（示例）" },
+        { name: "选股", status: "PENDING", message: "未开始（上游失败，不跑）" },
+        { name: "交易员决策", status: "PENDING", message: "未开始（上游失败，不跑）" },
+        { name: "全轮校验", status: "PENDING", message: "未开始（上游失败，不跑）" },
+        { name: "报告", status: "PENDING", message: "未开始（上游失败，不跑）" },
+        { name: "邮件", status: "PENDING", message: "未开始（上游失败，不跑）" }
+      ]
+    },
+    done: {
+      overall_status: "SUCCESS", finished_at: "2026-12-08 11:47:12",
+      stages: [
+        { name: "采集行情", status: "OK", elapsed_sec: 914.6, message: "stocks=4606 fail=0" },
+        { name: "数据门禁", status: "OK", elapsed_sec: 23.1, message: "mismatch=0 gaps=6 FAIL=0" },
+        { name: "选股", status: "OK", elapsed_sec: 42.4, message: "main A=8 B=39 sum=4423" },
+        { name: "交易员决策", status: "OK", elapsed_sec: 32.0, message: "3 accounts balanced" },
+        { name: "全轮校验", status: "OK", elapsed_sec: 3.2, message: "4 equations balanced" },
+        { name: "报告", status: "OK", elapsed_sec: 8.4, message: "4 files self-check OK" },
+        { name: "邮件", status: "SKIP", elapsed_sec: null, message: "未给 --send-mail，跳过发信" }
+      ]
+    }
+  };
+  var OVERALL_LABEL = {
+    idle: "未运行", running: "运行中", stalled: "疑似中断",
+    data_missing: "数据未就绪", failed: "失败", done: "已完成"
+  };
+  var dlg = document.getElementById("runDialog");
+  var launchBtn = document.getElementById("launchBtn");
+  var pollTimer = null;
+
+  function esc(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function el(id) { return document.getElementById(id); }
+
+  function render(state) {
+    var data = DEMO[state];
+    var overall = data.overall_status;
+    el("dlgStateLabel").textContent = OVERALL_LABEL[state];
+
+    /* 未运行：文件不存在，非失败；只显示提示，不显示 7 步进度条 */
+    var isIdle = (overall === "NOT_STARTED");
+    el("progressWrap").hidden = isIdle;
+    el("runLoading").hidden = true;
+    var notice = el("runNotice"), nTitle = el("runNoticeTitle"), nBody = el("runNoticeBody");
+    notice.className = "notice";
+    if (isIdle) {
+      notice.className = "notice run-notice run-notice--idle";
+      nTitle.textContent = "未运行";
+      nBody.textContent = "当日进度文件不存在，尚未启动复盘。点击「启动复盘」开始。";
+      notice.hidden = false;
+    } else if (state === "stalled") {
+      notice.className = "notice run-notice run-notice--info";
+      nTitle.textContent = "疑似中断（超 30 分钟无更新）";
+      nBody.textContent = "overall_status=RUNNING 且 updated_at 距今 > 1800 秒。请到终端查看，本弹窗不改文件、不删锁、不自动重跑。";
+      notice.hidden = false;
+    } else if (state === "data_missing") {
+      notice.className = "notice run-notice";
+      nTitle.textContent = "阶段 2「数据门禁」失败 · 派生层未就绪，请先让数据整理员出数";
+      nBody.textContent = "error.code = data_missing（exit_code=3）：采集到的行情与本仓库派生层不是同一份数据；当日 data_hub 未产出。这不是程序故障，重跑采集无用。";
+      notice.hidden = false;
+    } else {
+      notice.hidden = true;
+    }
+
+    /* 七步：名称逐字取 STEP_NAMES；状态取 data.stages[].status（五态枚举） */
+    var html = "", doneCount = 0;
+    STEP_NAMES.forEach(function (name, i) {
+      var s = data.stages[i] || { name: name, status: "PENDING", message: "未开始" };
+      var st = s.status;
+      if (st === "OK" || st === "SKIP") doneCount++;
+      var cls = st === "RUNNING" ? " step--active" : (st === "FAIL" ? " step--fail" : (st === "SKIP" ? " step--skip" : ""));
+      var badgeHtml = '<span class="badge ' + BADGE[st] + '">' + BADGE_LABEL[st] + "</span>";
+      var msg = s.message ? esc(s.message) : "—";
+      var sec = (s.elapsed_sec !== null && s.elapsed_sec !== undefined) ? s.elapsed_sec.toFixed(1) + "s" : "—";
+      html += '<div class="step' + cls + '">' +
+                '<span class="step__idx">' + String(i + 1).padStart(2, "0") + "</span>" +
+                '<span class="step__name">' + esc(name) + badgeHtml +
+                  '<span class="step__desc">' + esc(STEP_DESC[i]) + "</span></span>" +
+                '<span class="step__meta"><span class="step__time">' + sec + "</span>" +
+                  '<span class="step__msg">' + msg + "</span></span>" +
+              "</div>";
+    });
+    el("stepList").innerHTML = isIdle ? "" : html;
+
+    if (!isIdle) {
+      var pct = Math.round(doneCount / STEP_NAMES.length * 100);
+      el("progressText").textContent = "整体进度 " + doneCount + " / " + STEP_NAMES.length;
+      el("progressPct").textContent = pct + "%";
+      el("progressBar").setAttribute("aria-valuenow", String(doneCount));
+      var fill = el("progressFill");
+      fill.style.width = pct + "%";
+      fill.className = "progress__bar" + (overall === "FAILED" ? " progress__bar--fail" : (overall === "SUCCESS" ? " progress__bar--done" : ""));
+    }
+
+    /* 失败原文：gate_failure 与 data_missing 都填 error.message，但前者才是程序故障色 */
+    var errBox = el("runError");
+    if (overall === "FAILED") {
+      errBox.hidden = false;
+      var e = data.error || {};
+      el("runErrorTitle").textContent = "失败于「" + (e.stage || "—") + "」（exit_code=" + data.exit_code + "）";
+      el("runErrorText").textContent = "code = " + (e.code || "—") + "\nmessage = " + (e.message || "—");
+    } else {
+      errBox.hidden = true;
+    }
+
+    var inDlg = el("launchInDlg"), viewBtn = el("viewResultBtn");
+    inDlg.hidden = (state !== "idle");
+    viewBtn.hidden = (state !== "done");
+    launchBtn.disabled = (overall === "RUNNING");
+  }
+
+  /* 点击后 1 秒内出弹窗并立即可见「采集行情 RUNNING」骨架：先 showModal，再 render */
+  window.openRun = function (state) {
+    if (!dlg.open) dlg.showModal();
+    render(state);
+    if (state === "running" || state === "stalled") {
+      el("runLoading").hidden = false;
+      pollTimer = window.setTimeout(function () { el("runLoading").hidden = true; }, 800);
+    }
+    var focusTarget = el("viewResultBtn");
+    if (focusTarget.hidden) focusTarget = el("launchInDlg");
+    if (focusTarget.hidden) focusTarget = dlg.querySelector(".modal__close");
+    if (focusTarget) focusTarget.focus();
+  };
+  window.closeRun = function () {
+    if (pollTimer) { window.clearTimeout(pollTimer); pollTimer = null; }
+    if (dlg.open) dlg.close();
+    launchBtn.disabled = false;
+  };
+  window.startRun = function () {
+    /* 原型演示：read run_progress.json 的第一版 RUNNING，不做真实请求 */
+    window.openRun("running");
+  };
+  window.showResult = function () {
+    var p = new URLSearchParams(location.search);
+    if (p.get("phase") === "done") applyPhase("done");
+  };
+
+  function applyPhase(phase) {
+    var pending = el("resultPending"), body = el("resultBody"), flag = el("resultFlag");
+    if (phase === "done") {
+      pending.hidden = true; body.hidden = false;
+      flag.textContent = "已运行 · 数据未接入";
+      flag.className = "badge badge--lite";
+    } else {
+      pending.hidden = false; body.hidden = true;
+      flag.textContent = "复盘尚未完成 · 完成后显示";
+      flag.className = "badge badge--idle";
+    }
+  }
+
+  dlg.addEventListener("close", function () {
+    if (pollTimer) { window.clearTimeout(pollTimer); pollTimer = null; }
+    launchBtn.disabled = false;
+  });
+  var p = new URLSearchParams(location.search);
+  var state = p.get("state");
+  if (state && ["idle", "running", "stalled", "data_missing", "failed", "done"].indexOf(state) >= 0) {
+    window.openRun(state);
+  }
+  applyPhase(p.get("phase"));
+})();
+</script>
+</body>
+</html>
