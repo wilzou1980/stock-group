@@ -40,6 +40,10 @@ pytest-cache-files-*/
 # 不并入本仓库，否则会变成嵌套 git 仓库
 output/
 
+# 截图脚本的临时目录（shoot_screenshots.sh 生成 HTML 站点与 Edge profile）
+.design-tmp-shot/
+.design-tmp/
+
 # 系统垃圾
 .DS_Store
 Thumbs.db
