@@ -15,7 +15,7 @@
 | `research.md` | 约 460 行 | 研究决策 R-01~R-16（每条 Decision / Rationale / Alternatives） |
 | `data-model.md` | 约 600 行 | 七张业务表 DDL、迁移脚本、容量与迁移边界 |
 | `quickstart.md` | 约 545 行 | 从零到跑通的操作手册 + 故障表 |
-| `contracts/cli-contracts.md` | 798 行 | 12 条命令的入参、期望输出、退出码；附录 D 为 `--json` 字段契约 |
+| `contracts/cli-contracts.md` | 1132 行（2026-12-08 W64 后） | 12 条命令的入参、期望输出、退出码；附录 D 为 `--json` 字段契约。**命令 9 `run` 含 7 阶段编排与 §9.1 进度文件契约**；命令 7/8 另有 §7.1/§8.1 落地方案摘要 |
 | `contracts/csv-contracts.md` | 约 200 行 | CSV 数据集契约、BOM、混源与口径陷阱 |
 | `contracts/trader-contracts.md` | 约 600 行 | 交易员基类接口、插件边界、三个策略参数 |
 | `contracts/coding-standard-compliance.md` | 约 440 行 | v1.1 编码规范逐条映射、D-07/D-08/D-09 自检 |
@@ -112,6 +112,26 @@ Q-01 `.specify` 已补齐、Q-02 技术栈、Q-03 代码目录与 git 归属、Q
 > **本轮只补到「取价链路」，没补到「写入链路」**：`Holding.neckline_cents` 与 `holding.neckline_cents` 已就位，`rules.neckline_cents()` 现在读的是真字段；但**全仓没有任何持仓读写代码**——`grep "FROM holding"` 0 条、`INSERT INTO holding` 0 条（`bar`/`account`/`trade`/`ratchet` 都有 SQL，唯 `holding`/`stopcount`/`caliber` 无），也就是说**目前还没有一段代码把 `Candidate.structure_cents` 写进 `holding.neckline_cents`**。要让颈线真正参与甲判定，还必须在实现持仓落库时把这一列一起写进去；本方案不把没写的事说成已写。
 
 **005 不是幂等脚本**：001~004 都用 `CREATE TABLE IF NOT EXISTS` / `INSERT OR IGNORE`，重跑无害；`ALTER TABLE ADD COLUMN` 在 SQLite 没有 `IF NOT EXISTS` 语法，重跑必报 `duplicate column name`。它靠**现有执行器**保证只跑一次——`stockgroup/data/db.py:227` 起按文件名排序遍历、`:233-237` 先查 `schema_version` 有无该 `version`，有则 `continue` 跳过整个文件。执行逻辑一行未改。
+
+### 12-08 订正（W64：`run` 纳入 collect + 新增进度接口）
+
+2026-12-08 用户拍板 UI 首页「启动复盘」按钮「从数据采集开始一次跑完」，宪章升 v1.2（`.specify/memory/constitution.md:70`）。动的是 `contracts/cli-contracts.md` 的**命令 9 `run`**，其余 11 条命令一行未动：
+
+| 项 | 改前 | 改后 |
+|---|---|---|
+| `run` 阶段编排 | `lock → check → ingest → builder校验 → screen → trader×3 → gates → report → mail → skip flag`（**无 collect**，实际是 9 个动作挤在一行） | **7 个具名阶段**：`采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件`，`ingest` 段删除（理由见正文「`ingest` 阶段已从 `run` 中删除」四条） |
+| 进度接口 | 无（stdout 打 `[run] check OK …`，UI 拿不到结构化进度） | `data/outputs/<YYYYMMDD>/run_progress.json`，字段/枚举/原子写/UI 读取规则全在 §9.1；UI **只读此文件**，不得读 SQLite 判进度 |
+| `--json` 命令 9 字段 | 4 个字段，`stages[].status` 取 `OK/FAIL/SKIP` | 增 `stages[].name`（逐字取 7 个阶段名）、`progress_json`；`status` 枚举与进度文件统一（新增 `PENDING`/`RUNNING` 只在进度文件出现） |
+| `screen` / `report` | 只有行为与期望输出，无落地方案 | 新增 §7.1 / §8.1：实现入口、引用的既有分档口径、输出文件、预计拆几个文件 |
+
+> **本表只记「改了哪些契约」，不代表已实现**：`stockgroup/pipeline/`、`stockgroup/report/`、`stockgroup/screener/` 三目录实测各只有 1 个 `.gitkeep`、0 行 `.py`；`cmd_run`/`cmd_screen`/`cmd_report` 三处仍是 `raise NotImplementedError`（`commands.py:390`/`:362`/`:376`）。`stockgroup/` 全仓 `grep -rn "raise NotImplementedError" --include=*.py` 命中 **10** 处（含 `traders/base.py:165` 的抽象方法本身）。
+
+**W64 发现的两处契约矛盾（都已写进正文，不含糊）**：
+
+1. **`collect` 已直连灌库，`run` 里再留 `ingest` 就是重复灌库**。处置：删 `ingest` 阶段，`ingest` 命令本身保留作出独立运维入口。
+2. **派工单未提、我实测发现**：`collect` 落盘到本仓库 `data/collect/`（`config.py:64`），而 `check` 校验的是外部 `trade_data/` + `data_hub/`（`config.py:54`/`:57`）——两者不是同一份数据。故「启动复盘」按钮覆盖的是**行情层采集 + 全部计算与产出**，**不含派生层（`data_hub`）构建**；派生层未就绪时 `run` 在阶段 2 以 `3` 退出，UI 须显示「派生层未就绪」而非「程序故障」。
+
+**仍待经理确认三条**（未编号，编号由经理分配，我不自行开号）：①「从数据采集开始」是否应含派生层构建；②`run` 是否把 `check` 指向本仓库 `data/collect/`；③按钮触发的 `run`（无 `--send-mail`）跑完后是否写 skip flag（现语义会写，再点即被跳过）。
 
 
 ## 五、方案自检命令

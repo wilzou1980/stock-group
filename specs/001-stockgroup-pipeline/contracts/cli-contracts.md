@@ -249,6 +249,43 @@ python -m stockgroup screen <YYYY-MM-DD> [--json] [--detail-csv PATH]
 
 **口径说明（必须打印，不许省）**：主口径 = Wind20 为主 + 东财 20 日兜底 + 停牌 none；对照 = 全东财 20 日。**两套结果不许混用**，跨口径比较必须标「不可比」。
 
+### 7.1 `screen` 落地方案摘要（W64）
+
+> 现状：`stockgroup/screener/` 下只有 `.gitkeep`（实测 `find stockgroup/screener -type f` → 1 个文件、0 行 `.py`），`cmd_screen` 是 `raise NotImplementedError`（`commands.py:362`）。
+
+**实现入口**：`stockgroup/screener/tier.py` 的 `screen(as_of: date, data: DataPort) -> ScreenResult`。`cli/commands.py` 的 `cmd_screen` 只做三件事——取数、调 `screen()`、打印/写 CSV，**不含任何判据算式**（与 `report/` 只吃中间结构同一条分层原则，`plan.md:212`）。
+
+**十判据的分档口径引用**：判据本身逐条照 `spec.md` FR-103 ~ FR-117，分档规则照 FR-114/115/116/117：
+
+- A = `fAll and m_pass == 3 and (P1 or P2)`
+- B = `fAll and m_pass >= 2 and pAny`
+- C = `fAll and m_pass >= 2`
+- D = 其余
+
+`fAll` = F1~F4 全过（FR-103~106）；`m_pass` = M1~M3 过几项（FR-107~110）；`pAny` = P1~P3 任一项（FR-111~113）。**这四条是引用，不是我新定的口径**——原文在 `spec.md:258-261`。
+
+**M1 的三支判定口径引用 Q-05 决议**（`plan.md:335`）：Wind 主 + 东财 20 日兜底 + 停牌 `none`，不加 Wind 当日/5 日列；`caliber` 表基线写 `m1_20d_source = wind_primary_east_fallback`。`m1_mode` 三段（`full`/`lite`/`none`）的计数必须单独打印（本文 `:245`），**且三段不可拼接比较**（跨段数字含义不同，见 `spec.md` NFR 与 12-03 事故）。
+
+**输出落三个文件**：
+
+| 文件 | 内容 | 何时写 |
+|---|---|---|
+| `data/outputs/<d>/全量明细_<d>.csv` | 十判据逐只明细（每只一行，含 F1~F4/M1~M3/P1~P3 各列与最终档位） | 恒写（`screen` 的一部分，不是 `report` 的附加物） |
+| `data/outputs/<d>/screen_<d>.json` | 两套口径的 `{"A","B","C","D","sum"}` + `m1_mode` + `pool` | 恒写（`--json` 与它同源，数值必须一致） |
+| `--detail-csv PATH` 指定路径 | 同 `全量明细` 内容的副本 | 仅给了参数时写 |
+
+> **`全量明细_<d>.csv` 归属澄清**：本文命令 8 的 `:260` 把它写进 `report` 的行为里。二者不冲突——**内容由 `screen` 生成并落盘，`report` 只做自证（字节数/行数/md5）不复写**。理由：明细是十判据的产物，`report/` 若自己算一遍就是第二份实现（`plan.md:212` 的禁 import `csv` 硬规则也是这么来的）。`report` 的 `--detail-csv` 语义与本文 `:950` 的 `detail_csv` 字段保持一致。
+
+**预计拆 3 个文件**：
+
+| 文件 | 职责 | 不许做什么 |
+|---|---|---|
+| `screener/tier.py` | 十判据逐项判定 + 分档 + 两套口径编排（主 / `tier_east`） | 不读 CSV、不写文件（只吃 `DataPort`） |
+| `screener/fundamental.py` | F1~F4 四项，含 F2 的 `deduct_q`/`deduct_qoq` 取自 `data_hub/财务/derived`（**不在 `indicators` 的 33 列里**，见 `csv-contracts.md:78` 与 `:87`） | 不判定资金面与技术面 |
+| `screener/money_tech.py` | M1~M3（含 `m1_mode` 三支）+ P1~P3 + 涨跌停判定（`Decimal` + `ROUND_HALF_UP`，FR-119） | 不做分档 |
+
+> 拆三个而非一锅的原因：F2 的取数路由（derived 而非 indicators）与 M1 的三支降级是**两个独立易错点**，各自有独立的黄金测试值；混在一个文件里，12-03 那类「口径换血」错误排查时无法一眼定位是基本面错还是资金面错。文件数从 1 变 3 是本次预估，**若实现时发现 `tier.py` 超过 Q-23 的 600 行上限，须先回来改本节再拆**。
+
 ---
 
 ## 命令 8. `report` — 生成四份产物
@@ -279,6 +316,33 @@ python -m stockgroup report <YYYY-MM-DD> [--send-mail]
 
 **`--send-mail`**：发信并写 `mail.log`。**发信前必须确认简报已定稿**（`一封定稿` 红线）；发信后在 `mail.log` 记 `时间 / 简报 md5 / html 字节数 / 状态`。
 
+### 8.1 `report` 落地方案摘要（W64）
+
+> 现状：`stockgroup/report/` 下只有 `templates/.gitkeep`（实测 1 个文件、0 行 `.py`），`cmd_report` 是 `raise NotImplementedError`（`commands.py:376`）。
+
+**四份产物、落哪个目录、文件名规则**（目录恒 `data/outputs/<d>/`，`<d>` 为**紧凑** `YYYYMMDD`，与 `data-model.md:15` 一致）：
+
+| # | 产物 | 文件名规则 | 结构契约出处 |
+|---|---|---|---|
+| 1 | 复盘简报 md | `复盘简报_<YYYYMMDD>.md` | `csv-contracts.md:188`（十节标题逐字） |
+| 2 | 微信 txt 终稿 | `微信待推送_复盘_<YYYYMMDD>.txt` | `csv-contracts.md:189`（三交易员每人四项，九类禁写） |
+| 3 | 邮件 html | `邮件_<YYYYMMDD>.html` | `csv-contracts.md:190` |
+| 4 | 全量明细 csv | `全量明细_<YYYYMMDD>.csv` | `csv-contracts.md:191`；**内容由 `screen` 产出，见 §7.1** |
+
+**文件名里的日期为什么用紧凑格式**：`data-model.md:15` 的目录树与 `csv-contracts.md:193` 引用的实测文件名 `复盘简报_最新.md` 同属一套既有约定（`data/outputs/20261204/复盘简报_20261204.md`）。改成长横线就是与既有产物不同名，`_latest` 镜像与 md5 自证全部对不上。
+
+**`report` 不允许自己算数**：`plan.md:212` 硬规则——`grep -n "import sqlite3\|import csv" stockgroup/report/` 必须为空。四份产物要的数全部由上游（`screen`/`traders`/`account`）算好放进 `report/model.py` 的中间结构，模板只渲染（`plan.md:197`）。
+
+**预计拆 4 个文件 + 1 个模板目录**（沿用 `plan.md:162-167` 已规划的分工，不新增结构）：
+
+| 文件 | 职责 |
+|---|---|
+| `report/model.py` | 中间结构：报告要的每个数先算在这里，全部整数分/明确类型 |
+| `report/brief.py` | 简报 md 十节渲染 |
+| `report/wechat.py` | 微信 txt 终稿（字段白名单 = Q-07 代码化：只三交易员四人四项，多一个字算违约） |
+| `report/mail.py` | 邮件 html 生成 + `mail.log` |
+| `report/templates/` | 只渲染，不含算式、不含常量 |
+
 ---
 
 ## 命令 9. `run` — 跑完一整天
@@ -287,34 +351,302 @@ python -m stockgroup report <YYYY-MM-DD> [--send-mail]
 python -m stockgroup run <YYYY-MM-DD> [--send-mail] [--force]
 ```
 
-**阶段编排**：
+> **2026-12-08（W64）本节重写**：原编排里没有 `collect`（实测 `awk 'NR>=284 && NR<=320' contracts/cli-contracts.md | grep -c collect` 改前 = `0`），而用户 2026-12-08 拍板 UI 首页「启动复盘」按钮要「从数据采集开始一次跑完」（宪章 v1.2 第 1 条第 2 款，`.specify/memory/constitution.md:70`）。故本节把 `collect` 编入 `run`，并新增**进度文件契约**（§9.1，UI 唯一进度来源）。
+
+**阶段编排（新，2026-12-08）**：
+
 ```
-lock → check → ingest → builder校验 → screen ┐
-                                    → trader(rightlong) ┐
-                                    → trader(leftlong)  ├→ gates → report → mail → skip flag
-                                    → trader(right)     ┘
+lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
+     → 交易员决策(traders ×3 并行) → 全轮校验(gates) → 报告(report)
+     → 邮件(mail，仅 --send-mail) → skip flag
 ```
 
-**行为要点**：
-- **先取 `data/outputs/<d>/.lock`**（`O_CREAT|O_EXCL`），已存在则拒绝并报持锁 PID/时间。
+**7 个阶段逐项（阶段名逐字照抄，UI 进度条直接用它当步骤名）**：
+
+| # | 阶段名 | 对应能力 | 成功判据 | 失败退出码 |
+|---|---|---|---|---|
+| 0 | （不是阶段）取锁 | `data/outputs/<d>/.lock`，`O_CREAT\|O_EXCL` | 取到锁 | 取不到 → `2`（见下「取锁失败」） |
+| 1 | **采集行情** | 等价命令 12 `collect`（`fetch.collect_all` + `store.ingest_since`） | `fail == 0` 且落盘只数 = 池内只数；`bar` 有该日行 | `1` 参数错 / `2` 抓取有失败 / `3` 源不可用 |
+| 2 | **数据门禁** | 等价命令 5 `check`（含原「builder 校验」的 `FAIL == 0` 断言，FR-127） | `FAIL == 0` 且 `mismatch == 0` | `2` 门禁失败 / `3` 数据集缺当日份 |
+| 3 | **选股** | 等价命令 7 `screen`（主口径 + `tier_east` 两套） | 两套口径 `A+B+C+D == 可交易池` | `2` 分档不闭合 |
+| 4 | **交易员决策** | 等价命令 6 `trader` ×3（`rightlong`/`leftlong`/`right`，并行） | 三份 `trader_<id>_<d>.json` 全部产出且四等式平 | `2` 四等式不平 |
+| 5 | **全轮校验** | `pipeline/gates.py`：四式、漏斗闭合、止损计数、禁买期、附件指纹 | 六项全过（FR-155） | `2` 任一不过 |
+| 6 | **报告** | 等价命令 8 `report`（不含发信） | 四份产物齐全且 `self-check` 三项 `OK` | `2` self-check 不过 |
+| 7 | **邮件** | 命令 8 的 `--send-mail` 段 | 实发成功且 `mail.log` 有记录 | `2` 未实发 |
+| — | （不是阶段）写 skip flag | `data/tmp/skip_daily_<d>.flag` | — | 写失败不改退出码，只记 stderr |
+
+> **阶段 7「邮件」在没给 `--send-mail` 时记为 `SKIP`**，不是失败。UI 上这一步显示为灰色「已跳过（未要求发信）」。
+
+**`ingest` 阶段已从 `run` 中删除 —— 明确结论与理由**：
+
+原编排有 `ingest`，新编排**没有**，且这不是漏写：
+
+1. `collect` 契约（命令 12 行为第 6 条，本文 `:412`）自己写死了「直连 SQLite 把刚落的盘灌进 `bar` 表，**不需要再跑第二段 `ingest`**」；实测实现同此——`commands.py` 的 `cmd_collect` 在 `_source_root(out_dir)` 上下文里调 `store.ingest_since(conn, stat.first_day)`（`stockgroup/cli/commands.py:466-467`）。所以 `collect` 成功即 `bar` 已就绪。
+2. **保留 `ingest` 会重复灌库**：同一天全池 4,617 文件两遍 UPSERT，按库内实测口径一遍 82.67 s（`ingest`）/ 914.58 s 级（`collect` 含抓数），重复段白占 25 分钟预算的 5% 以上，且 `rows_inserted` 两次都非 0，幂等断言（B-03）失去判别力。
+3. **两段灌库之间出错会造混合态**：`collect` 灌的是 `data/collect/`，`ingest` 灌的是 `trade_data/`（两个不同源根，见下一条），两段都写 `bar` 会让「哪只票的行来自哪个源」无法定位——这正是 12-03 两层混写事故的同类风险。
+4. **`ingest` 命令本身保留，不删**：`ingest --all`（全量历史回灌）与补灌仍是独立运维入口，只是不进 `run`。
+
+**第二个矛盾（本派工单未提，我实测发现）—— 必须写清，不许含糊**：
+
+`collect` 的落盘根与 `check` 的校验对象**不是同一份数据**：
+
+| 环节 | 数据根 | 证据 |
+|---|---|---|
+| `collect` 落盘 | 本仓库 `data/collect/`（`--out` 缺省值） | `stockgroup/config.py:64` `COLLECT_OUT_DIR: Path = DATA_DIR / "collect"` |
+| `collect` 灌库时的源根 | 同上（临时改写常量） | `commands.py:466` `with _source_root(out_dir):`；`:552` 起 `_source_root` 说明「临时把 K 线源目录指向 root」 |
+| `check` 校验对象 | 外部 `D:\AI文档\BOT\groups\股票投资组\` 下的 `trade_data/` 与 `data_hub/` | `stockgroup/config.py:54` `TRADE_DATA_DIR`、`:57` `DATA_HUB_DIR`；`stockgroup/data/csvio.py:83` `return config.TRADE_DATA_DIR / kind` |
+
+**结论（写进编排，不含糊）**：`run` 的 **`bar` 由阶段 1「采集行情」产出**，`run` 的 **`check` 校验的是外部派生层（`trade_data/` + `data_hub/`），不校验阶段 1 刚采的那份**。因此：
+
+- 「启动复盘」按钮覆盖的是**行情层采集 + 全部计算与产出**，**不包含派生层（`data_hub` 十类数据集）的构建**——派生层归数据整理员产出，本程序对 `D:\AI文档\BOT` 一个字节都不写（宪章与 P-01）。
+- 若某日 `data_hub` 当日份未由数据整理员产出，`run` 会在阶段 2 以 `3` 退出，`run_progress.json` 的 `error.code` 记 `data_missing`。UI 此时应显示「派生层未就绪，请先让数据整理员出数」，**不得**把它显示成程序故障。
+
+**待经理确认（未编号，编号由经理统一分配；我不自行开号）**：
+
+1. **「从数据采集开始」是否应含派生层**：现结论是「不含，派生层仍靠外部产出」。若要求真一键到底，则必须新增派生层构建能力（`data_hub` 十类数据集的程序化生成），那是全新功能面、远超本契约范围，须用户单独拍板。
+2. **是否要 `run` 把 `check` 指向本仓库 `data/collect/`**：技术上可行（`_source_root()` 已是现成机制），但会让「并行期以旧产出为准」（P-03，7 天并行）失效，且在派生层仍是外部产出的前提下毫无意义——因为 `check` 验的是派生层不是行情层。我按「不指向」写，若要改须重新拍板。
+3. **按钮触发的 `run` 没有 `--send-mail`，会写 skip flag 吗**：原语义是「全部完成 **且** 邮件实发（若 `--send-mail`）才写」，即未给 `--send-mail` 时只看「全部完成」。按此，按钮跑过一次后当日再点会被跳过标记挡住，UI 需显示「当日已完成」而不是「什么都没发生」。是否要按钮触发的 run 不写 flag，请经理定。
+
+**取锁失败（`lock`）的处置 —— 与进度文件强相关，缺一即错**：
+
+- 取锁失败时**一个字节都不写**：不写 `run_progress.json`、不写 `FAILED.json`。理由：进度文件是**当日唯一**的进度视图，第二个进程若在取锁前先写一版 `RUNNING`，会把正在跑的那份覆盖成「刚启动、零阶段」，UI 上表现为进度条突然归零——比不显示更坏。
+- 只在 stderr 打持锁 PID 与取锁时间，退出码 `2`。
+- 进度一律以**持锁进程**写的那份为准；UI 判「是否正在运行」用 `.lock` 存在 + 进度文件 `overall_status == "RUNNING"` **两个条件同时成立**，缺一个都不算在跑。
+
+**行为要点（原有四条语义一字不动，只补第 1 条的目录前置）**：
+- **先取 `data/outputs/<d>/.lock`**（`O_CREAT|O_EXCL`），已存在则拒绝并报持锁 PID/时间。取锁前须 `mkdir(parents=True, exist_ok=True)` 建出 `data/outputs/<d>/`——否则首个 run 会因目录不存在而取不到锁。
 - 任一阶段 `GateFailure` → 立即停，写 `FAILED.json`，**下游一个都不跑**。
 - `--force` 只跳过 `skip_daily_<d>.flag` 检查，**不跳过任何门禁**。
 - 全部完成且邮件实发（若 `--send-mail`）才写 `tmp/skip_daily_<d>.flag`。
 
+### 9.1 进度文件契约（UI 唯一进度来源）
+
+**落点**：`data/outputs/<YYYYMMDD>/run_progress.json`（`<YYYYMMDD>` 为**紧凑**格式，与 `data-model.md:15` 的 `└── 20261204/` 一致，**不是** `2026-12-04`）。
+
+**为什么是文件而不是 stdout 或接口**：CLI 是单进程、无服务、无端口（`plan.md:46`），stdout 打到管道里 UI 读不到；SQLite 里没有「进度」这种事实（`bar` 行数既不反映阶段也不反映完成度）。一个 JSON 文件是唯一同时满足「CLI 能写、UI 能读、零第三方依赖、可跨进程」的载体。
+
+**三条硬规则**：
+
+1. **UI 只读 `run_progress.json`，不得直接读 SQLite 判断进度**。理由不只是「库里没有进度」——UI 直连库会与 CLI 的写事务互斥（`data/db.py` 统一 `BEGIN IMMEDIATE` + `timeout 5000`），UI 若高频查询会拖慢灌库段甚至撞 `database is locked`。
+2. **文件不存在 = 「未运行」**。UI 不得显示为失败、不得凭 SQLite 状态猜测。
+3. **原子替换**：写同目录 `run_progress.json.tmp` 全文后 `os.replace()` 覆盖。UTF-8 **无 BOM**，`json.dumps(..., ensure_ascii=False, indent=2)`（这是人读文件、不是管道，可以 pretty print；与附录 D.1「一行 JSON、不 pretty」是**两回事**，D.1 只管 `--json` 的 stdout）。
+
+**字段（下表为必备全集，多给字段不算违约，少一个即违约）**：
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `as_of` | string | 跑批日，`YYYY-MM-DD` |
+| `tz` | string | 恒 `"UTC"`。显式写出来，避免「这到底是本地时间还是 UTC」的猜测 |
+| `pid` | int | 写这份文件的进程 PID；配合 `.lock` 判活 |
+| `started_at` | string | 本次 run 开始时刻，UTC TEXT `YYYY-MM-DD HH:MM:SS`（规范 1.6 时间口径） |
+| `updated_at` | string | 本次写入时刻，同上格式。**每阶段开始时与结束时各更新一次**，其余时刻不变 |
+| `finished_at` | string\|null | 全部阶段结束时刻；未结束为 `null` |
+| `current_stage` | string\|null | 当正在跑的阶段名（必须是上表 7 个阶段名之一）；未开始或已结束为 `null` |
+| `overall_status` | string | 枚举 `NOT_STARTED`/`RUNNING`/`SUCCESS`/`FAILED`，取值见下 |
+| `exit_code` | int\|null | 已结束填真实退出码；运行中为 `null` |
+| `error` | object\|null | 失败时 `{"stage": "数据门禁", "code": "gate_failure", "message": "FAIL=3 mismatch=0"}`；否则 `null` |
+| `stages` | array | **开跑前一次性预置 7 项，全部 `PENDING`**（UI 才能算百分比分母），逐项推进 |
+| `stages[].name` | string | 阶段名，逐字取 7 个之中 |
+| `stages[].status` | string | 枚举 `PENDING`/`RUNNING`/`OK`/`FAIL`/`SKIP` |
+| `stages[].started_at` | string\|null | 该阶段开始时刻，UTC TEXT；未开始 `null` |
+| `stages[].finished_at` | string\|null | 该阶段结束时刻；未结束 `null` |
+| `stages[].elapsed_sec` | float\|null | 该阶段耗时，1 位小数；未结束 `null` |
+| `stages[].message` | string | 该阶段结果摘要。`OK` 填关键计数（如 `stocks=4606 fail=0`），`FAIL` 填失败原因，`SKIP` 填跳过理由，`PENDING`/`RUNNING` 填当前动作（如 `抓全池日K 4606 只`） |
+
+**状态枚举为什么用英文大写、为什么复用 `OK`/`FAIL`/`SKIP`**：本文附录 D.5 命令 9 的 `stages[].status` 早已定为 `"OK"/"FAIL"/"SKIP"`（本文 `:701`），换成中文就是**同一件事两套词汇**，UI 与后端各写一套必然对不上。故沿用三个已有值，只**新增** `PENDING`、`RUNNING` 两个。三个旧值语义不变。
+
+**`overall_status` 判定（一一对应，不许自造组合）**：
+
+| 值 | 何时写 | UI 表现 |
+|---|---|---|
+| `NOT_STARTED` | **不写**（文件不存在即此态） | 「未运行」 |
+| `RUNNING` | 取锁成功后**立刻**写第一版（此时 `current_stage="采集行情"`、该项 `RUNNING`、其余 `PENDING`） | 进度条 + 当前阶段名 + 该阶段 `message` |
+| `SUCCESS` | 全部阶段 `OK` 或 `SKIP`，写 `finished_at`/`exit_code=0` | 「已完成 hh:mm:ss」 |
+| `FAILED` | 任一阶段 `FAIL`，写 `finished_at`/`exit_code`/`error` | 「失败于「数据门禁」：FAIL=3」+ 重试按钮 |
+
+**第一版必须写在 `collect` 之前**：`collect` 一段实测 514 s ~ 914.58 s（本文 `:434`、`:507`），占 25 分钟窗口的一半以上。若等 `collect` 跑完才第一次写进度，UI 会在这 8~15 分钟里一直显示「未运行」，用户会以为按钮没生效、然后反复点。
+
+**UI 侧的读取规则（写进契约，让 UI 与后端只有一套判据）**：
+
+- 轮询间隔 **1 秒**；只读，不写、不删、不改。
+- 「疑似中断」：`overall_status == "RUNNING"` 且 `updated_at` 距今 **> 1800 秒**（30 分钟，大于 25 分钟窗口）→ UI 显示「疑似中断（超 30 分钟无更新）」。此时**不得**把文件改成 `FAILED`、不得删 `.lock`、不得自动重跑，只提示用户去看终端。
+- `finished_at` 与 `exit_code` 只信文件，不自行推算。
+
+**完整样例（真实结构，无省略）**：
+
+```json
+{
+  "as_of": "2026-12-04",
+  "tz": "UTC",
+  "pid": 12345,
+  "started_at": "2026-12-04 11:30:00",
+  "updated_at": "2026-12-04 11:47:12",
+  "finished_at": "2026-12-04 11:47:12",
+  "current_stage": null,
+  "overall_status": "SUCCESS",
+  "exit_code": 0,
+  "error": null,
+  "stages": [
+    {
+      "name": "采集行情",
+      "status": "OK",
+      "started_at": "2026-12-04 11:30:00",
+      "finished_at": "2026-12-04 11:45:15",
+      "elapsed_sec": 914.6,
+      "message": "stocks=4606 etf=5 index=6 fail=0 rows=2906532"
+    },
+    {
+      "name": "数据门禁",
+      "status": "OK",
+      "started_at": "2026-12-04 11:45:15",
+      "finished_at": "2026-12-04 11:45:38",
+      "elapsed_sec": 23.1,
+      "message": "rows=4606 mismatch=0 gaps=6 FAIL=0"
+    },
+    {
+      "name": "选股",
+      "status": "OK",
+      "started_at": "2026-12-04 11:45:38",
+      "finished_at": "2026-12-04 11:46:20",
+      "elapsed_sec": 42.4,
+      "message": "main A=8 B=39 C=40 D=4336 sum=4423 OK; east A=1 B=2 C=3 D=4417 sum=4423 OK"
+    },
+    {
+      "name": "交易员决策",
+      "status": "OK",
+      "started_at": "2026-12-04 11:46:20",
+      "finished_at": "2026-12-04 11:46:52",
+      "elapsed_sec": 32.0,
+      "message": "rightlong leftlong right all balanced"
+    },
+    {
+      "name": "全轮校验",
+      "status": "OK",
+      "started_at": "2026-12-04 11:46:52",
+      "finished_at": "2026-12-04 11:46:55",
+      "elapsed_sec": 3.2,
+      "message": "4 equations balanced, funnel closed"
+    },
+    {
+      "name": "报告",
+      "status": "OK",
+      "started_at": "2026-12-04 11:46:55",
+      "finished_at": "2026-12-04 11:47:03",
+      "elapsed_sec": 8.4,
+      "message": "4 files, self-check team-balance=OK funnel=OK copies-md5=OK"
+    },
+    {
+      "name": "邮件",
+      "status": "SKIP",
+      "started_at": null,
+      "finished_at": null,
+      "elapsed_sec": null,
+      "message": "未给 --send-mail，跳过发信"
+    }
+  ]
+}
+```
+
+**失败样例（`数据门禁` 挂在 stage 2，下游三项记 `PENDING` 而非 `SKIP`）**：
+
+```json
+{
+  "as_of": "2026-12-04",
+  "tz": "UTC",
+  "pid": 12345,
+  "started_at": "2026-12-04 11:30:00",
+  "updated_at": "2026-12-04 11:45:40",
+  "finished_at": "2026-12-04 11:45:40",
+  "current_stage": null,
+  "overall_status": "FAILED",
+  "exit_code": 2,
+  "error": {
+    "stage": "数据门禁",
+    "code": "gate_failure",
+    "message": "FAIL=3 mismatch=0"
+  },
+  "stages": [
+    {
+      "name": "采集行情",
+      "status": "OK",
+      "started_at": "2026-12-04 11:30:00",
+      "finished_at": "2026-12-04 11:45:15",
+      "elapsed_sec": 914.6,
+      "message": "stocks=4606 etf=5 index=6 fail=0 rows=2906532"
+    },
+    {
+      "name": "数据门禁",
+      "status": "FAIL",
+      "started_at": "2026-12-04 11:45:15",
+      "finished_at": "2026-12-04 11:45:40",
+      "elapsed_sec": 24.8,
+      "message": "FAIL=3 mismatch=0（下游未跑）"
+    },
+    {
+      "name": "选股",
+      "status": "PENDING",
+      "started_at": null,
+      "finished_at": null,
+      "elapsed_sec": null,
+      "message": "未开始（上游失败，不跑）"
+    },
+    {
+      "name": "交易员决策",
+      "status": "PENDING",
+      "started_at": null,
+      "finished_at": null,
+      "elapsed_sec": null,
+      "message": "未开始（上游失败，不跑）"
+    },
+    {
+      "name": "全轮校验",
+      "status": "PENDING",
+      "started_at": null,
+      "finished_at": null,
+      "elapsed_sec": null,
+      "message": "未开始（上游失败，不跑）"
+    },
+    {
+      "name": "报告",
+      "status": "PENDING",
+      "started_at": null,
+      "finished_at": null,
+      "elapsed_sec": null,
+      "message": "未开始（上游失败，不跑）"
+    },
+    {
+      "name": "邮件",
+      "status": "PENDING",
+      "started_at": null,
+      "finished_at": null,
+      "elapsed_sec": null,
+      "message": "未开始（上游失败，不跑）"
+    }
+  ]
+}
+```
+
+> **下游为什么记 `PENDING` 而不是 `SKIP`**：`SKIP` 在本契约里只有一个含义——「这一步按参数要求本就不该跑」（如未给 `--send-mail` 的邮件段）。上游失败导致下游不跑不是「本就不该跑」，用 `SKIP` 会让 UI 显示成「正常跳过」，掩盖了失败。**这条不许为了让 UI 好看而改。**
+
+**退出码**：`run` 不新造退出码，一律透传失败阶段的码（`1`/`2`/`3`，语义见附录 B）。全部成功为 `0`。
+
 **期望输出**：
 ```
 [run] 2026-12-04 lock acquired pid=12345
-[run] check    OK  mismatch=0 FAIL=0
-[run] ingest   OK  rows=4606 new
-[run] screen   OK  A=8 B=39 C=40 D=4336
-[run] traders  OK  rightlong leftlong right
-[run] gates     OK  4 equations balanced, funnel closed
-[run] report   OK  4 files
-[run] mail      OK  logged
+[run] 采集行情     OK  stocks=4606 etf=5 index=6 fail=0
+[run] 数据门禁     OK  mismatch=0 FAIL=0
+[run] 选股         OK  main A=8 B=39 C=40 D=4336 sum=4423
+[run] 交易员决策   OK  rightlong leftlong right
+[run] 全轮校验     OK  4 equations balanced, funnel closed
+[run] 报告         OK  4 files
+[run] 邮件         SKIP（未给 --send-mail）
 [run] skip flag written
-[run] total elapsed 412s
+[run] total elapsed 1032s
 ```
-**验收**：退出码 `0`，`total elapsed < 1500s`（25 分钟，需求 §5.2 窗口）。
+
+**验收**：退出码 `0`，`total elapsed < 1500s`（25 分钟，需求 §5.2 窗口）；`data/outputs/<d>/run_progress.json` 存在且 `overall_status == "SUCCESS"`、`stages` 长度为 `7`、`finished_at` 非 `null`。
+
+> 上面成败两个样例里的 `elapsed_sec`（914.6 / 23.1 / 42.4 / …）**是据实测耗量取值的示意数，不是判据**：`collect` 段取自 W35 全量真跑 914.58 s（本文 `:434`），其余各段**尚无实测**（`screen`/`report`/`gates` 均未实现，见 D.7）。判据只有「`total < 1500s`」一条。
 
 ---
 
@@ -698,9 +1030,11 @@ data/collect/
 | 字段 | 类型 | 含义 |
 |---|---|---|
 | `as_of` | string | 跑批日 |
-| `stages` | array | 每阶段 `{"name","status","elapsed_sec"[,"detail"]}`，`status` 取 `"OK"`/`"FAIL"`/`"SKIP"` |
+| `stages` | array | 每阶段 `{"name","status","elapsed_sec"[,"detail"]}`，`status` 取 `"OK"`/`"FAIL"`/`"SKIP"`（**与 `run_progress.json` 同一套枚举**，见 §9.1；`PENDING`/`RUNNING` 只出现在进度文件里，不会出现在 `--json` 结果里——`--json` 是跑完之后的一次性结果） |
+| `stages[].name` | string | **逐字取 §9.1 的 7 个阶段名**：`采集行情`/`数据门禁`/`选股`/`交易员决策`/`全轮校验`/`报告`/`邮件` |
 | `total_elapsed_sec` | float | 总耗时，判据 `< 1500` |
 | `failed_json` | string\|null | 失败时 `FAILED.json` 路径 |
+| `progress_json` | string | `run_progress.json` 路径（恒非 null，成功后它就在那儿） |
 
 **命令 10 `caliber-diff`**（未实现）
 

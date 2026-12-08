@@ -117,31 +117,46 @@ python -m stockgroup ingest-hub --from 20261106 --to 20261204
 python -m stockgroup run 2026-12-04
 ```
 
-**它会按顺序做**：
+**它会按顺序做**（2026-12-08 W64 重写：7 个具名阶段，与 `contracts/cli-contracts.md` 命令 9 §阶段编排 逐字一致）：
 
-| 阶段 | 动作 | 失败即停 |
-|---|---|---|
-| `preflight` | 查 `tmp\skip_daily_20261204.flag`，存在则跳过 | — |
-| `collect` | 调用 `tools\build_trade_data.py --refresh`（约 155s/16线程） | `last_day != 今日` 或 `fail != 0` |
-| `validate_trade` | 断言 `validate.mismatch == 0` | ≠ 0 停 |
-| `build` | 调用 `data_hub` 构建 | — |
-| `check` | 调 `check_daily.py` | `FAIL != 0` 停 |
-| `trader` | 三位交易员复盘（并行） | 四等式不平停 |
-| `screen` | 十判据筛选 | 分档合计 ≠ 可交易池停 |
-| `verify` | 全轮校验器 | 任一断言不过停 |
-| `report` | 出四份文件 | — |
-| `mail` | 发邮件 + 落 `mail.log` | 未实发停 |
+| # | 阶段名 | 动作 | 失败即停 / 退出码 |
+|---|---|---|---|
+| — | 取锁（不是阶段） | 查 `tmp\skip_daily_20261204.flag`（`--force` 可跳），再取 `data/outputs/20261204/.lock` | 取不到锁 → `2`，且不写进度文件 |
+| 1 | **采集行情** | 等价命令 12 `collect`：抓全池日K + 快照 + 落盘 + 直连灌 `bar` | `fail != 0` → `2`；源不可用 → `3` |
+| 2 | **数据门禁** | 等价命令 5 `check`（含原 `builder` 的 `FAIL == 0` 断言，FR-127） | `FAIL != 0` 或 `mismatch != 0` → `2`；缺当日份 → `3` |
+| 3 | **选股** | 等价命令 7 `screen`：十判据两套口径 | 分档合计 ≠ 可交易池 → `2` |
+| 4 | **交易员决策** | 等价命令 6 `trader` ×3（`rightlong`/`leftlong`/`right` 并行） | 四等式不平 → `2` |
+| 5 | **全轮校验** | `pipeline/gates.py`：四式、漏斗闭合、止损计数、禁买期、附件指纹 | 任一不过 → `2` |
+| 6 | **报告** | 等价命令 8 `report`（不含发信） | `self-check` 不过 → `2` |
+| 7 | **邮件** | 命令 8 的 `--send-mail` 段；未给参数记 `SKIP` 不是失败 | 未实发 → `2` |
+| — | 写 skip flag（不是阶段） | `tmp/skip_daily_20261204.flag` | 写失败只记 stderr，不改退出码 |
+
+> **`ingest` 阶段已从 `run` 中删除**：`collect` 契约自己写死「直连 SQLite 把刚落的盘灌进 `bar` 表，不需要再跑第二段 `ingest`」，实现同此（`commands.py:466-467` 的 `_source_root(out_dir)` + `store.ingest_since`）。保留就是同一天全池两遍 UPSERT，且两段源根不同（`data/collect/` vs `trade_data/`）会造混合态。`ingest` 命令本身保留作独立运维入口。完整四条理由见 `contracts/cli-contracts.md` 命令 9。
+
+> **派生层不在本按钮范围**：`collect` 落盘到本仓库 `data/collect/`（`config.py:64`），而 `check` 校验外部 `trade_data/` + `data_hub/`（`config.py:54`/`:57`）。故「启动复盘」覆盖行情层采集 + 全部计算与产出，**不含 `data_hub` 构建**（归数据整理员）；派生层未就绪时阶段 2 退 `3`。
+
+**进度文件**（UI 唯一进度来源，UI 不得读 SQLite 判进度）：`data/outputs/20261204/run_progress.json`，每阶段开始与结束各原子替换一次；**第一版必须在「采集行情」开跑之前写**（`collect` 一段实测 514~914.58 s，等它跑完才写会让 UI 空白 8~15 分钟）。字段、状态枚举、UI 读取规则见 `contracts/cli-contracts.md` §9.1。
 
 **期望末尾输出**：
 
 ```
-run date=20261204 stages=10 ok=10 fail=0 elapsed=23m41s
+[run] 2026-12-04 lock acquired pid=12345
+[run] 采集行情     OK  stocks=4606 etf=5 index=6 fail=0
+[run] 数据门禁     OK  mismatch=0 FAIL=0
+[run] 选股         OK  main A=8 B=39 C=40 D=4336 sum=4423
+[run] 交易员决策   OK  rightlong leftlong right
+[run] 全轮校验     OK  4 equations balanced, funnel closed
+[run] 报告         OK  4 files
+[run] 邮件         SKIP（未给 --send-mail）
+[run] skip flag written
+[run] total elapsed 1032s
 out: 复盘简报_20261204.md (50844B)
 out: 微信待推送_复盘_20261204.txt
 out: 邮件_20261204.html
 out: 全量明细_20261204.csv
-skip_flag: NOT WRITTEN (mail pending)
 ```
+
+> **原此处最后一行 `skip_flag: NOT WRITTEN (mail pending)` 与契约规则冲突，已删**：契约写「全部完成 **且** 邮件实发（**若** `--send-mail`）才写 flag」，未给 `--send-mail` 时邮件段记 `SKIP`，于是「全部完成」成立、flag 应当写；而原样例既没带 `--send-mail` 又报「flag 未写」，两者不能同时成立。本样例保留 `[run] skip flag written`，**删掉那行矛盾输出**。这条冲突正是本次上报经理的待确认第 ③ 条（按钮触发的 run 无 `--send-mail`，跑完写不写 flag 会影响当天能否再点），**经理裁定前，实现应严格照契约规则写 flag**。
 
 **⚠️ `skip_flag` 只有在邮件实发成功后才写**。这是需求 §5 的红线第 4 条。
 

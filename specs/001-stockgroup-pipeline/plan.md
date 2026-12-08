@@ -155,9 +155,12 @@ stockgroup/                      # 主包，运行时零第三方依赖
 │   ├── leftlong.py              # L_S 插件
 │   └── right.py                 # 筑底突破颈线插件
 ├── screener/                    # 十判据
-│   └── tier.py                  # 两套口径（主 + tier_east）
+│   ├── tier.py                  # 分档 + 两套口径编排（主 + tier_east）
+│   ├── fundamental.py           # F1~F4（F2 取 derived 的 deduct_q/deduct_qoq）
+│   └── money_tech.py            # M1~M3（含 m1_mode 三支）+ P1~P3 + 涨跌停
 ├── pipeline/                    # 流水线层
-│   ├── runner.py                # 阶段编排、锁、skip flag
+│   ├── runner.py                # 阶段编排（7 阶段，含采集行情）、锁、skip flag
+│   ├── progress.py              # 进度文件写者：每阶段两次原子写 data/outputs/<d>/run_progress.json（UI 唯一进度来源，契约见 cli-contracts.md §9.1）
 │   └── gates.py                 # 跨阶段门禁与漏斗闭合
 └── report/                      # 报告层
     ├── model.py                 # 中间结构：报告要的数先算在这里
@@ -181,7 +184,9 @@ vendor/                          # 开发期工具 wheel 解压结果（不进 g
 
 data/                            # 运行期产物（不进 git）
 ├── stockgroup.db                # SQLite 主库（含 -wal / -shm，均不进 git）
-└── outputs/<YYYYMMDD>/          # 当日四份产物 + 明细 CSV
+├── collect/                     # collect 落盘根（P-01：只写本仓库）daily/ etf/ index/ + universe.csv + quotes_latest.csv + meta.json
+├── tmp/                         # skip_daily_<d>.flag 等临时标记
+└── outputs/<YYYYMMDD>/          # 当日产物：四份交付件 + 3 份 trader json + run_progress.json（UI 进度唯一来源）+ FAILED.json
 
 docs/
 ├── 需求/                        # 需求单
