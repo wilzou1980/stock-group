@@ -1,0 +1,29 @@
+-- 给成交表加「清仓原因」受约束枚举列。
+-- 创建时间：2026-12-07。
+-- 依据：docs/决策/拍板记录_20261207_Q36_Q37.md §三（Q-36 用户 2026-12-07 拍板）；
+--       specs/001-stockgroup-pipeline/data-model.md §2.3（trade 表 DDL 与约束说明）。
+-- 编号说明：005 已被 W44 的 holding.neckline_cents 占用，本文件按契约用 006。
+--
+-- 为什么加这一列：op_type 只有「买入/止盈/止损」三值，无法区分「被 5% 线扫出」
+--   与「ST 强制清仓」，也无法区分「吊灯离场」与「主动止损」——这两组在复盘里
+--   策略含义相反，必须能分开统计。Q-36 的做法是另开一列，而不是扩 op_type 枚举，
+--   这样丙·禁买期判定（只认 op_type='止损'）一行代码都不用改。
+--
+-- 五个枚举值各自含义（只在卖出时填，买入填 NULL）：
+--   主动止损  —— 甲判定「止损价线」连续确认，或乙判定「5% 线」当日触发
+--   吊灯离场  —— 甲判定「吊灯线」连续确认（Q-37 拍板：归止损、进禁买期）
+--   ST强制    —— 持仓股被实施风险警示，强制清仓（触发条件属 Q-38，尚未拍板）
+--   退市强制  —— 持仓股进入退市整理/终止上市，强制清仓（触发条件属 Q-38，尚未拍板）
+--   逻辑失效  —— 基本面恶化/行业逻辑破坏/估值锚失效，盘面触及即走（触发条件属 Q-38）
+--
+-- 约束形态说明：ALTER TABLE ... ADD COLUMN 不支持表级命名约束（写成
+--   「ADD COLUMN close_reason TEXT, CONSTRAINT ck_x CHECK (...)」会报 near "," 语法错误），
+--   只能写列级内联 CHECK。故本迁移落库后该约束**没有名字**，
+--   核对时以 PRAGMA table_info(trade) 的列名/类型与 sqlite_master.sql 里的 CHECK 文本为准，
+--   不要按约束名 ck_trade_close_reason 断言（那是 003 建表时的表级约束写法，此处用不了）。
+--
+-- 可不重复执行：SQLite 的 ADD COLUMN 不支持 IF NOT EXISTS，改由迁移执行器保证
+--   同一文件只跑一次（stockgroup/data/db.py:199 apply_migrations 按 schema_version 表跳过
+--   已执行的版本号），因此本文件不需要也不能写成幂等 DDL。
+-- 存量数据：新增列在已有行上默认 NULL，而 NULL 满足本 CHECK 的 IS NULL 分支，不违约。
+ALTER TABLE trade ADD COLUMN close_reason TEXT CHECK (close_reason IS NULL OR close_reason IN ('主动止损', '吊灯离场', 'ST强制', '退市强制', '逻辑失效'));

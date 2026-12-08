@@ -42,6 +42,33 @@ LINE_CHANDELIER: str = "吊灯"
 # 三条结构线的固定顺序，落库与遍历都按此序，便于人工核对
 LINE_TYPES: tuple[str, ...] = (LINE_STOP_PRICE, LINE_NECKLINE, LINE_CHANDELIER)
 
+# 清仓原因五值（Q-36 拍板，2026-12-07）：写入 trade.close_reason，仅卖出填、买入留 NULL。
+# 这些常量只用于在代码里拼接 SQL 参数、避免手写字符串拼错，
+# **不替代数据库的 CHECK 约束**——取值合法性由 006 迁移里 close_reason 的 CHECK 兜底，
+# 应用层再校验属于重复防线，但常量本身不是防线。
+# 主动止损：甲-止损价线连续确认，或乙-5% 线当日触发
+CLOSE_REASON_ACTIVE_STOP: str = "主动止损"
+# 吊灯离场：甲-吊灯线连续确认（Q-37 拍板归止损、进禁买期，与主动止损分开统计）
+CLOSE_REASON_CHANDELIER: str = "吊灯离场"
+# ST强制：持仓股被实施风险警示后强制清仓（触发条件属 Q-38，尚未拍板）
+CLOSE_REASON_ST: str = "ST强制"
+# 退市强制：持仓股进入退市整理/终止上市后强制清仓（触发条件属 Q-38，尚未拍板）
+CLOSE_REASON_DELIST: str = "退市强制"
+# 逻辑失效：基本面恶化、行业逻辑破坏或估值锚失效（触发条件属 Q-38，尚未拍板）
+CLOSE_REASON_LOGIC: str = "逻辑失效"
+
+# 清仓原因的固定顺序，与 006 迁移里 CHECK 的取值顺序逐字一致
+CLOSE_REASONS: tuple[str, ...] = (
+    CLOSE_REASON_ACTIVE_STOP,
+    CLOSE_REASON_CHANDELIER,
+    CLOSE_REASON_ST,
+    CLOSE_REASON_DELIST,
+    CLOSE_REASON_LOGIC,
+)
+
+# 合法清仓原因集合；注意它**不是** ck_trade_op_type 的替代，也不参与禁买期判定
+VALID_CLOSE_REASONS: frozenset[str] = frozenset(CLOSE_REASONS)
+
 # 价格的两位小数刻度：所有金额舍入一律 quantize 到这个刻度，禁内置 round()
 _PRICE_STEP: Decimal = Decimal("0.01")
 

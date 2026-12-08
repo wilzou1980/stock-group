@@ -20,6 +20,12 @@ from stockgroup.account.ledger import (
     daily_return_pct,
 )
 from stockgroup.account.models import (
+    CLOSE_REASON_ACTIVE_STOP,
+    CLOSE_REASON_CHANDELIER,
+    CLOSE_REASON_DELIST,
+    CLOSE_REASON_LOGIC,
+    CLOSE_REASON_ST,
+    CLOSE_REASONS,
     LINE_CHANDELIER,
     LINE_NECKLINE,
     LINE_STOP_PRICE,
@@ -29,6 +35,7 @@ from stockgroup.account.models import (
     OP_TYPE_TAKE_PROFIT,
     SIDE_BUY,
     SIDE_SELL,
+    VALID_CLOSE_REASONS,
     VALID_OP_TYPES,
     VALID_SIDES,
     Account,
@@ -45,6 +52,12 @@ from stockgroup.account.ratchet import (
 
 # 本包对外导出的名字，便于 `from stockgroup.account import ...` 直接取用
 __all__ = [
+    "CLOSE_REASONS",
+    "CLOSE_REASON_ACTIVE_STOP",
+    "CLOSE_REASON_CHANDELIER",
+    "CLOSE_REASON_DELIST",
+    "CLOSE_REASON_LOGIC",
+    "CLOSE_REASON_ST",
     "LINE_CHANDELIER",
     "LINE_NECKLINE",
     "LINE_STOP_PRICE",
@@ -54,6 +67,7 @@ __all__ = [
     "OP_TYPE_TAKE_PROFIT",
     "SIDE_BUY",
     "SIDE_SELL",
+    "VALID_CLOSE_REASONS",
     "VALID_OP_TYPES",
     "VALID_SIDES",
     "Account",

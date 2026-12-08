@@ -131,6 +131,13 @@ def plan_buy(
     limit_cents = int(
         (limit_yuan * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
     )
+    # 左长的首批只投预算的 40%（Q-35 拍板）：左长现状只走备选路径（纯左侧分批建仓），
+    # 首批 40%、其后每批 ≤ 前批 80%（见 `addposition.per_batch_cap_cents`）。
+    # 右长 / 右交**没有分批概念**（右交手册写「建仓为一次性全仓」），一行不许动，
+    # 仍走 min(总资产 1/3, 现金) 一次到位——所以这里必须按 trader_id 分流，
+    # 不许把 40% 套到所有账户上（Q-35 决策文件 §三点五）。
+    if str(trader.trader_id) == addposition.ADD_POSITION_ACCOUNT:
+        limit_cents = addposition.first_batch_budget_cents(limit_cents)
     budget_cents = min(limit_cents, cash_cents)
     qty = affordable_qty(price_cents, budget_cents, LOT_SIZE)
     if qty <= 0:

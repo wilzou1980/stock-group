@@ -27,6 +27,8 @@ from stockgroup import config
 from stockgroup.account.fees import compute_fees as _compute_fees
 from stockgroup.account.ledger import check_equations as _check_equations
 from stockgroup.account.models import (
+    CLOSE_REASON_ACTIVE_STOP,
+    CLOSE_REASON_CHANDELIER,
     LINE_CHANDELIER,
     LINE_NECKLINE,
     LINE_STOP_PRICE,
@@ -36,7 +38,7 @@ from stockgroup.account.models import (
     Holding,
 )
 from stockgroup.account.position import position_limit as _position_limit
-from stockgroup.traders import rules
+from stockgroup.traders import forceexit, rules
 from stockgroup.traders.ports import DataPort
 from stockgroup.traders.types import (
     LOT_SIZE,
@@ -303,9 +305,14 @@ class TraderBase(metaclass=_TraderMeta):
 
         副作用：无（只读，不写库）。
         """
-        decisions: list[ExitDecision] = []
         as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
+        # 第 0 步：强制清仓（ST/退市整理）优先级最高，命中即当日清仓（Q-38 拍板）
+        force_exits = forceexit.force_exit_map(holdings, as_of_text, data)
+        decisions: list[ExitDecision] = list(force_exits.values())
+        # 其余持仓按乙/甲/插件顺序判；已被强制清仓的不再重复判定
         for holding in holdings:
+            if holding.code in force_exits:
+                continue
             bars = data.bars(holding.code, as_of_text, config.STOP_CONFIRM_DAYS)
             if not bars:
                 continue
@@ -326,6 +333,7 @@ class TraderBase(metaclass=_TraderMeta):
                         exec_date=as_of_text,
                         deferred=not sellable,
                         reason=f"最低价 {low_cents} 分 ≤ 5% 线 {five_line} 分",
+                        close_reason=CLOSE_REASON_ACTIVE_STOP,
                     )
                 )
                 continue
@@ -337,6 +345,11 @@ class TraderBase(metaclass=_TraderMeta):
                 chandelier_line_cents=rules.chandelier_line_cents(holding, self.conn),
             )
             if pending is not None:
+                # 吊灯线单列「吊灯离场」，其余两条结构线（止损价、颈线）归「主动止损」：
+                # 颈线属形态结构破坏，不是棘轮锁盈，不能与吊灯混在一起统计（Q-36 §3.3）
+                line_reason = (
+                    CLOSE_REASON_CHANDELIER if pending == LINE_CHANDELIER else CLOSE_REASON_ACTIVE_STOP
+                )
                 decisions.append(
                     ExitDecision(
                         code=holding.code,
@@ -346,6 +359,7 @@ class TraderBase(metaclass=_TraderMeta):
                         exec_date=as_of_text,
                         deferred=True,
                         reason=f"{pending} 连续 {config.STOP_CONFIRM_DAYS} 个交易日收盘低于线",
+                        close_reason=line_reason,
                     )
                 )
                 continue

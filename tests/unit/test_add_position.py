@@ -51,14 +51,19 @@ TRADING_DAYS: tuple[str, ...] = (
     "2026-12-09",
 )
 
-# 最小库脚本：加仓判定要读 trade（含 side）与 bar（充当交易日历）
+# 最小库脚本：加仓判定要读 trade（含 side 与 cost_total_cents）与 bar（充当交易日历）
+# 列定义对齐 stockgroup/data/migrations/003_建成交与持仓表.sql 的 trade 表：
+# `id INTEGER PRIMARY KEY`（迁移原文如此，SQLite 里即 rowid 自动赋值，不用 AUTOINCREMENT）、
+# `cost_total_cents INTEGER` 是条件④ 的递减基数来源（W59 修缺陷后新读这一列）。
 ADD_SCHEMA_SQL: str = """
 CREATE TABLE trade (
-    account_id  TEXT NOT NULL,
-    code        TEXT NOT NULL,
-    side        TEXT NOT NULL,
-    qty         INTEGER NOT NULL DEFAULT 100,
-    trade_date  TEXT NOT NULL
+    id                INTEGER PRIMARY KEY,
+    account_id        TEXT NOT NULL,
+    code              TEXT NOT NULL,
+    side              TEXT NOT NULL,
+    qty               INTEGER NOT NULL DEFAULT 100,
+    cost_total_cents  INTEGER,
+    trade_date        TEXT NOT NULL
 );
 CREATE TABLE bar (
     kind        TEXT NOT NULL,
@@ -66,6 +71,10 @@ CREATE TABLE bar (
     trade_date  TEXT NOT NULL
 );
 """
+
+# 桩里那笔「上一批买入」的含费成交金额（分），取自契约 §2.7⑤ 样本：
+# 预算 6,666,667 分、首批 2,666,667 分、第 2 批实际成交 2,133,334 分。
+LAST_BUY_COST_TOTAL_CENTS: int = 2_133_334
 
 
 def make_bars(
@@ -217,6 +226,8 @@ def build_conn(
     account_id: str = "leftlong",
     last_buy_day: str = LAST_BATCH_DAY,
     sell_today: str | None = None,
+    last_buy_cost_total_cents: int | None = LAST_BUY_COST_TOTAL_CENTS,
+    extra_buys: tuple[tuple[str, int, int], ...] = (),
 ) -> sqlite3.Connection:
     """建一个含 trade 与 bar 的内存库，按用例需要写入历史成交。
 
@@ -224,10 +235,22 @@ def build_conn(
         `bar` 表充当唯一交易日历（`kind='daily'`，不按 code 过滤）；
         `trade` 表按需写入上一批买入，或写一笔当日卖出用于测「同日既买又卖」禁止项。
 
+        上一批买入会带上 `cost_total_cents`（条件④ 的递减基数来源）。传
+        `last_buy_cost_total_cents=None` 可造「该列为 NULL」的场景，传 0 或负数
+        可造非正场景，两者都应触发 fail-closed。
+
+        `extra_buys` 用于造**同日多笔买入**：逐项 (trade_date, qty, cost_total_cents) 追加，
+        **插入顺序即 id 顺序**，所以最后追加的那笔 id 最大，也才是
+        `_last_buy_cost_total` 用 `ORDER BY id DESC LIMIT 1` 该取到的一笔。
+        这样能测出「取最近一笔」而不是「取最大值 / 求和 / 取最小值」。
+
     参数：
         account_id: 成交所属账户。
         last_buy_day: 上一批买入日。
         sell_today: 若给日期，则在该日再写一笔卖出。
+        last_buy_cost_total_cents: 上一批买入的含费成交金额（分）；None 写 NULL。
+        extra_buys: 额外追加的买入 [(trade_date, qty, cost_total_cents), …]，
+            排在上一批之后，每笔金额独立指定（便于让 SUM/max/min 三种错法都现形）。
 
     返回：已提交的连接。
 
@@ -238,13 +261,21 @@ def build_conn(
     conn = sqlite3.connect(":memory:")
     conn.executescript(ADD_SCHEMA_SQL)
     conn.execute(
-        "INSERT INTO trade (account_id, code, side, qty, trade_date) VALUES (?, ?, ?, ?, ?)",
-        (account_id, "601398", "买入", 7700, last_buy_day),
+        "INSERT INTO trade (account_id, code, side, qty, cost_total_cents, trade_date)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (account_id, "601398", "买入", 7700, last_buy_cost_total_cents, last_buy_day),
     )
     if sell_today is not None:
         conn.execute(
-            "INSERT INTO trade (account_id, code, side, qty, trade_date) VALUES (?, ?, ?, ?, ?)",
-            (account_id, "601398", "卖出", 100, sell_today),
+            "INSERT INTO trade (account_id, code, side, qty, cost_total_cents, trade_date)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (account_id, "601398", "卖出", 100, None, sell_today),
+        )
+    for buy_day, buy_qty, buy_cost in extra_buys:
+        conn.execute(
+            "INSERT INTO trade (account_id, code, side, qty, cost_total_cents, trade_date)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (account_id, "601398", "买入", buy_qty, buy_cost, buy_day),
         )
     conn.executemany(
         "INSERT INTO bar (kind, code, trade_date) VALUES ('daily', '601398', ?)",
@@ -752,3 +783,158 @@ def test_add_position_requires_connection() -> None:
     )
     assert not raw.allowed, "连接为 None 时必须拒绝加仓"
     assert "连接未注入" in raw.reason, f"拒绝理由应点明连接缺失，实得 {raw.reason!r}"
+
+
+def test_last_buy_cost_total_picks_latest_row_not_sum() -> None:
+    """条件④ 的基数只取**最近一笔**买入，不求和、不取最大。
+
+    功能：
+        契约 `trader-contracts.md:451` 条件④ 的数据来源是「`trade` 表上一笔
+        `side='买入'` 的 `cost_total_cents`」。这里造三笔买入，金额分别是
+        `2,133,334`（桩里那笔）、`500,000`、`777,777`，**最后一笔 777,777 既
+        不是最大值也不是最小值**：`SUM`=3,411,111、`max`=2,133,334、
+        `min`=500,000，三种错法都取不到 777,777，用例必红。
+
+    参数：无。
+    返回：无。
+    异常：取到的数不等于最后一笔金额即断言失败。
+    副作用：仅内存。
+    """
+    conn = build_conn(
+        extra_buys=(("2026-12-02", 100, 500_000), ("2026-12-03", 200, 777_777)),
+    )
+    try:
+        got = addposition._last_buy_cost_total(
+            conn, "leftlong", "601398", AS_OF_AFTER_SIX_DAYS
+        )
+    finally:
+        conn.close()
+    assert got == 777_777, (
+        f"应取最后一笔买入的 777,777 分，实得 {got}；"
+        f"若实现写成 SUM / max / min，这里就会不等于该值"
+    )
+
+
+def test_last_buy_cost_total_ignores_future_rows() -> None:
+    """判定日之后的买入不得进入基数（否则会读到未来）。
+
+    功能：
+        最后一笔买入写在 `as_of` 之后（`2026-12-09`，交易日历里排第 8 日），
+        金额取一个与桩里那笔明显不同的值 999,999。实现带 `trade_date <= as_of`
+        时它被排除，基数仍是 `2026-12-01` 那笔；漏掉该条件就会取到 999,999。
+
+    参数：无。
+    返回：无。
+    异常：读到未来那笔即断言失败。
+    副作用：仅内存。
+    """
+    conn = build_conn(extra_buys=(("2026-12-09", 300, 999_999),))
+    try:
+        got = addposition._last_buy_cost_total(
+            conn, "leftlong", "601398", AS_OF_AFTER_SIX_DAYS
+        )
+    finally:
+        conn.close()
+    assert got == LAST_BUY_COST_TOTAL_CENTS, (
+        f"判定日之后的买入必须排除，应得 {LAST_BUY_COST_TOTAL_CENTS} 分，实得 {got}"
+    )
+
+
+def test_last_buy_cost_total_only_counts_buy_side() -> None:
+    """只认 `side='买入'`：同日卖出不得被当成上一批买入。
+
+    功能：
+        在 `as_of` 当日写一笔卖出。若实现漏了 `side` 过滤，会取到这笔卖出
+        （它的 `cost_total_cents` 是 NULL）→ 返回 None → 后续 fail-closed。
+
+    参数：无。
+    返回：无。
+    异常：返回 None 或取到卖出那笔即断言失败。
+    副作用：仅内存。
+    """
+    conn = build_conn(sell_today=AS_OF_AFTER_SIX_DAYS)
+    try:
+        got = addposition._last_buy_cost_total(
+            conn, "leftlong", "601398", AS_OF_AFTER_SIX_DAYS
+        )
+    finally:
+        conn.close()
+    assert got == LAST_BUY_COST_TOTAL_CENTS, (
+        f"同日卖出不该被当成上一批买入，应得 {LAST_BUY_COST_TOTAL_CENTS} 分，实得 {got}"
+    )
+
+
+def test_last_buy_cost_total_returns_none_when_column_null() -> None:
+    """该列为 NULL 时返回 None（由调用方 fail-closed），不许静默当 0 或累计。
+
+    参数：无。
+    返回：无。
+    异常：返回非 None 即断言失败。
+    副作用：仅内存。
+    """
+    conn = build_conn(last_buy_cost_total_cents=None)
+    try:
+        got = addposition._last_buy_cost_total(
+            conn, "leftlong", "601398", AS_OF_AFTER_SIX_DAYS
+        )
+    finally:
+        conn.close()
+    assert got is None, f"该列为 NULL 时必须返回 None，实得 {got}"
+
+
+def test_last_buy_cost_total_returns_none_when_non_positive() -> None:
+    """该列非正时返回 None（<=0 无法做 80% 递减）。
+
+    参数：无。
+    返回：无。
+    异常：返回非 None 即断言失败。
+    副作用：仅内存。
+    """
+    conn = build_conn(last_buy_cost_total_cents=0)
+    try:
+        got = addposition._last_buy_cost_total(
+            conn, "leftlong", "601398", AS_OF_AFTER_SIX_DAYS
+        )
+    finally:
+        conn.close()
+    assert got is None, f"该列非正时必须返回 None，实得 {got}"
+
+
+def test_last_buy_cost_total_same_day_multiple_buys_takes_last_inserted() -> None:
+    """同日多笔买入时取 **id 最大**（最后录入）那笔，不取 SUM、不取 max、不取 min。
+
+    功能：
+        契约条件④ 说「上一笔」，同日多笔时唯一可判定的顺序是录入顺序（id）。
+        这里同一天 `2026-12-01` 写三笔，金额 `9,000,000` / `100,000` / `5,000,000`，
+        **最后录入的 5,000,000 既非最大也非最小**：`SUM`=14,100,000、
+        `max`=9,000,000、`min`=100,000，三种错法全部取不到正确值。
+
+    参数：无。
+    返回：无。
+    异常：取到的数不等于最后一笔（5,000,000）即断言失败。
+    副作用：仅内存。
+    """
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(ADD_SCHEMA_SQL)
+    # 同一天三笔，插入顺序 9,000,000 → 100,000 → 5,000,000，最后一笔居中
+    for cost in (9_000_000, 100_000, 5_000_000):
+        conn.execute(
+            "INSERT INTO trade (account_id, code, side, qty, cost_total_cents, trade_date)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            ("leftlong", "601398", "买入", 100, cost, LAST_BATCH_DAY),
+        )
+    conn.executemany(
+        "INSERT INTO bar (kind, code, trade_date) VALUES ('daily', '601398', ?)",
+        [(day,) for day in TRADING_DAYS],
+    )
+    conn.commit()
+    try:
+        got = addposition._last_buy_cost_total(
+            conn, "leftlong", "601398", AS_OF_AFTER_SIX_DAYS
+        )
+    finally:
+        conn.close()
+    assert got == 5_000_000, (
+        f"同日多笔应取最后录入的 5,000,000 分，实得 {got}"
+        f"（SUM=14,100,000 / max=9,000,000 / min=100,000 均非「上一笔」语义）"
+    )

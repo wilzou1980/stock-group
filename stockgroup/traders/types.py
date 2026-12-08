@@ -82,6 +82,9 @@ class ExitDecision:
     deferred: bool
     # 判定理由，进报告用
     reason: str
+    # 清仓原因枚举（`account.models.CLOSE_REASONS` 五值之一），落 trade.close_reason；
+    # None 表示不填（真正的止盈、或插件未指定），写在末尾带默认值以免既有构造点全炸
+    close_reason: str | None = None
 
 
 __all__ = [
