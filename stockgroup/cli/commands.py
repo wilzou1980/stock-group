@@ -335,17 +335,17 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_trader(args: argparse.Namespace) -> int:
-    """`trader`：单个交易员跑一次决策（本批未实现）。
+    """`trader`：单个交易员跑一次决策（只读，不落库）。
 
-    功能：占位，参数解析与日期校验已就位。
-    参数：
-        args: 含 `trader_id`、`as_of`、`db` 的命名空间。
-    返回：退出码（本批不会正常返回）。
-    异常：
-        `NotImplementedError`: 始终抛出。
-    副作用：无。
+    功能：转调 `cli/trader_run.py::run_trader`；函数体不放本文件，只因本文件已超
+        `plan.md` Q-23 的单文件 600 行上限。
+    参数：args 含 `trader_id`、`as_of`（date）、`db`、`json_output`。
+    返回：进程退出码，成功 0；异常由 `cli.main()` 按类型翻码。
+    异常：`DataMissingError`：库或必需表不在；`GateFailure`：账户行缺、等式不平。
+    副作用：读库与只读区 CSV，打印结果；不写任何表。
     """
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["trader"])
+    from stockgroup.cli.trader_run import run_trader
+    return run_trader(args)
 
 
 def cmd_screen(args: argparse.Namespace) -> int:

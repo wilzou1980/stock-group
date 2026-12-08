@@ -1,0 +1,534 @@
+"""`trader` 子命令的实现：单个交易员跑一次决策并出复盘四段。
+
+功能：
+    把 `commands.py` 里 `cmd_trader` 的函数体搬到这里，只为守住 `plan.md` Q-23
+    的「Python 单文件 ≤ 600 行」（`coding-standard-compliance.md:123`，
+    开发经理 2026-12-05 裁定）——`commands.py` 已 603 行，再往里写两百行就超限。
+
+    本模块按顺序做五件事：
+    ㈠ 读账户（`account`）、在手持仓（`holding`）、截至当日的成交（`trade`）；
+    ㈡ 按成交流水重放，算当日与前一日各自的总资产；
+    ㈢ 过四等式校验（不平即抛，绝不出不平的账）；
+    ㈣ 用 `HubDataPort` 跑该交易员的 `apply_stops`（次日挂单）与 `scan_candidates`；
+    ㈤ 交给 `cli/trader_view.py` 渲染成 JSON 或中文文本。
+
+    **本批只读不写**：`trade` / `holding` 的落库是第三批的事，
+    本模块一条 `INSERT` / `UPDATE` 都没有（契约 `cli-contracts.md:197` 原文
+    「不写数据库，只读复盘」）。
+
+参数：无（由 `run_trader(namespace)` 收一个 `argparse.Namespace`）。
+返回：`run_trader` 返回进程退出码。
+异常：`DataMissingError`（库文件不在）、`GateFailure`（缺表、账户行缺失、四等式不平）。
+副作用：打开一个 SQLite 连接与一个 `HubDataPort`；向标准输出打印；不写任何表。
+
+依据：`specs/001-stockgroup-pipeline/contracts/cli-contracts.md` 命令 6、
+      `trader-contracts.md` §2.2~§2.6、`data-model.md` §2.2~§2.3。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from stockgroup import config
+from stockgroup.account import ledger
+from stockgroup.account.models import Account, Holding
+from stockgroup.cli import trader_view
+from stockgroup.cli.schema import _display_path
+from stockgroup.data import db
+from stockgroup.data.port_impl import HubDataPort
+from stockgroup.errors import DataMissingError, GateFailure
+from stockgroup.traders import get_trader_class
+
+# `trader` 要读的四张表；缺任一张都说明库没跑到该跑的阶段
+_REQUIRED_TABLES: tuple[str, ...] = ("bar", "account", "holding", "trade")
+
+
+def run_trader(args: argparse.Namespace) -> int:
+    """`trader` 子命令的入口。
+
+    功能：
+        读账户 → 套止损甲乙丙 → 出复盘四段 → 出次日挂单计划 → 打印。
+        任一只股票缺数据不会中断整体：该只在该判据上跳过，
+        缺口通过候选数、离场条数与 `last_cents=null` 如实暴露。
+
+    参数：
+        args: 含 `trader_id`（已在 `choices` 里限定）、`as_of`（已归一化的 `date`）、
+            `db`（可为 None）、`json_output`（bool）。
+
+    返回：
+        进程退出码：恒为 0（账户行缺失或四等式不平时抛异常，由
+        `cli.main()` 按类型翻成退出码 2）。
+
+    异常：
+        `DataMissingError`: 库文件不存在。
+        `GateFailure`: 缺必需的表、`account` 表里没有该账户行，或四等式不平。
+
+    副作用：
+        打开 SQLite 连接与 `HubDataPort`；打印文本或 JSON；不写任何表。
+    """
+    db_path = Path(args.db) if args.db else config.DB_PATH
+    if not db_path.exists():
+        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+
+    conn = db.connect(db_path)
+    port: HubDataPort | None = None
+    try:
+        require_tables(conn, db_path)
+        account = load_account(conn, str(args.trader_id))
+        as_of_text = args.as_of.strftime(config.DATE_FORMAT_DASHED)
+        # 行情库与账户库是同一个文件：直接用同一路径建端口，避免两处口径漂移
+        port = HubDataPort(db_path)
+        payload = build_payload(conn, port, account, args.as_of, as_of_text)
+    finally:
+        if port is not None:
+            port.close()
+        conn.close()
+
+    if args.json_output:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        for line in trader_view.render_text(payload):
+            print(line)
+    return 0
+
+
+def require_tables(conn: Any, db_path: Path) -> None:
+    """确认四张必需的表都在。
+
+    功能：
+        `trader` 要同时读行情（`bar`）与账户（`account` / `holding` / `trade`），
+        缺任一张都说明库没跑到该跑的阶段。一次性查清再报，避免读到一半才发现。
+
+    参数：
+        conn: 已打开的连接。
+        db_path: 库路径，只用于报错文案。
+
+    返回：无（校验通过即返回）。
+
+    异常：
+        `GateFailure`: 缺任一张表（数据在但不对，退出码 2）。
+
+    副作用：只读 `sqlite_master`。
+    """
+    rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    existing = {str(row[0]) for row in rows}
+    missing = [name for name in _REQUIRED_TABLES if name not in existing]
+    if missing:
+        raise GateFailure(
+            f"库 {_display_path(db_path)} 缺表 {missing}，请先执行 init 与 ingest 灌库"
+        )
+
+
+def load_account(conn: Any, trader_id: str) -> Account:
+    """读一个账户的本金与现金。
+
+    功能：
+        只认 `account.id = trader_id` 一行。缺行即抛 `GateFailure`——
+        静默造一个「本金 20 万、现金 20 万」的假账户会让四等式全部自洽通过，
+        等于把「没建账」伪装成「零交易」，那是最坏的失败形态。
+
+    参数：
+        conn: 已打开的连接。
+        trader_id: 账户标识（`rightlong` / `leftlong` / `right`）。
+
+    返回：
+        `Account`；`cash_cents` 取库内当前值（历史日期由流水重算，
+        见 `build_payload`，不在这里覆盖）。
+
+    异常：
+        `GateFailure`: 表里没有该账户行。
+
+    副作用：只读一次数据库。
+    """
+    row = conn.execute(
+        "SELECT id, trader, principal_cents, cash_cents FROM account WHERE id = ?",
+        (trader_id,),
+    ).fetchone()
+    if row is None:
+        raise GateFailure(f"account 表里没有账户 {trader_id}，请先执行 account init")
+    return Account(
+        account_id=str(row["id"]),
+        trader=str(row["trader"]),
+        principal_cents=int(row["principal_cents"]),
+        cash_cents=int(row["cash_cents"]),
+    )
+
+
+def table_columns(conn: Any, table: str) -> set[str]:
+    """取一张表的实际列名集合。
+
+    功能：
+        `holding.neckline_cents` 是 005 迁移加的列，`trade.close_reason` 是 006 加的列；
+        历史库（如 `data/w34_full.db` 停在 `schema_version=4`）没有这两列。
+        直接写 `SELECT neckline_cents` 会在老库上炸，故先问实际列名再决定取不取。
+
+    参数：
+        conn: 已打开的连接。
+        table: 表名（只由本模块常量传入，不接外部输入）。
+
+    返回：列名集合；表不存在时返回空集合。
+
+    异常：无。
+
+    副作用：只读 `PRAGMA table_info`。
+    """
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {str(row[1]) for row in rows}
+
+
+def load_holdings(conn: Any, trader_id: str, as_of_text: str) -> list[Holding]:
+    """读某账户截至当日的在手持仓。
+
+    功能：
+        `holding` 表只存「当前」持仓、没有历史版本，所以这里以
+        `buy_date <= as_of` 作唯一过滤——回放历史日期时，晚于该日买入的持仓
+        必须排除，否则会拿未来的持仓去算历史总资产。
+        已卖出但当时还没卖的持仓无法从本表还原，这一限制已在回执登记。
+
+        `neckline_cents` 列在老库上不存在，缺列时按 0 处理（0 表示该线不设，
+        甲判定会跳过颈线，与「无形态」同义），不伪造一个线价。
+
+    参数：
+        conn: 已打开的连接。
+        trader_id: 账户标识。
+        as_of_text: 截止日 `'YYYY-MM-DD'`。
+
+    返回：`Holding` 列表，按代码升序；无持仓返回空列表。
+
+    异常：无。
+
+    副作用：只读一次数据库。
+    """
+    has_neckline = "neckline_cents" in table_columns(conn, "holding")
+    neckline_expr = "neckline_cents" if has_neckline else "0 AS neckline_cents"
+    rows = conn.execute(
+        "SELECT account_id, code, name, qty, cost_total_cents, cost_px_cents,"
+        f" stop_price_cents, buy_date, {neckline_expr}"
+        " FROM holding WHERE account_id = ? AND buy_date <= ? ORDER BY code",
+        (trader_id, as_of_text),
+    ).fetchall()
+    return [
+        Holding(
+            account_id=str(row["account_id"]),
+            code=str(row["code"]),
+            name=str(row["name"]),
+            qty=int(row["qty"]),
+            cost_total_cents=int(row["cost_total_cents"]),
+            cost_px_cents=int(row["cost_px_cents"]),
+            stop_price_cents=int(row["stop_price_cents"]),
+            buy_date=str(row["buy_date"]),
+            neckline_cents=int(row["neckline_cents"]),
+        )
+        for row in rows
+    ]
+
+
+def load_trade_rows(conn: Any, trader_id: str, as_of_text: str) -> list[dict[str, Any]]:
+    """读某账户截至当日的全部成交。
+
+    功能：
+        返回原始行字典而非 `Trade`：计算现金与持仓数量要按「成交先后」重放，
+        必须带主键 `id` 才能把同日多笔排出确定的顺序（`ORDER BY trade_date, id`）。
+        `close_reason` 列在老库上不存在，缺列时按空串处理。
+
+    参数：
+        conn: 已打开的连接。
+        trader_id: 账户标识。
+        as_of_text: 截止日 `'YYYY-MM-DD'`（含当日）。
+
+    返回：行字典列表，按成交日与主键升序；无成交返回空列表。
+
+    异常：无。
+
+    副作用：只读一次数据库。
+    """
+    has_close_reason = "close_reason" in table_columns(conn, "trade")
+    close_expr = "close_reason" if has_close_reason else "'' AS close_reason"
+    rows = conn.execute(
+        "SELECT id, account_id, code, name, side, qty, price_raw_cents,"
+        f" cost_total_cents, net_proceeds_cents, fee_cents, tax_cents,"
+        f" trade_date, op_type, reason, {close_expr}"
+        " FROM trade WHERE account_id = ? AND trade_date <= ?"
+        " ORDER BY trade_date, id",
+        (trader_id, as_of_text),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def replay_holdings(rows: list[dict[str, Any]], upto: str) -> dict[str, int]:
+    """按成交流水重放，得到某个日期收盘后的持仓股数。
+
+    功能：
+        总资产要分日算（当日 / 前一日各一份），而 `holding` 表只存当前一份，
+        所以历史那一天的持仓只能从 `trade` 重放：买入累加 `qty`，卖出扣减，
+        扣到 0 即出池。卖出多于持有说明流水本身有缺口，此时按 0 出池而不是留负数。
+
+    参数：
+        rows: `load_trade_rows` 的返回值（已按成交日、主键升序）。
+        upto: 重放截止日 `'YYYY-MM-DD'`（含当日）。
+
+    返回：`代码 -> 股数`，只含股数为正的标的。
+
+    异常：无。
+
+    副作用：无（纯内存计算）。
+    """
+    held: dict[str, int] = {}
+    for row in rows:
+        if str(row["trade_date"]) > upto:
+            break
+        code = str(row["code"])
+        qty = int(row["qty"])
+        if str(row["side"]) == "买入":
+            held[code] = held.get(code, 0) + qty
+        else:
+            remain = held.get(code, 0) - qty
+            if remain > 0:
+                held[code] = remain
+            else:
+                held.pop(code, None)
+    return held
+
+
+def cash_as_of(rows: list[dict[str, Any]], principal_cents: int, upto: str) -> int:
+    """按成交流水算某个日期收盘后的现金（式④）。
+
+    功能：
+        `account.cash_cents` 只有「当前」一个值，回放历史日期时必须按流水重算，
+        否则拿今天的现金去对昨天的总资产，等式①会被自己的口径骗过。
+
+    参数：
+        rows: `load_trade_rows` 的返回值。
+        principal_cents: 本金（分）。
+        upto: 结算截止日 `'YYYY-MM-DD'`（含当日）。
+
+    返回：现金（分）。
+
+    异常：无。
+
+    副作用：无（纯内存计算）。
+    """
+    buys: list[int] = []
+    sells: list[int] = []
+    for row in rows:
+        if str(row["trade_date"]) > upto:
+            break
+        if str(row["side"]) == "买入":
+            amount = row.get("cost_total_cents")
+            if amount is not None:
+                buys.append(int(amount))
+        else:
+            amount = row.get("net_proceeds_cents")
+            if amount is not None:
+                sells.append(int(amount))
+    return ledger.cash_after_trades(principal_cents, buys, sells)
+
+
+def last_close_cents(port: HubDataPort, code: str, day: str) -> int | None:
+    """取某只股票某日的收盘价（分）。
+
+    功能：
+        市值一律按收盘价算。当日停牌（`close_on` 返 None）时退到「截至该日的
+        最近一根日 K」的收盘价——**仅用于估值**，绝不用于止损执行价
+        （`trader-contracts.md:311` 明令停牌不得用前一日价凑执行价）。
+
+    参数：
+        port: 行情端口。
+        code: 6 位股票代码。
+        day: 日期 `'YYYY-MM-DD'`。
+
+    返回：收盘价（分）；连一根 K 线都没有时返回 None。
+
+    异常：无。
+
+    副作用：只读（SQLite 查询）。
+    """
+    price = port.close_on(code, day)
+    if price is not None:
+        return price
+    bars = port.bars(code, day, 1)
+    if not bars:
+        return None
+    return int(bars[-1]["close_cents"])
+
+
+def market_value_cents(port: HubDataPort, held: dict[str, int], day: str) -> int:
+    """算某个日期收盘后的持仓市值（式①的市值项）。
+
+    功能：
+        逐只乘收盘价后求和。取不到价格的标的按 0 计——这一情形由
+        `trader_view.holdings_payload` 的 `last_cents=null` 单独暴露，
+        不会静默消失；也正因如此，这里不抛异常、不猜测价格。
+
+    参数：
+        port: 行情端口。
+        held: `代码 -> 股数`。
+        day: 日期 `'YYYY-MM-DD'`。
+
+    返回：持仓市值（分）。
+
+    异常：无。
+
+    副作用：只读。
+    """
+    total = 0
+    for code, qty in held.items():
+        price = last_close_cents(port, code, day)
+        if price is None:
+            continue
+        total += qty * price
+    return total
+
+
+def prev_trading_day(conn: Any, as_of_text: str) -> str | None:
+    """取 `as_of` 之前最近一个已灌行情的交易日。
+
+    功能：
+        当日盈亏率的分母是**前一日总资产**（`spec.md` FR-142），所以必须拿到真正的
+        上一交易日，而不是「`as_of` 减一天」——周一减一天是周日，那天没有行情，
+        市值会算成 0，把当日盈亏放大成全部资产。
+
+        交易日历直接查 `bar` 表，**不按 code 过滤**：按 code 过滤时标的自己停牌
+        会把日历算短（与 `TraderBase.check_ban_period` 同源规则）。
+        行情的连接就是账户的连接（同一个库文件），故收 `conn` 而不另开连接。
+
+    参数：
+        conn: 已打开的连接（库里必须有 `bar` 表，`require_tables` 已校验）。
+        as_of_text: 当日 `'YYYY-MM-DD'`。
+
+    返回：前一交易日 `'YYYY-MM-DD'`；没有更早的行情时返回 None。
+
+    异常：无。
+
+    副作用：只读（SQLite 查询）。
+    """
+    row = conn.execute(
+        "SELECT max(trade_date) FROM bar WHERE kind = 'daily' AND trade_date < ?",
+        (as_of_text,),
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return str(row[0])
+
+
+def build_payload(
+    conn: Any,
+    port: HubDataPort,
+    account: Account,
+    as_of: Any,
+    as_of_text: str,
+) -> dict[str, Any]:
+    """跑决策并组装 JSON 载荷（四段数字 + 候选 + 次日挂单）。
+
+    功能：
+        ① 读持仓与成交；② 现金按流水重放、市值按收盘价算，得当日总资产；
+        ③ 同一套口径算前一日总资产，得当日盈亏与当日盈亏率；
+        ④ 过四等式校验（不平即抛）；⑤ 跑 `apply_stops` 与 `scan_candidates`；
+        ⑥ 组织 JSON 结构，金额一律整数分、`_cents` 结尾（`cli-contracts.md` D.4）。
+
+    参数：
+        conn: 账户库连接。
+        port: 行情端口。
+        account: 账户。
+        as_of: 交易日（`date`）。
+        as_of_text: 交易日 `'YYYY-MM-DD'`。
+
+    返回：
+        JSON 可序列化的字典。`candidates` / `candidate_count` / `orders` 三项是
+        本批新增字段，`cli-contracts.md` D.5.2 明确允许实现时增补。
+
+    异常：
+        `GateFailure`: 四等式不平（由 `TraderBase.report` 抛出）。
+
+    副作用：读行情；不写库。
+    """
+    trader = get_trader_class(str(account.account_id))()
+    # 基类不自己 connect：连接由调用方挂到实例，禁买期与吊灯线都要用它
+    trader.conn = conn
+
+    holdings = load_holdings(conn, account.account_id, as_of_text)
+    trade_rows = load_trade_rows(conn, account.account_id, as_of_text)
+
+    cash_cents = cash_as_of(trade_rows, account.principal_cents, as_of_text)
+    today_held = replay_holdings(trade_rows, as_of_text)
+    market_cents = market_value_cents(port, today_held, as_of_text)
+    total_asset_cents = cash_cents + market_cents
+    profit_cum_cents = total_asset_cents - account.principal_cents
+
+    prev_day = prev_trading_day(conn, as_of_text)
+    if prev_day is None:
+        # 首日：没有前一日可比，当日盈亏按 0 计，当日盈亏率同样为 0
+        prev_total_cents = 0
+        profit_day_cents = 0
+    else:
+        prev_total_cents = cash_as_of(
+            trade_rows, account.principal_cents, prev_day
+        ) + market_value_cents(port, replay_holdings(trade_rows, prev_day), prev_day)
+        profit_day_cents = total_asset_cents - prev_total_cents
+
+    profit_cum_pct = ledger.cumulative_return_pct(total_asset_cents)
+    profit_day_pct = ledger.daily_return_pct(profit_day_cents, prev_total_cents)
+
+    # 式②的已实现/浮盈本批不拆（需逐笔配对，属第三批），故不传 realized/unrealized；
+    # 式①③④按实算值逐条校验，任一不平即 GateFailure，绝不出不平的账
+    trader.report(
+        {
+            "total_asset_cents": total_asset_cents,
+            "cash_cents": cash_cents,
+            "market_value_cents": market_cents,
+            "profit_cum_cents": profit_cum_cents,
+            "profit_cum_pct": profit_cum_pct,
+            "buys_cents": [
+                int(row["cost_total_cents"])
+                for row in trade_rows
+                if str(row["side"]) == "买入" and row.get("cost_total_cents") is not None
+            ],
+            "sells_cents": [
+                int(row["net_proceeds_cents"])
+                for row in trade_rows
+                if str(row["side"]) == "卖出" and row.get("net_proceeds_cents") is not None
+            ],
+        }
+    )
+
+    decisions = trader.apply_stops(holdings, as_of, port)
+    candidates = trader.scan_candidates(as_of, port)
+    prices = {holding.code: last_close_cents(port, holding.code, as_of_text) for holding in holdings}
+    return {
+        "trader_id": account.account_id,
+        "trader": account.trader,
+        "as_of": as_of_text,
+        "total_asset_cents": total_asset_cents,
+        "principal_cents": account.principal_cents,
+        "profit_cum_cents": profit_cum_cents,
+        "profit_cum_pct": float(profit_cum_pct),
+        "profit_day_cents": profit_day_cents,
+        "profit_day_pct": float(profit_day_pct),
+        "cash_cents": cash_cents,
+        "market_value_cents": market_cents,
+        "holdings": trader_view.holdings_payload(prices, holdings),
+        "trades": trader_view.trades_payload(trade_rows, as_of_text),
+        "orders": trader_view.orders_payload(decisions),
+        "candidates": trader_view.candidates_payload(candidates),
+        "candidate_count": len(candidates),
+    }
+
+
+# 本模块对外导出的名字
+__all__ = [
+    "build_payload",
+    "cash_as_of",
+    "last_close_cents",
+    "load_account",
+    "load_holdings",
+    "load_trade_rows",
+    "market_value_cents",
+    "prev_trading_day",
+    "replay_holdings",
+    "require_tables",
+    "run_trader",
+    "table_columns",
+]
