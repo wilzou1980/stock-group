@@ -64,12 +64,21 @@
     "FAIL": 0
   },
   "bench": {
+    "_note_rows_total": "2026-12-09 起 rows_total 不再是判据：源数据每交易日增长（未满640根的157只次新股每日+3行，已满640根的4449只净增0）。改为按 K1-1~K1-7 判定，见 docs/运维/替换顺序表_20261208.md §3.1。此值仅作 2026-12-04 时点留证。",
     "rows_total": 2906532,
+    "rows_total_is_criterion": false,
+    "frozen_single_day_anchor": {
+      "trade_date": "2026-12-04",
+      "kind": "daily",
+      "rows": 4602
+    },
     "daily_codes": 4606,
     "db_bytes_max": 500000000,
     "ingest_elapsed_sec_max": 180,
     "date_range_min": "2023-11-28",
+    "_note_date_range_max": "date_range_max 也不写死为判据：它等于源 CSV 最新交易日，每交易日前进。判据改为「与源 CSV 的 MAX(trade_date) 相等」，见替换顺序表 §3.1。此值仅作 2026-12-04 时点留证。",
     "date_range_max": "2026-12-04",
+    "date_range_max_is_criterion": false,
     "effective_section_start": "2024-04-17",
     "sparse_tail_days": 92,
     "sparse_tail_rows": 4349,
