@@ -3,6 +3,10 @@
 功能：
     按 `trader-contracts.md` §三（`RightTrader`）与原脚本 `scan_core.py`
     实现筑底突破颈线策略的完整漏斗：
+    ⓪**资格过滤**（原 `scan_core.py:136-161`，顺序不可调换）：ST 剔除 →
+       退市整理股剔除 → **亏损股剔除**（`np_ttm < 0` 或 `np_kcf_ttm < 0`，
+       任一字段空值记 missing 一并剔除，不默认放行）。这三道过滤决定了
+       「谁能进入形态扫描」，必须在取 K 线之前做完；
     ①**52 周低点过滤**：当日收盘相对含当日往回最多 250 根的最低价涨幅
        超过 `RIGHT_POOL_MAX_RATIO`（15%）者直接出池（原 `scan_core.py:191-196`）；
     ②形态识别：250 根窗口内找 pivot（左右各 3 根），低点串成底座链，
@@ -26,7 +30,7 @@
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from stockgroup import config
@@ -63,6 +67,69 @@ _ONE: Decimal = Decimal(1)
 _MACD_FAST_ALPHA: Decimal = Decimal(2) / Decimal(13)
 _MACD_SLOW_ALPHA: Decimal = Decimal(2) / Decimal(27)
 _MACD_SIGNAL_ALPHA: Decimal = Decimal("0.2")
+
+# 亏损股资格过滤的两列：原脚本 `scan_core.py:48` 的 `load_np_ttm` 取的就是这两列
+_NP_COLUMN: str = "np_ttm"
+_NP_KCF_COLUMN: str = "np_kcf_ttm"
+
+# 财务表里表示「空值」的字面量：与原脚本 `scan_core.py:32-34` 的 `_fnum` 同一套
+_EMPTY_FIN_VALUES: tuple[str, ...] = ("", "-", "nan", "NaN")
+
+
+def _fin_decimal(value: Any) -> Decimal | None:
+    """把财务字段原值转成 Decimal，空值或非法值返回 None。
+
+    功能：
+        亏损判定只比正负，但**必须走 Decimal**：内置 float 解析会让
+        `-0.0000001` 这类微小负数与 0 比较时失真，且违反《代码编写规范》
+        的「金额与财务数值一律 Decimal」。空值与非法文本统一返回 None，
+        由调用方按「缺失即剔除」处理——不静默补 0（补 0 等于默认放行）。
+
+    参数：
+        value: 字段原值，可能是 str / int / Decimal / None。
+
+    返回：Decimal；空值（`''` / `'-'` / `'nan'` / `'NaN'`）或无法解析时返回 None。
+
+    异常：无（解析失败被捕获并转成 None）。
+
+    副作用：无。
+    """
+    text = str(value if value is not None else "").strip()
+    if text in _EMPTY_FIN_VALUES:
+        return None
+    try:
+        return Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _loss_flags(indicators: dict[str, Any] | None) -> tuple[bool, bool, bool]:
+    """判定一只股票的亏损股资格（判据逐字照抄原脚本 `scan_core.py:144-161`）。
+
+    功能：
+        判据原文：「`np_ttm < 0` **或** `np_kcf_ttm < 0` 均不合格；任一字段为
+        空 → 记为 missing 并剔除（**不默认放行**）」。
+        一只票可以同时命中「净利润为负」与「扣非为负」，两个标记各自独立返回，
+        便于在漏斗统计里分别计数说明是哪种为负。
+
+    参数：
+        indicators: `DataPort.indicators()` 返回的财务指标字典；None 表示取不到。
+
+    返回：(是否缺字段, 净利润是否为负, 扣非净利是否为负)。
+        第 1 项为 True 时后两项恒为 False（缺数据不下结论）。
+
+    异常：无。
+
+    副作用：无。
+    """
+    if not indicators:
+        return True, False, False
+    np_ttm = _fin_decimal(indicators.get(_NP_COLUMN))
+    np_kcf = _fin_decimal(indicators.get(_NP_KCF_COLUMN))
+    # 任一为空都按缺数据处理：不拿单项去猜另一项
+    if np_ttm is None or np_kcf is None:
+        return True, False, False
+    return False, np_ttm < 0, np_kcf < 0
 
 
 def _pivot_indexes(bars: list[dict[str, Any]], span: int) -> tuple[list[int], list[int]]:
@@ -361,15 +428,26 @@ def scan_shape_pool(
     """跑右交全漏斗，返回分档明细与漏斗统计（供对账与候选生成共用）。
 
     功能：
-        逐只走「52 周低点过滤 → 形态识别 → 突破确认 → 六条分级」，
+        先按三道资格过滤建出参与形态扫描的集合（ST → 退市整理 → 亏损股），
+        再逐只走「52 周低点过滤 → 形态识别 → 突破确认 → 六条分级」，
         与候选生成走**同一份实现**，保证「候选」与「对账数字」不会两套口径。
+
+        三道资格过滤的顺序与原脚本 `scan_core.py:136-161` 一致，且**必须**在
+        「取 K 线 + 52 周低点过滤」之前——它改变的是「参与形态扫描的股票集合」，
+        不是某只票的形态判定。亏损股判定见 `_loss_flags`：`np_ttm < 0` 或
+        `np_kcf_ttm < 0` 剔除，任一字段空值也剔除（不默认放行）。
 
     参数：
         as_of: 交易日。
         data: 只读数据端口。
 
     返回：(分档明细列表, 漏斗统计字典)。明细每项含
-          code/name/close_cents/neckline_cents/grade/hits/breakout/bars。
+          code/name/close_cents/neckline_cents/grade/hits/breakout。
+          统计字典的键与原脚本 `scan_core.py:164-169` 对齐：
+          `total`（**剔 ST/退市后**的只数，契约漏斗第 1 项）、`st_excluded`、
+          `delist_excluded`、`loss_excluded`、`np_missing`、`loss_np_neg`、
+          `loss_kcf_neg`、`qual`，以及下限各段 `no_data` / `too_short` /
+          `pool_out` / `no_shape` / `no_break` / `graded` / `tier_a~d`。
 
     异常：无（个股数据缺失即跳过并计数）。
 
@@ -383,6 +461,13 @@ def scan_shape_pool(
     # 漏斗统计：键名与原脚本 stat 对齐，便于逐项对账
     stat: dict[str, int] = {
         "total": 0,
+        "st_excluded": 0,
+        "delist_excluded": 0,
+        "loss_excluded": 0,
+        "np_missing": 0,
+        "loss_np_neg": 0,
+        "loss_kcf_neg": 0,
+        "qual": 0,
         "no_data": 0,
         "too_short": 0,
         "pool_out": 0,
@@ -394,20 +479,52 @@ def scan_shape_pool(
         "tier_c": 0,
         "tier_d": 0,
     }
+    # 准备阶段先按「ST → 退市 → 亏损」三道资格过滤建出 qual 集合，
+    # 再进形态主循环——与原脚本 `scan_core.py:136-173` 的顺序一致。
+    # 这一顺序不是风格问题：亏损过滤改变的是「参与形态扫描的股票集合」，
+    # 若在循环里逐只判，统计次序会与契约漏斗的逐级减法对不上。
+    qualified: list[dict[str, Any]] = []
     for item in data.pool(as_of_text):
         code = str(item.get("code", ""))
-        name = str(item.get("name", ""))
         if not code:
             continue
-        stat["total"] += 1
         # ST 与退市整理股不参与（与右长同口径，均有池字段兜底）
         if int(item.get("st", 0) or 0) == 1:
+            stat["st_excluded"] += 1
             continue
         # delist_phase 是标记列：'0'/'' 表示未进入退市整理，非 0 值才算退市整理股；
         # 不能直接判真值，否则字符串 '0' 会被当成已退市，整池被误剔
         delist_flag = str(item.get("delist_phase", "") or "").strip()
         if delist_flag not in ("", "0"):
+            stat["delist_excluded"] += 1
             continue
+        qualified.append(item)
+    # 亏损股资格过滤：np_ttm<0 或 np_kcf_ttm<0 剔除；任一字段空值记 missing 并剔除
+    # （判据逐字照抄原脚本 `scan_core.py:144-161`，不默认放行）
+    loss_codes: set[str] = set()
+    missing_codes: set[str] = set()
+    for item in qualified:
+        code = str(item.get("code", ""))
+        is_missing, np_neg, kcf_neg = _loss_flags(data.indicators(code, as_of_text))
+        if is_missing:
+            missing_codes.add(code)
+            continue
+        if np_neg:
+            stat["loss_np_neg"] += 1
+        if kcf_neg:
+            stat["loss_kcf_neg"] += 1
+        if np_neg or kcf_neg:
+            loss_codes.add(code)
+    stat["loss_excluded"] = len(loss_codes)
+    stat["np_missing"] = len(missing_codes)
+    # 注意：`total` 沿契约口径只计到「剔 ST / 退市后」的 4,424，不把 ST 与退市算进去
+    stat["total"] = len(qualified)
+    for item in qualified:
+        code = str(item.get("code", ""))
+        name = str(item.get("name", ""))
+        if code in loss_codes or code in missing_codes:
+            continue
+        stat["qual"] += 1
         bars = data.bars(code, as_of_text, request_bars)
         if not bars:
             stat["no_data"] += 1
@@ -428,6 +545,15 @@ def scan_shape_pool(
             stat["no_data"] += 1
             continue
         close_cents = int(bars[end_index]["close_cents"])
+        # 必须用 Decimal 而非 float：这只票正好落在判据边界上，float 结果不可靠。
+        # 002958 青农商行 2026-12-03 收盘 299 分、52 周最低 260 分，涨幅精确等于 15%，
+        # 策略定稿写的是「≤15%」闭区间，应留池。三种算法实测：
+        #   分单位除法 299/260-1        -> 0.1499999999999999（< 0.15，留池，碰巧对）
+        #   元单位除法 (299/100)/(260/100)-1 -> 0.15000000000000013（> 0.15，误剔）
+        #   元单位乘法 299/100 > (260/100)*1.15=2.9899999999999998 -> 真（误剔，旧脚本走这条）
+        # 即 float 的结论随单位与写法反转，只有 Decimal 恒得 0.15 且 0.15 > 0.15 为假。
+        # 旧脚本因乘法式误剔得 1141；用户 2026-12-09 拍板以 1142 为准，
+        # 依据 docs/决策/裁定_20261209_右交形态池基准.md。本行不是 bug，请勿改回 float。
         rise = Decimal(close_cents) / Decimal(low_52w) - _ONE
         if rise > config.RIGHT_POOL_MAX_RATIO:
             stat["pool_out"] += 1

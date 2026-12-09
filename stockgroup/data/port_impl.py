@@ -37,14 +37,21 @@
        （现在指向 12-08），回放历史日期时会读到未来数据。本实现按文件名里的日期
        逐份筛，只取 ≤ as_of 的。
 
-    3. **`indicators()` 不回退，缺当日份即返 None。** 与估值不同：12-03 缺
-       `indicators_20261203.csv` 时，12-03 的实跑里左长分批的 F1~F4 本来就是
-       fail-closed 全拒（`addposition.py:147-151` 已登记），没有「回退后才对得上」
-       的历史基准。财务口径跨期回退比估值回退危险得多（用上一季的 ROE 判当季加仓
-       是实质性的判据污染），所以这里宁缺勿滥。`indicators()` 会顺带把
-       `财务/derived/derived_latest.csv` 里最新报告期的 `deduct_q` / `deduct_qoq`
-       合并进来——契约 `csv-contracts.md:92` 明确要求这两个字段必须能从
-       `indicators()` 读到。
+    3. **`indicators()` 也回退到「不晚于 as_of 的最近一份」（2026-12-09 订正）。**
+       原来不回退、缺当日份即返 None，理由是「跨期回退会污染判据」。该理由不成立：
+       财务数据本身就是按**报告期**（季度）变化的存量事实，不存在「当日份」概念，
+       一份 12-01 采集的表装的就是 2026 三季报，12-03 用它判定不是偷看未来。
+       反倒是原脚本 `scan_core.py:12` 用 `indicators_latest.csv`（永远最新）才是
+       真实的偷看未来，本实现比原脚本更严谨。实测 12-01/12-04/12-07/12-08/latest
+       五份在 12-03 口径下结果完全相同（`loss=1484 / missing=13 / qual=2927`），
+       所以这次订正不影响任何验收基准。
+       **副作用（已告知开发经理，W82 回执列明）**：左长分批的 F2 判据
+       （`addposition.py:170-175`）在「当日无财务表」的日子，从此前的「取不到 →
+       fail-closed 全拒」变成「用更早一份判」。这是本订正刻意接受的：宁可判据
+       有据可依，也不要因为缺一份当日副本就把加仓永久判死。
+       `indicators()` 会顺带把 `财务/derived/derived_latest.csv` 里最新报告期的
+       `deduct_q` / `deduct_qoq` 合并进来——契约 `csv-contracts.md:92` 明确要求
+       这两个字段必须能从 `indicators()` 读到。
 
 参数：
     见 `HubDataPort.__init__`。
@@ -110,6 +117,32 @@ DERIVED_LATEST_FILE: str = "derived_latest.csv"
 
 # derived 表里需要并进 indicators 的两列（契约 csv-contracts.md:92 强制要求）
 DERIVED_MERGE_COLUMNS: tuple[str, ...] = ("period", "deduct_q", "deduct_qoq")
+
+# `derived_latest.csv` 的完整 16 列，**必须逐字按磁盘上的列序写**
+# （2026-12-09 订正）：`csvio.validate_columns` 严格比列序，不接受子集与乱序。
+# 原先把 `("code","name") + DERIVED_MERGE_COLUMNS + (其余)` 拼出来，得到的是
+# `…,period,deduct_q,deduct_qoq,rev_q,…`，与磁盘上的
+# `…,period,rev_q,cost_q,np_parent_q,deduct_q,kcf_q,…,np_qoq,deduct_qoq,rev_qoq`
+# 不一致，会抛 `ContractError`。这个错此前一直没暴露，因为 `indicators()` 在
+# 12-03 直接返回 None（不回退）根本没走到这行；本次回退订正才让它第一次被执行。
+DERIVED_COLUMNS: tuple[str, ...] = (
+    "code",
+    "name",
+    "period",
+    "rev_q",
+    "cost_q",
+    "np_parent_q",
+    "deduct_q",
+    "kcf_q",
+    "gross_margin_q",
+    "rev_ytd",
+    "np_parent_ytd",
+    "deduct_ytd",
+    "kcf_ytd",
+    "np_qoq",
+    "deduct_qoq",
+    "rev_qoq",
+)
 
 # 未进入退市整理的取值集合；不能直接判真值（字符串 '0' 是真值），
 # 同一个坑 forceexit.py:57-60 已记录
@@ -246,8 +279,10 @@ class HubDataPort:
 
         功能：
             只认 `as_of` 当天那一份，**不做任何回退**。用于 `pool` / `snapshot` /
-            `moneyflow` / `indicators` 这四个「当日截面」数据集——用别的日期的截面
-            冒充当日截面会直接污染判据。
+            `moneyflow` 这三个「当日截面」数据集——用别的日期的截面冒充当日截面会
+            直接污染判据。`indicators` / `valuation` 两个**按报告期或低频更新**的
+            数据集不走这里，改走 `_latest_csv_at_or_before`（见模块 docstring
+            第 2、3 条）。
 
         参数：
             subdir: data_hub 下的子目录名。
@@ -483,23 +518,27 @@ class HubDataPort:
             `csv-contracts.md:92` 明确要求 `indicators()` 必须能读到这两列，
             否则左长分批的 F2 判据永远判不过。
 
-            **不回退到更早的日期份**：见模块 docstring 第 3 条。12-03 没有
-            `indicators_20261203.csv`，所以回放 12-03 时本方法返回 None，
-            加仓路径按 fail-closed 全拒——这与 12-03 的真实交付一致。
+            **按「不晚于 as_of 的最近一份」回退**（见模块 docstring 第 3 条，
+            与 `valuation()` 同一套 `_latest_csv_at_or_before` 规则）。
+            财务数据按报告期变化、没有「当日份」概念：12-03 没有
+            `indicators_20261203.csv`，此时用 12-01 那份（装的是 2026 三季报）
+            判定，不是偷看未来。返回值的 `source_date` 记录实际取到的是哪一天的份，
+            让调用方与报告都能看出这份财务表的采集日。
 
         参数：
             code: 6 位股票代码。
             as_of: 交易日 `'YYYY-MM-DD'`。
 
         返回：
-            指标字典（33 列原值 + 3 列派生值）；当日无文件或该股不在表内返回 None。
+            指标字典（33 列原值 + 3 列派生值 + `source_date`）；没有任何不晚于
+            as_of 的日期份或该股不在表内返回 None。
 
         异常：
-            `ContractError`: 当日份存在但列不符契约。
+            `ContractError`: 命中份存在但列不符契约。
 
         副作用：读两个 CSV（首次访问时）。
         """
-        path = self._dated_csv(INDICATORS_SUBDIR, INDICATORS_PREFIX, as_of)
+        path = self._latest_csv_at_or_before(INDICATORS_SUBDIR, INDICATORS_PREFIX, as_of)
         if path is None:
             return None
         index = self._load_indexed("indicators", path, INDICATORS_COLUMNS)
@@ -507,6 +546,9 @@ class HubDataPort:
         if raw is None:
             return None
         payload: dict[str, Any] = dict(raw)
+        # 实际取到的是哪一天采集的财务表：文件名里的日期比行内 report_date 更可信
+        # （report_date 是报告期末，同一报告期会有多天采集的副本）
+        payload["source_date"] = path.stem[len(INDICATORS_PREFIX):]
         # 派生表的列头契约未在 contracts.py 登记（16 列、按报告期分文件），
         # 这里只取需要的三列，用文件自带表头读，避免为一处合并新增一份列契约
         derived_path = self._hub_dir / DERIVED_SUBDIR / DERIVED_LATEST_FILE
@@ -542,21 +584,8 @@ class HubDataPort:
         key = ("derived_latest", str(path))
         cached = self._cache.get(key)
         if cached is None:
-            columns = ("code", "name") + DERIVED_MERGE_COLUMNS + (
-                "rev_q",
-                "cost_q",
-                "np_parent_q",
-                "kcf_q",
-                "gross_margin_q",
-                "rev_ytd",
-                "np_parent_ytd",
-                "deduct_ytd",
-                "kcf_ytd",
-                "np_qoq",
-                "rev_qoq",
-            )
             cached = {}
-            for row in csvio.read_csv(path, columns):
+            for row in csvio.read_csv(path, DERIVED_COLUMNS):
                 code_text = str(row.get("code", "") or "").strip()
                 if not code_text:
                     continue
