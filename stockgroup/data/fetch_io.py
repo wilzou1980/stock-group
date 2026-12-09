@@ -33,9 +33,24 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
+from typing import Any
+
+# 快照与末根收盘的一致性容差，单位「百分比」：0.5 表示 0.5%。
+# 与旧脚本 `build_trade_data.py:478` 的 `> 0.005` 同口径，只是这里用百分数登记，
+# 因为 meta.json 的 `validate.tol` 历来写 0.5，改成小数会让逐项对账对不上
+VALIDATE_TOL_PERCENT: float = 0.5
+
+# 上面那个容差的比值写法。比较时必须走 Decimal，不能走 float：
+# 0.5% 这类边界上 float 的表示误差会让「恰好等于容差」的样本随机落进或落出
+VALIDATE_TOL_RATIO: Decimal = Decimal("0.005")
+
+# 读 K 线 CSV 末行时从文件尾部取的字节数。单行不到 60 字节，8 KB 可覆盖上百行；
+# 取尾巴而不是整份文件，是为了让 4,606 只逐个校验不必把 140 MB 全读进内存
+_TAIL_BYTES: int = 8192
 
 # 落盘时价格保留几位小数。原脚本用四位，与 trade_data 现有文件逐字一致
 PRICE_DECIMALS: str = "0.0001"
@@ -278,23 +293,37 @@ def write_meta_json(
     stat: CollectStat,
     workers: int,
     collide: dict[str, str],
+    *,
+    elapsed_sec: float | None = None,
+    codes: Sequence[str] | None = None,
+    snapshot: Mapping[str, Mapping[str, str]] | None = None,
 ) -> None:
     """写 `meta.json`，登记本次采集的口径与数字。
 
     功能：
         字段沿用 `trade_data/meta.json` 的口径（`generated_at` / `stocks` /
         `etf` / `index` / `fail` / `first_day` / `last_day` / `snapshot` /
-        `price_adjust` / `collide_fixed`），采集员能按同一套键复核，不必去猜。
+        `price_adjust` / `collide_fixed` / `elapsed_sec` / `validate`），
+        采集员能按同一套键逐项复核，不必去猜。
 
         `as_of` 取全池最新交易日，而不是命令行给的日期：命令行讨的是「跑到哪天」，
         服务器可能还没出当天数据，这时落盘的实际截面是前一交易日，`as_of` 必须
         如实反映落盘内容（否则下游 `check` 会按错误的日子对账）。
+
+        `validate` 与 `elapsed_sec` 是 P-03（新旧并行 7 天逐项对账）的必需键，
+        旧脚本 `build_trade_data.py:493-517` 一直有。两者都是「可缺省但不可错写」：
+        调用方没给就写 `None`/零值形态，绝不编造一个看起来像实测的数。
 
     参数：
         out_dir: 落盘根目录。
         stat: 本次统计。
         workers: 实际使用的并发数。
         collide: 同码四只的前缀映射（原样登记，便于事后追溯是否加过前缀）。
+        elapsed_sec: 端到端总耗时（秒），由调用方计时后传入；None 表示未计时，
+            此时该键写 `null` 而不是 0.0——`0.0` 会被误读成「瞬间跑完」。
+        codes: 全池个股代码顺序，用于 `validate` 遍历；None 表示不计算校验段。
+        snapshot: 本次快照（代码 → 字段字典），用于与 CSV 末根收盘比对；
+            None 表示不计算校验段。
 
     返回：无。
 
@@ -305,6 +334,7 @@ def write_meta_json(
     payload = {
         "as_of": stat.last_day,
         "generated_at": _utc_like_now(),
+        "elapsed_sec": None if elapsed_sec is None else round(elapsed_sec, 1),
         "source": "daily=腾讯前复权(qfq)；snapshot=Wind首发+腾讯兜底",
         "scope": "沪深主板+创业板，排除科创板(688/689)与北交所(920/8/4)",
         "stocks": stat.stocks,
@@ -328,9 +358,150 @@ def write_meta_json(
         },
         "price_adjust": "前复权 qfq；复权基准为取数当日，除权后须重新生成",
         "collide_fixed": collide,
+        "validate": compute_validate(out_dir, codes or [], stat.last_day, snapshot or {}),
     }
     text = json.dumps(payload, ensure_ascii=False, indent=1)
     (out_dir / "meta.json").write_text(text + os.linesep, encoding="utf-8")
+
+
+def compute_validate(
+    out_dir: Path,
+    codes: Sequence[str],
+    last_day: str,
+    snapshot: Mapping[str, Mapping[str, str]],
+) -> dict[str, Any]:
+    """自校验：CSV 末根收盘 vs 快照最新价。
+
+    功能：
+        **这是同一份产物内部的自比，不是跟别人比**：`daily/<code>.csv` 的末根
+        收盘价应等于 `quotes_latest.csv` 里同一只的 `last`。两者本该一致——都
+        来自同一交易日的同一市场，不一致说明抓数或落盘有错（复权基准错、陈旧
+        缓存、写串文件）。旧脚本 `build_trade_data.py:463-491` 就是这么比的，
+        这里同口径复刻，只把浮点比较换成 `Decimal`。
+
+        口径拆分与旧脚本逐字一致：
+
+        - `compared`：**有有效快照**的只数（快照里 `last` 大于 0，缺口不算）；
+        - `compared_same_day`：其中末根交易日等于全池 `last_day`、真正参与比对的只数；
+        - `stale_not_compared`：`compared - compared_same_day`，即末根滞后（停牌）的只数；
+        - `mismatch`：偏差超过容差的只数；
+        - `tol`：容差，**写 0.5 表示 0.5%**，与旧脚本同口径，别改成 0.005；
+        - `samples`：前 10 条不一致样本，形如 `[code, csv收盘, 快照last]`。
+
+        停牌（末根日期滞后）单独计入 `stale_not_compared`，不混进 `compared`，
+        也不判不一致——停牌当天本来就没有新收盘，比了只会制造假告警。
+
+        读不到 CSV 或快照的只一律跳过并各自计数，绝不补 0 冒充已比对。
+
+    参数：
+        out_dir: 落盘根目录，其下有 `daily/` 与 `quotes_latest.csv`。
+        codes: 全池个股代码顺序（不含 ETF/指数——它们没有快照）。
+        last_day: 全池最新交易日，`YYYY-MM-DD`。
+        snapshot: 本次快照（代码 → 字段字典）。
+
+    返回：
+        六键字典，键名与旧脚本逐字一致。
+
+    异常：无。任何读取失败都只让该只退出比对，不打断整段校验。
+
+    副作用：逐个打开 `daily/<code>.csv`（只读，且只读文件尾部）。
+    """
+    compared = 0
+    compared_same_day = 0
+    mismatched: list[list[Any]] = []
+    for code in codes:
+        # 快照缺这一只、或快照价格为 0（缺口只）→ 无从比对，不计入分母
+        record = snapshot.get(code)
+        if not record:
+            continue
+        last_text = str(record.get("last", "") or "").strip()
+        if not _is_positive_decimal(last_text):
+            continue
+        # CSV 末根：读不到就当这只没落盘，跳过（不补 0）
+        row = _read_last_kline_row(out_dir / "daily" / f"{code}.csv")
+        if row is None or len(row) < 5:
+            continue
+        compared += 1
+        # 末根日期不等于全池最新交易日 → 当天停牌，末根是旧数据，不比
+        if row[0] != last_day:
+            continue
+        compared_same_day += 1
+        close_text = row[4].strip()
+        if not _is_positive_decimal(close_text):
+            continue
+        close_value = Decimal(close_text)
+        last_value = Decimal(last_text)
+        # 偏差比例 = |csv收盘 - 快照last| / 快照last，超容差才记一条
+        if abs(close_value - last_value) / last_value > VALIDATE_TOL_RATIO:
+            mismatched.append([code, close_text, last_text])
+    return {
+        "compared": compared,
+        "compared_same_day": compared_same_day,
+        "stale_not_compared": compared - compared_same_day,
+        "mismatch": len(mismatched),
+        "tol": VALIDATE_TOL_PERCENT,
+        "samples": mismatched[:10],
+    }
+
+
+def _read_last_kline_row(path: Path) -> list[str] | None:
+    """读 K 线 CSV 的最后一条数据行。
+
+    功能：
+        只读文件尾部 8 KB 再取最后一个非空行，不把整份 640 行文件读进内存——
+        全池 4,606 只逐个整读约 140 MB，纯属浪费。表头行天然不会被取到，因为
+        尾部块里要么没有表头，要么表头不是最后一行。
+
+    参数：
+        path: K 线 CSV 路径。
+
+    返回：
+        该行的字段列表；文件不存在、为空、或只有表头时返回 None。
+
+    异常：无（读取失败按「读不到」处理）。
+
+    副作用：打开并读取该文件尾部。
+    """
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            if size <= 0:
+                return None
+            # 尾部最多取 8 KB：640 行的行情文件单行不到 60 字节，8 KB 足够覆盖
+            handle.seek(max(0, size - _TAIL_BYTES))
+            tail = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    lines = [line for line in tail.splitlines() if line.strip()]
+    if not lines:
+        return None
+    return lines[-1].split(",")
+
+
+def _is_positive_decimal(text: str) -> bool:
+    """判断一个字符串是不是大于零的十进制数。
+
+    功能：
+        快照与 CSV 里都是字符串，`"0"` 表示缺口/无价，`.strip()` 后仍可能为空。
+        用 `Decimal` 判而不用 `float()`：`float("nan")`、`float("inf")` 都能过
+        转换却比不了大小，`Decimal` 能显式拒绝非有限值。
+
+    参数：
+        text: 待判字符串。
+
+    返回：
+        可解析、有限、且大于 0 时返回 True，其余 False。
+
+    异常：无。
+
+    副作用：无。
+    """
+    try:
+        value = Decimal(text)
+    except (InvalidOperation, ValueError):
+        return False
+    return value.is_finite() and value > 0
 
 
 def _utc_like_now() -> str:

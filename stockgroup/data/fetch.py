@@ -47,6 +47,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -535,6 +536,11 @@ def collect_all(out_dir: Path, workers: int = WORKERS_DEFAULT) -> CollectStat:
         创建目录与文件；发起大量 HTTPS 请求；读取 Wind 凭据（只读）。
     """
     effective_workers = clamp_workers(workers)
+    # 采集段计时起点：从建目录到写 meta，覆盖抓数+落盘，**不含灌库**。
+    # 这是 meta.json 的 elapsed_sec 口径，与旧脚本 build_trade_data.py 的
+    # `time.time() - t0` 同范围（旧脚本也不灌库），P-03 逐项对账才能对上。
+    # 端到端（含灌库）的耗时由 cmd_collect 另算给 --json，两者不是同一个数。
+    started = time.monotonic()
     for kind in _KLINE_SUBDIRS:
         (out_dir / kind).mkdir(parents=True, exist_ok=True)
 
@@ -573,5 +579,13 @@ def collect_all(out_dir: Path, workers: int = WORKERS_DEFAULT) -> CollectStat:
     stat.first_day = min(first_days) if first_days else ""
     stat.last_day = max(last_days) if last_days else ""
 
-    write_meta_json(out_dir, stat, effective_workers, COLLIDE)
+    write_meta_json(
+        out_dir,
+        stat,
+        effective_workers,
+        COLLIDE,
+        elapsed_sec=time.monotonic() - started,
+        codes=codes,
+        snapshot=snapshot,
+    )
     return stat

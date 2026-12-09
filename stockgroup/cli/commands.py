@@ -36,6 +36,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from stockgroup import config
 from stockgroup.cli.parser import SUBCOMMAND_PURPOSE
@@ -47,6 +48,11 @@ from stockgroup.cli.schema import (
 )
 from stockgroup.data import csvio, db, fetch, store
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
+
+# 本机固定时区偏移，用于 `--json` 的 ISO 8601 时间戳（契约 D.4 要求带 `+08:00`）。
+# 不读系统时区、不用 `time.strftime("%z")`：后者在 Windows 下常返回空串，
+# 拼出来的时间戳会缺偏移，下游按 ISO 解析会直接失败
+_LOCAL_UTC_OFFSET: str = "+08:00"
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -432,21 +438,135 @@ def cmd_collect(args: argparse.Namespace) -> int:
         由数据收集员从那儿搬；`D:\\AI文档\\BOT` 是只读区，`--out` 指进去一律拒绝。
 
         `--json` 时标准输出只有一段纯 JSON（可被 `json.loads` 直接解析），
-        过程日志一律走标准错误——混在一起会让调用方解析不到。
+        过程日志一律走标准错误——混在一起会让调用方解析不到。JSON 形态按
+        `cli-contracts.md` D.5.3（已定稿）出，成功与失败都是**一行**。
+
+        **失败形态不是靠 `main()` 打中文**：契约 D.5.3 定了五种 `code`，都要带
+        `ok:false` + `code` + `message` + `exit_code`。所以本函数自己捕获项目异常，
+        翻译成契约形态后再返回退出码——`main()` 那条「打中文到 stderr」的分支
+        只能覆盖非 `collect` 命令，覆盖不了这里的机器可读形态。
 
     参数：
         args: 含 `as_of`（已归一化的 date）、`workers`、`out`、`db`、`json_output`。
 
     返回：
-        进程退出码：0 全部成功；2 有证券抓取失败（`fail > 0`）；
+        进程退出码：0 全部成功；1 用法错误；2 有证券抓取失败、灌库坏行、门禁失败；
         3 数据源不可用（universe 不存在、目标库未初始化）。
 
     异常：
-        `UsageError`: `--workers` 超出 2~32；`--out` 落在只读区 `D:\\AI文档\\BOT`。
-        `DataMissingError`: universe 源不存在，或目标库缺 `bar` 表。
+        无。项目异常都在本函数内翻成契约形态，不向外抛。
 
     副作用：
-        创建 `--out` 目录与 CSV 文件；写 `bar` 表；打印日志。
+        创建 `--out` 目录与 CSV 文件；写 `bar` 表；打印日志与结果。
+    """
+    try:
+        return _collect_impl(args)
+    except UsageError as err:
+        return _emit_collect_failure(
+            args, "usage_error", str(err), 1, extra=None
+        )
+    except DataMissingError as err:
+        return _emit_collect_failure(
+            args,
+            "data_missing",
+            str(err),
+            3,
+            extra={
+                "out_dir": _collect_out_dir(args),
+                "db": str(Path(args.db) if args.db else config.DB_PATH),
+            },
+        )
+    except GateFailure as err:
+        return _emit_collect_failure(args, "gate_failure", str(err), 2, extra=None)
+
+
+def _collect_out_dir(args: argparse.Namespace) -> str:
+    """给出本次 `collect` 实际使用的落盘目录。
+
+    功能：
+        失败形态要回报 `out_dir` 便于定位，但取值逻辑与 `_collect_impl` 必须
+        同源，否则错误消息里指的目录与实际写的目录会不一致。抽成一个小函数
+        让两处共用一个实现。
+
+    参数：
+        args: 含 `out`。
+
+    返回：
+        落盘目录的字符串形式。
+
+    异常：无。
+
+    副作用：无。
+    """
+    return str(Path(args.out) if args.out else config.COLLECT_OUT_DIR)
+
+
+def _emit_collect_failure(
+    args: argparse.Namespace,
+    code: str,
+    message: str,
+    exit_code: int,
+    *,
+    extra: dict[str, Any] | None,
+) -> int:
+    """按契约 D.5.3 输出 `collect` 的失败形态并返回退出码。
+
+    功能：
+        `--json` 时往**标准输出**写一行 `{"ok": false, "code": ..., "message": ...,
+        "exit_code": ...}`（外加该情形该给的额外字段）；文本模式往标准错误写一句
+        中文，标准输出留空。两种模式都不重复打第二遍——契约 J-03 要求
+        「stdout 只有一行」。
+
+    参数：
+        args: 含 `json_output`。
+        code: 契约里的失败码，五种之一。
+        message: 面向人的错误摘要。
+        exit_code: 与 `code` 配对的退出码，必须与返回值一致。
+        extra: 该情形额外要给的字段；None 表示不带。
+
+    返回：
+        传入的 `exit_code`，供调用方直接 `return`。
+
+    异常：无。
+
+    副作用：向标准输出或标准错误写文本。
+    """
+    if args.json_output:
+        payload: dict[str, Any] = {
+            "ok": False,
+            "code": code,
+            "message": message,
+            "exit_code": exit_code,
+        }
+        if extra:
+            payload.update(extra)
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(f"[collect] {message}", file=sys.stderr)
+    return exit_code
+
+
+def _collect_impl(args: argparse.Namespace) -> int:
+    """`collect` 的主流程：校验 → 抓数落盘 → 灌库 → 输出。
+
+    功能：
+        拆出来是为了让 `cmd_collect` 只管异常翻译，主流程线性可读。校验全部
+        前置：参数、只读区、目标库结构都在**抓数之前**判完——抓一次全池要十几
+        分钟，跑到最后才发现库没建，纯属浪费别人的停电窗口。
+
+    参数：
+        args: 见 `cmd_collect`。
+
+    返回：
+        0 成功；2 抓取失败或灌库坏行或快照全缺；3 数据源不可用。
+
+    异常：
+        `UsageError`: `--workers` 越界、`--out` 落在只读区。
+        `DataMissingError`: universe 源不存在、目标库未初始化。
+        `GateFailure`: 腾讯整体不可用。
+
+    副作用：
+        建目录写文件、写 `bar` 表、打印。
     """
     if args.workers < 2 or args.workers > 32:
         raise UsageError(f"collect 的 --workers 只能是 2~32，收到 {args.workers}")
@@ -456,9 +576,32 @@ def cmd_collect(args: argparse.Namespace) -> int:
     _reject_readonly_out(out_dir)
     db_path = Path(args.db) if args.db else config.DB_PATH
 
+    # 目标库结构必须在抓数之前验完：抓一次全池要十几到二十几分钟，跑到最后才
+    # 发现库没建，等于白烧一个窗口。验完立刻断开，灌库时再连——中间那段时间
+    # 不该占着连接，否则 SQLite 的 -wal 会一直挂着，别人没法 checkpoint
+    probe_conn = db.connect(db_path)
+    try:
+        _require_bar_table(probe_conn, db_path)
+    finally:
+        probe_conn.close()
+
     started = time.monotonic()
     stat = fetch.collect_all(out_dir, workers=args.workers)
     fetch_elapsed = time.monotonic() - started
+
+    # 腾讯整体不可用：一只都没落盘却有失败计数，说明不是个别断连而是源整体挂了。
+    # 契约 D.5.3 给它单列一个 code（source_unavailable，退出码 3），不能混进
+    # fetch_failed——后者是「抓了但有几只没抓到」可重跑补，前者重跑无用须报警。
+    # **必须在灌库之前判**：stocks=0 时 first_day 是空串，拿它去灌库只会把
+    # 「源挂了」伪装成「灌了 0 行」的成功，退出码就变成 0 了
+    if stat.stocks == 0 and stat.fail > 0:
+        return _emit_collect_failure(
+            args,
+            "source_unavailable",
+            f"腾讯行情源整体不可用：stocks=0 fail={stat.fail}，一只都没抓到",
+            3,
+            extra={"fail": stat.fail, "elapsed_sec": round(time.monotonic() - started, 1)},
+        )
 
     conn = db.connect(db_path)
     try:
@@ -470,8 +613,10 @@ def cmd_collect(args: argparse.Namespace) -> int:
     elapsed = time.monotonic() - started
 
     payload = {
+        "ok": True,
+        "exit_code": 0,
         "as_of": stat.last_day,
-        "generated_at": _now_text(),
+        "generated_at": _now_iso_text(),
         "elapsed_sec": round(elapsed, 1),
         "fetch_sec": round(fetch_elapsed, 1),
         "stocks": stat.stocks,
@@ -480,35 +625,59 @@ def cmd_collect(args: argparse.Namespace) -> int:
         "fail": stat.fail,
         "wind_got": stat.wind_got,
         "tencent_fallback": stat.tencent_fallback,
-        "suspended": stat.suspended,
-        "gaps": stat.gaps,
+        # 契约 D.5.3：只数与代码列表两个字段都要，字符串塞不下两种事实
+        "suspended": {"count": len(stat.suspended), "codes": list(stat.suspended)},
+        "gaps": {"count": len(stat.gaps), "codes": list(stat.gaps)},
         "rows_inserted": ingest_stat.rows,
         "bad_rows": ingest_stat.bad,
+        "files": stat.files,
+        "first_day": stat.first_day,
+        "last_day": stat.last_day,
         "db": str(db_path),
+        "db_size_mb": _db_size_mb(db_path),
         "out_dir": str(out_dir),
     }
+    # 退出码先定：契约 J-03 要求 stdout 只有一行，绝不能先打成功 JSON 再补失败 JSON。
+    # 抓数先于灌库，故 fetch_failed 优先于 gate_failure（契约 D.5.3 的「按先发生者报」）
+    if stat.fail:
+        failure_code, failure_message, exit_code = (
+            "fetch_failed",
+            f"有 {stat.fail} 只抓取失败",
+            2,
+        )
+    elif ingest_stat.bad:
+        failure_code, failure_message, exit_code = (
+            "gate_failure",
+            f"灌库有 {ingest_stat.bad} 行解析失败被跳过",
+            2,
+        )
+    else:
+        failure_code, failure_message, exit_code = "", "", 0
+
     if args.json_output:
+        if exit_code:
+            payload["ok"] = False
+            payload["exit_code"] = exit_code
+            payload["code"] = failure_code
+            payload["message"] = failure_message
         print(json.dumps(payload, ensure_ascii=False))
     else:
+        # 契约 D.7：三行结果写 stdout，失败明细留 stderr
         print(
             f"[collect] as_of={stat.last_day} stocks={stat.stocks} "
-            f"etf={stat.etf} index={stat.index} fail={stat.fail}",
-            file=sys.stderr,
+            f"etf={stat.etf} index={stat.index} fail={stat.fail}"
         )
         print(
             f"[collect] snapshot wind={stat.wind_got} tencent={stat.tencent_fallback} "
-            f"suspended={len(stat.suspended)} gaps={len(stat.gaps)}",
-            file=sys.stderr,
+            f"suspended={len(stat.suspended)} gaps={len(stat.gaps)}"
         )
         print(
             f"[collect] rows={ingest_stat.rows} inserted, elapsed={elapsed:.2f}s, "
-            f"db={_db_size_mb(db_path):.1f}MB, out={out_dir}",
-            file=sys.stderr,
+            f"db={_db_size_mb(db_path):.1f}MB, out={out_dir}"
         )
-    if stat.fail:
-        print(f"[collect] fail={stat.fail} 只抓取失败（退出码 2）", file=sys.stderr)
-        return 2
-    return 0
+        if exit_code:
+            print(f"[collect] {failure_message}（退出码 {exit_code}）", file=sys.stderr)
+    return exit_code
 
 
 def _reject_readonly_out(out_dir: Path) -> None:
@@ -584,20 +753,25 @@ def _source_root(root: Path) -> Iterator[None]:
         config.TRADE_DATA_DIR = original
 
 
-def _now_text() -> str:
-    """取当前本地时间，格式化成 `YYYY-MM-DD HH:MM:SS`。
+def _now_iso_text() -> str:
+    """取当前本地时间，格式化成 ISO 8601 带 `+08:00` 偏移。
 
     功能：
-        `--json` 里的 `generated_at` 与 `meta.json` 同形（本地时间字符串），
-        便于人读；库内时间列一律 UTC，这一处只用于展示元数据。
+        `--json` 的 `generated_at` 按契约 D.4 必须用 ISO 形态（`2026-12-06T21:46:18+08:00`），
+        固定 `+08:00` 不用 `Z`。**这与 `_now_text()` 不是同一字段的两种写法**：
+        `meta.json` 是跨系统对账用（老形态），JSON 是程序消费用（ISO），
+        契约明确要求两处分别处理，不能共用同一个函数。
+
+        `time.strftime("%z")` 在部分平台返回空串，不能依赖它拼偏移，所以偏移
+        直接写死 `+08:00`——本程序只在中国境内单机运行，没有跨时区需求。
 
     参数：无。
 
     返回：
-        形如 `2026-12-06 21:30:00` 的字符串。
+        形如 `2026-12-06T21:46:18+08:00` 的字符串。
 
     异常：无。
 
     副作用：无。
     """
-    return time.strftime("%Y-%m-%d %H:%M:%S")
+    return time.strftime("%Y-%m-%dT%H:%M:%S") + _LOCAL_UTC_OFFSET
