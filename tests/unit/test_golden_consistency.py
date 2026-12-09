@@ -224,10 +224,37 @@ def test_golden_1203_right_shape_funnel_closes_to_zero() -> None:
     assert previous == 0, f"漏斗最后一级 remain 必须为 0，实得 {previous}"
 
 
+def test_golden_1203_funnel_labels_match_counters() -> None:
+    """漏斗每一级的语义标签必须与策略 stat 计数器逐级对应，且顺序不得错位。
+
+    功能：防止「数值对、语义错」——12-03 曾出现六行 step 标签整体错位
+    （1484 被标成「日K不足130根」实为 loss_excluded 等），而只校验 remain
+    递推的断言无法发现。本用例把 counter 名按 right.py 真实剔除顺序钉死。
+    参数：无。
+    返回：无。
+    异常：标签错位、counter 名不在允许集合、顺序不符即抛 AssertionError。
+    副作用：无。
+    """
+    # 顺序逐字对应 stockgroup/traders/right.py 的剔除顺序，此处独立抄写不引用生产常量
+    expected = [
+        ("可交易池", "-"),
+        ("亏损股剔除", "loss_excluded"),
+        ("财务字段缺失剔除", "np_missing"),
+        ("无K线数据", "no_data"),
+        ("日K不足135根", "too_short"),
+        ("距52周低点过远", "pool_out"),
+        ("无筑底形态", "no_shape"),
+        ("形态池", "graded"),
+    ]
+    data = load_golden("2026-12-03")
+    actual = [(step["step"], step.get("counter")) for step in data["right_shape"]["funnel"]]
+    assert actual == expected, f"漏斗标签/顺序错位。实得 {actual}，期望 {expected}"
+
+
 def test_golden_1203_right_shape_tier_matches_total() -> None:
     """形态池分级合计必须等于形态池只数。
 
-    功能：A0 + B13 + C889 + D239 == 1141。
+    功能：A0 + B13 + C890 + D239 == 1142。
     参数：无。
     返回：无。
     异常：断言失败即抛 AssertionError。

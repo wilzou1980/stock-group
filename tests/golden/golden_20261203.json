@@ -1,6 +1,7 @@
 {
   "as_of": "2026-12-03",
   "source": "spec.md SC-001/SC-002 钉死验收值 + 文档甲 §9.1 第571行 / §3.3 第276行 / §3.4 第306~313行",
+  "baseline_ruling": "右交形态池基准 1141 → 1142：用户 2026-12-09 18:50 拍板 A，依据 docs/决策/裁定_20261209_右交形态池基准.md。002958 青农商行 299/260−1 精确等于 15%，定稿「≤15%」闭区间应留池；旧脚本浮点乘法误剔。C889 → C890、pool_out 1673 → 1672。",
   "note": "判据是「该日重跑输出 == 本文件」，不是「今天的值 == 本文件」。全部金额为整数分。",
   "principal_cents": 20000000,
   "accounts": {
@@ -23,23 +24,23 @@
     "leftlong": 233
   },
   "right_shape": {
-    "total": 1141,
+    "total": 1142,
     "tier_shape": {
       "A": 0,
       "B": 13,
-      "C": 889,
+      "C": 890,
       "D": 239
     },
     "pool": 4424,
     "funnel": [
-      {"step": "可交易池", "removed": 0, "remain": 4424},
-      {"step": "日K不足130根", "removed": 1484, "remain": 2940},
-      {"step": "其它形态淘汰", "removed": 13, "remain": 2927},
-      {"step": "接近突破淘汰", "removed": 0, "remain": 2927},
-      {"step": "距突破过远", "removed": 13, "remain": 2914},
-      {"step": "突破天数不足", "removed": 1673, "remain": 1241},
-      {"step": "追高区", "removed": 100, "remain": 1141},
-      {"step": "形态池", "removed": 1141, "remain": 0}
+      {"step": "可交易池", "counter": "-", "removed": 0, "remain": 4424},
+      {"step": "亏损股剔除", "counter": "loss_excluded", "removed": 1484, "remain": 2940},
+      {"step": "财务字段缺失剔除", "counter": "np_missing", "removed": 13, "remain": 2927},
+      {"step": "无K线数据", "counter": "no_data", "removed": 0, "remain": 2927},
+      {"step": "日K不足135根", "counter": "too_short", "removed": 13, "remain": 2914},
+      {"step": "距52周低点过远", "counter": "pool_out", "removed": 1672, "remain": 1242},
+      {"step": "无筑底形态", "counter": "no_shape", "removed": 100, "remain": 1142},
+      {"step": "形态池", "counter": "graded", "removed": 1142, "remain": 0}
     ]
   },
   "tier": {

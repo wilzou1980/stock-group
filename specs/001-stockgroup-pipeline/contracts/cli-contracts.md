@@ -225,7 +225,7 @@ python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
 
 > 左长 `profit_cum = −20379.25` 由「已实现 −24257.79 + 浮盈 +3878.54」构成，两个分项都要能单独输出。
 
-**二期验收（2026-12-03 选股）**：`rightlong` 候选 **8** 只、`leftlong` **233** 只、`right` 形态池 **1,141**（A0/B13/C889/D239）。
+**二期验收（2026-12-03 选股）**：`rightlong` 候选 **8** 只、`leftlong` **233** 只、`right` 形态池 **1,142**（A0/B13/C890/D239）。
 
 ---
 

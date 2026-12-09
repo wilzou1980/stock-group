@@ -191,7 +191,7 @@ def test_funnel_closes_to_zero_1203() -> None:
 def test_funnel_shape_tier_matches_shape_total() -> None:
     """形态池分级之和等于形态池总数。
 
-    功能：1141 = A0 + B13 + C889 + D239，缺一档就不闭合。
+    功能：1142 = A0 + B13 + C890 + D239，缺一档就不闭合。
     参数：无。
     返回：无。
     异常：求和不符即断言失败。
