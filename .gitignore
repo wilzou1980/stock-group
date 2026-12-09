@@ -44,6 +44,12 @@ output/
 .design-tmp-shot/
 .design-tmp/
 
+# DS Bot 权限修复运维脚本：不属于本项目代码，写死本机路径
+# （D:\deepseek\bot\state.json），且在制度上是绕过 DS Bot 权限门禁的工具。
+# 用户 2026-12-09 拍板不入库、留本地，故显式挡住，避免以后误提交。
+tools/fix_bot_permission.py
+tools/fix_bot_permission.bat
+
 # 系统垃圾
 .DS_Store
 Thumbs.db
