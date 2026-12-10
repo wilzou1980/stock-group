@@ -85,8 +85,8 @@ Q-01 `.specify` 已补齐、Q-02 技术栈、Q-03 代码目录与 git 归属、Q
 
 | 核对项 | 文档写的 | 磁盘实测的 | 结论 |
 |---|---|---|---|
-| 用户表数 | `tables=8` | `init --db <tmp>` → `schema_version=4 tables=8`；另 `data/w34_full.db` 实查 `PRAGMA table_info` 亦 8 张用户表 | **一致**（`schema_version` 已于 2026-12-07 变为 **5**，见下「12-07 订正」——表数仍 8，005 只加列不建表） |
-| 七张业务表字段 | `data-model.md` 各表列 | `PRAGMA table_info` 逐表比对：`bar` 11 / `account` 6 / `trade` 16 / `ratchet` 8 / `stopcount` 8 / `holding` 11 / `caliber` 8 | **当时一致**；`holding` 已于 2026-12-07 由 005 迁移加列变 **12** 列，见下「12-07 订正」 |
+| 用户表数 | `tables=8` | `init --db <tmp>` → `schema_version=6 tables=8`（2026-12-10 实测：首次 `init db=… schema_version=6 tables=8`，重复执行 `schema_version=6 (existing, verified)`）；另 `data/w34_full.db` 实查 `PRAGMA table_info` 亦 8 张用户表 | **一致**（`schema_version` 已由 005 的 **5** 再升到 **6**（`006_给成交加清仓原因.sql`），见下「12-07 订正」与「12-10 订正」——表数仍 8，005/006 都只加列不建表） |
+| 七张业务表字段 | `data-model.md` 各表列 | `PRAGMA table_info` 逐表比对：`bar` 11 / `account` 6 / `trade` **17** / `ratchet` 8 / `stopcount` 8 / `holding` **12** / `caliber` 8（2026-12-10 实测） | **当时一致**；`holding` 已于 2026-12-07 由 005 加列变 **12** 列、`trade` 已由 006 加列变 **17** 列（末列 `close_reason`），见下「12-07 订正」「12-10 订正」 |
 | 迁移脚本条目 | `data-model.md:303` 说 004 末尾 10 行（6 拍板 + 4 历史漂移） | `grep -c "^INSERT OR IGNORE INTO caliber" 004_建口径表.sql` = **10**（行号 34/42/50/58/66/74/86/94/102/110）；文件内**无** `schema_version` 字样 | **一致**。**原此处写「共 11 条 `INSERT OR IGNORE`，caliber 10 条 + schema_version 1 条」是错误表述**：`grep -c "INSERT OR IGNORE"` 得 11 是因为 `:5` 有一行注释也命中；`schema_version` 登记行由 `stockgroup/data/db.py:200` 的 `apply_migrations` 每跑一个迁移文件时另写 `INSERT INTO schema_version (version, file_name, applied_at)`，不在 004 文件里，两者不能相加。 |
 | `check` 的行数 | `rows=4606` | `check_daily.py:398` 取 `len(universe)`，全池 4,606 | **一致** |
 | `check` 的 gaps | 原写 `gaps=4` | 12-04 实跑 `gaps=6 FAIL=0`；同日跑 12-03 得 `gaps=4 FAIL=20` | **原文档错，已改**（`cli-contracts.md` 命令 5、`quickstart.md:155`）。**另发现**：任何历史日期复跑 `check_daily.py` 必然 FAIL——`_latest` 已翻到最新日，`latest 与当日份不是同一份字节`(6)、`meta 不同源`(6)、`latest md5 不一致`(4) 共 **16 条**镜像比对必然落空。12-03 复跑 FAIL=20，另 **4 条是真缺档**（`indicators_20261203.csv`/`f10_20261203.csv`/`valuation_20261203.csv`/`pct_local_20261203.csv` 磁盘上不存在），与 `ingest-hub` 的缺口统计互相印证。**故：`check` 只能验当日；历史回放走 `ingest-hub` 的 gap 记录，不用当日门禁命令。** |
@@ -101,7 +101,7 @@ Q-01 `.specify` 已补齐、Q-02 技术栈、Q-03 代码目录与 git 归属、Q
 
 | 核对项 | 改前 | 改后（本机实跑） |
 |---|---|---|
-| `schema_version` | 4 | **5**（`python -m stockgroup init --db data/tmp/w44/w44.db` → `init db=data\tmp\w44\w44.db schema_version=5 tables=8`） |
+| `schema_version` | 4 | **5**（`python -m stockgroup init --db data/tmp/w44/w44.db` → `init db=data\tmp\w44\w44.db schema_version=5 tables=8`）。**注：2026-12-10 再升到 6，见下「12-10 订正」，本行保留 12-07 当时值** |
 | `holding` 列数 | 11 | **12**（`pragma_table_info('holding')` 末行 `(11, 'neckline_cents', 'INTEGER', 1, '0')`） |
 | 用户表数 | 8 | **8**（不变，005 不建表） |
 
@@ -112,6 +112,26 @@ Q-01 `.specify` 已补齐、Q-02 技术栈、Q-03 代码目录与 git 归属、Q
 > **本轮只补到「取价链路」，没补到「写入链路」**：`Holding.neckline_cents` 与 `holding.neckline_cents` 已就位，`rules.neckline_cents()` 现在读的是真字段；但**全仓没有任何持仓读写代码**——`grep "FROM holding"` 0 条、`INSERT INTO holding` 0 条（`bar`/`account`/`trade`/`ratchet` 都有 SQL，唯 `holding`/`stopcount`/`caliber` 无），也就是说**目前还没有一段代码把 `Candidate.structure_cents` 写进 `holding.neckline_cents`**。要让颈线真正参与甲判定，还必须在实现持仓落库时把这一列一起写进去；本方案不把没写的事说成已写。
 
 **005 不是幂等脚本**：001~004 都用 `CREATE TABLE IF NOT EXISTS` / `INSERT OR IGNORE`，重跑无害；`ALTER TABLE ADD COLUMN` 在 SQLite 没有 `IF NOT EXISTS` 语法，重跑必报 `duplicate column name`。它靠**现有执行器**保证只跑一次——`stockgroup/data/db.py:227` 起按文件名排序遍历、`:233-237` 先查 `schema_version` 有无该 `version`，有则 `continue` 跳过整个文件。执行逻辑一行未改。
+
+### 12-10 订正（W110：`schema_version` 5 → 6，`trade` 16 → 17 列）
+
+2026-12-10 实测：迁移目录现有 **6** 份脚本，末份为 `006_给成交加清仓原因.sql`（给 `trade` 加 `close_reason TEXT`，CHECK 5 项）。本机复跑：
+
+```
+<py312> -m stockgroup init --db tmp/w110/readme2.db
+→ 首次：init db=tmp\w110\readme2.db schema_version=6 tables=8          (exit=0)
+→ 重复：init db=tmp\w110\readme2.db schema_version=6 (existing, verified)  (exit=0)
+```
+
+对本文上表的影响：
+
+| 核对项 | 12-07 时的值 | 现值（2026-12-10 实测） |
+|---|---|---|
+| `schema_version` | 5 | **6**（`schema_version` 表实有 6 行：1/2/3/4/5/6） |
+| 用户表数 | 8 | **8**（不变，006 只加列不建表） |
+| `trade` 列数 | 16 | **17**（末列 `close_reason`，与 005 的 `holding.neckline_cents` 同理只能追加到末尾） |
+
+**`006` 与 `005` 一样不是幂等脚本**：`ALTER TABLE ADD COLUMN` 无 `IF NOT EXISTS`，重跑必报 `duplicate column name`；靠 `stockgroup/data/db.py` 按 `schema_version` 跳过已执行的 version 来保证只跑一次。
 
 ### 12-08 订正（W64：`run` 纳入 collect + 新增进度接口）
 

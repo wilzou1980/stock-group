@@ -24,19 +24,21 @@ python -m stockgroup init [--db PATH]
 |---|---|---|
 | `--db PATH` | 否 | 目标库路径，缺省 `data/stockgroup.db`；父目录不存在时创建 |
 
-**行为**：按序执行 `stockgroup/data/migrations/001_建行情表.sql` ~ `005_给持仓加颈线价.sql`（序号连续、不跳号，规范 3.1-5），建 7 张业务表（`bar` / `account` / `trade` / `ratchet` / `stopcount` / `holding` / `caliber`）加 `schema_version` 1 张，**合计 8 张用户表**；写入 `schema_version` 当前版本号。
+**行为**：按序执行 `stockgroup/data/migrations/001_建行情表.sql` ~ `006_给成交加清仓原因.sql`（序号连续、不跳号，规范 3.1-5），建 7 张业务表（`bar` / `account` / `trade` / `ratchet` / `stopcount` / `holding` / `caliber`）加 `schema_version` 1 张，**合计 8 张用户表**；写入 `schema_version` 当前版本号。
 
-**期望输出（首次建库，2026-12-05 规格）**：
+> ~~原文说「执行 `001` ~ `005`」~~ —— 实测迁移目录有 **6 份**（`001`–`005` 之外还有 `006_给成交加清仓原因.sql`，开发经理 `d5e5196` 2026-12-08 加入）。已由本回执（技术架构师 2026-12-10 W108）提交修正。
+
+**期望输出（首次建库，2026-12-10 实测）**：
 ```
-init db=data\stockgroup.db schema_version=5 tables=8
+init db=tmp\w108\t1.db schema_version=6 tables=8
 ```
 
 **期望输出（重复执行，幂等）**：
 ```
-init db=data\stockgroup.db schema_version=5 (existing, verified)
+init db=data\stockgroup.db schema_version=6 (existing, verified)
 ```
 
-> `schema_version=5` 的取值依据：`schema_version` 是**迁移登记表**（`data-model.md:345`：`version INTEGER PRIMARY KEY`、`file_name`、`applied_at`），`init` 按序跑完 001~005 五份迁移后 `max(version)` 必然 = 5；输出取 `SELECT coalesce(max(version),0)`（`stockgroup/cli.py:286`），不写字面量，加迁移会自动跟上。旧稿写 1 是错的，已由开发经理 2026-12-05 裁定「契约文本错、代码对」。
+> **`schema_version` 的取值依据（已订正为 6）**：`schema_version` 是**迁移登记表**（`data-model.md:345`：`version INTEGER PRIMARY KEY`、`file_name`、`applied_at`），`init` 按序跑完全部迁移后 `max(version)` 必然等于迁移文件份数，**当前为 6**；输出取 `SELECT coalesce(max(version),0)`（现实现位于 `stockgroup/cli/commands.py` 的 `cmd_init`，原文引的 `stockgroup/cli.py:286` 已随 cli 拆包不存在），不写字面量，加迁移会自动跟上。~~原文说「`001~005` 五份迁移后 `max(version)` 必然 = 5」、期望输出 `schema_version=5`~~ —— 实测输出 `schema_version=6`。旧稿写 1 是错的，已由开发经理 2026-12-05 裁定「契约文本错、代码对」；`5→6` 的过期同样由本回执（技术架构师 2026-12-10 W108）提交修正。
 
 **验收**：
 - `SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'` = `8`
@@ -98,20 +100,22 @@ python -m stockgroup ingest <YYYY-MM-DD> [--full] [--all] [--db PATH]
 
 **行为**：读 `trade_data/daily/*.csv` → UPSERT 进 `bar` 表；`--all` 时按文件全扫（含 `etf/`、`index/`），`kind` 取目录名。
 
-**期望输出**（最终版实测基准，2026-12-05 复测）：
+**期望输出**（2026-12-10 实测基准）：
 ```
 [ingest] full rebuild from 4617 files (daily 4606 / etf 5 / index 6)
-[ingest] rows=2906532 inserted, elapsed=82.67s, db=409.2MB
+[ingest] rows=2907003 inserted, elapsed=82.67s, db=409.3MB
 ```
 **验收**：
-- `SELECT COUNT(*) FROM bar` = `2906532`；`WHERE kind='daily'` = `2899492`
-- `SELECT MIN(trade_date), MAX(trade_date) FROM bar` = **`2023-11-28`** / `2026-12-04`（MIN 来自 002731 停牌股前移窗口，**不是 2024-04-17**）
-- **有效截面起点**：`SELECT MIN(trade_date) FROM (SELECT trade_date, COUNT(*) n FROM bar WHERE kind='daily' GROUP BY trade_date HAVING n>=4400)` = `2024-04-17`；`SELECT COUNT(DISTINCT trade_date) FROM bar WHERE kind='daily'` = `732`（含 92 天稀疏尾巴）
+- `SELECT COUNT(*) FROM bar` = `2907003`；`WHERE kind='daily'` = `2899963`。**此数每交易日增长（未满 640 根的次新股每日 +3 行），复核时以「落盘文件行数之和 = 表内总数」自证，不背死数**
+- `SELECT MIN(trade_date), MAX(trade_date) FROM bar` = **`2023-11-28`** / `2026-12-09`（MIN 来自 002731 停牌股前移窗口，**不是 2024-04-22**）
+- **有效截面起点**：`SELECT MIN(trade_date) FROM (SELECT trade_date, COUNT(*) n FROM bar WHERE kind='daily' GROUP BY trade_date HAVING n>=4400)` = `2024-04-22`（**随 640 根窗口滚动**）；`SELECT COUNT(DISTINCT trade_date) FROM bar WHERE kind='daily'` = `735`
 - `SELECT COUNT(DISTINCT code) FROM bar WHERE kind='daily'` = `4606`
-- 同码不覆盖：`kind='index' AND code='000001' AND trade_date='2024-04-17'` 的 `close_cents` = `307138`（上证指数 3071.38），同码同日 `kind='daily'` = `845`（平安银行 8.45）
-- 耗时 `< 180` 秒（实测 82.67 s，留 2.2 倍余量：合规版 64.67 s → 加 `kind` 后 82.67 s，体积 372.2 → 409.2 MB，用户 2026-12-05 已接受翻倍）
-- 库体积 `< 500 MB`（实测 409.2 MB）
+- 同码不覆盖：取**最新交易日** `2026-12-09`，`kind='index' AND code='000001'` 的 `close_cents` = `363507`（上证指数 3635.07），同码同日 `kind='daily'` = `1208`（平安银行 12.08），两者互不覆盖
+- 耗时 `< 180` 秒（12-05 实测 82.67 s 为全量重建；12-10 增量灌 4613 行为 7.00 s）
+- 库体积 `< 500 MB`（实测 409.3 MB）
 - `bad` 必须为 `0`
+
+> **本轮订正的四处过期值**（原文说 X，实测 Y，已由技术架构师 2026-12-10 W108 提交修正）：`bar` 总数 `2906532` → `2907003`；`daily` `2899492` → `2899963`；`MAX(trade_date)` `2026-12-04` → `2026-12-09`；有效截面起点 `2024-04-17` → `2024-04-22`、`distinct trade_date` `732` → `735`。`同码不覆盖` 那条原文钉在 `2024-04-17`（该日现已滚出窗口、两处均查得 `None`），改钉最新交易日 `2026-12-09`。
 
 **退出码**：`0` 成功 / `3` 源目录为空或文件数为 0 / `2` 解析失败行数 > 0。
 
@@ -197,6 +201,18 @@ python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
 **行为**：读账户 → 套用止损甲乙丙 → 出复盘四段 → 出次日挂单计划。**不写数据库**（只读复盘），写库需 `--commit`（默认 false，防误操作）。
 
 **期望输出**（JSON 结构，`--json` 时）：
+
+> **⚠ 本节这一块已被实测推翻，暂不作为实现依据（2026-12-10 W108 登记，待拍板）**
+>
+> 下面这段 JSON 里的金额是**元为单位的浮点小数**（`total_asset: 205173.27`、`profit_cum_pct: 0.025866`），**直接违反附录 D.4「金额必须整数分、严禁浮点」**；且字段名与附录 D.5.2（`total_asset_cents`/`mv_cents`/`pnl_cents`/`pnl_ratio`）、与实现实测（第三套，见下）三者互斥。
+>
+> 实测 `trader right 2026-12-09 --json` → `exit=0`、stdout 356 B 一行 JSON，键为：
+> `trader_id` / `trader` / `as_of` / `total_asset_cents` / `principal_cents` / `profit_cum_cents` / `profit_cum_pct` / `profit_day_cents` / `profit_day_pct` / `cash_cents` / `market_value_cents` / `holdings` / `trades` / `orders` / `candidates` / `candidate_count`
+>
+> **实现这套（整数分）与 D.4 一致，是三者里唯一合规的**，但比 D.5.2 多出 `trader`/`principal_cents`/`trades`/`candidates`/`candidate_count`、并把 D.5.2 的 `pnl_cents` 拆成 `profit_cum_cents`+`profit_day_cents`、`pnl_ratio` 拆成 `profit_cum_pct`+`profit_day_pct`、`mv_cents` 改名为 `market_value_cents`。
+>
+> **本架构师不单方择一**（属设计分歧，须开发经理或用户裁定）。裁定前的建议：以实测这套为基准，把本节与 D.5.2 一起改齐。
+
 ```json
 {
   "trader_id": "rightlong",
@@ -215,7 +231,7 @@ python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
 }
 ```
 
-**验收（黄金值，2026-12-04 真实）**：
+**验收（黄金值，2026-12-04 真实；⚠ 无可复现路径，见下方声明，不得作断言）**：
 
 | trader_id | total_asset | cash | profit_cum |
 |---|---:|---:|---:|
@@ -224,6 +240,8 @@ python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
 | `right` | **200000.00** | 200000.00 | 0.00 |
 
 > 左长 `profit_cum = −20379.25` 由「已实现 −24257.79 + 浮盈 +3878.54」构成，两个分项都要能单独输出。
+
+> **⚠ 本组黄金值当前无可复现路径，只作为设计稿留存，不得作为任何验收断言（2026-12-10 实测确认）**：仓库内 `data/stockgroup.db` 的 `account` 表只有 3 行空账户（`trader` 列存中文名「右侧长期持有交易员」/「左侧长期持有交易员」/「右侧交易员」，各 `principal_cents=cash_cents=20000000`），`trade` 表 **0 行**、`holding` 表 **0 行**，三个 trader 实跑 `2026-12-09` 全部得 `total_asset_cents=20000000 / profit_cum_cents=0`。上表数字只能核到 `tests/golden/golden_20261204.json` 文件本身（`accounts.rightlong.total_asset_cents=20517327`、`cash_cents=926527`、`profit_cum_cents=517327`、`profit_cum_pct=2.5866`；`leftlong=17962075 / 81175 / −2037925 / −10.1896`；`team.total_asset_cents=58479402`、`cash_cents=21007702`、`market_value_cents=37471700`、`profit_cum_cents=−1520598`、`profit_cum_pct=−2.5343`），**没有任何含交易的库可供重跑复现**。因此：①任何测试或验收不得把这三个数写成断言常量；②要恢复可复现性，必须先补一份含 12-04 成交记录的样本库并随仓库保存。**另注：本表与 §D.5.2 的整数分口径、实现中实际使用的第三套字段口径仍三套并存，本条不择一——待用户拍板，未拍板前以「元/浮点」仅作文档示意，不作判据。**
 
 **二期验收（2026-12-03 选股）**：`rightlong` 候选 **8** 只、`leftlong` **233** 只、`right` 形态池 **1,142**（A0/B13/C890/D239）。
 
@@ -701,12 +719,12 @@ python -m stockgroup caliber-diff <d1> <d2>
 python -m stockgroup bench
 ```
 
-**验收**（最终版实测基准，2026-12-05；用户 2026-12-05 已接受体积与耗时翻倍）：
+**验收**（上组数字为 2026-12-05 实测基准；**边界数值已随数据增长过期，见下方注**）：
 
 ```
 [bench] ingest 4617 files (daily 4606 / etf 5 / index 6) 2906532 rows 82.67s db=409.2MB -> PASS (< 180s, < 500MB)
 [bench] date_range MIN=2023-11-28 MAX=2026-12-04 effective_section_start=2024-04-17 daily_codes=4606 -> PASS
-[bench] sparse_tail days=92 rows=4349 max_codes_per_day=726 full_section days=640 min_codes_per_day=4425 -> PASS
+[bench] sparse_tail days=92 rows=4349 max_codes_per_day=726 full_section days=640 min_codes_per_day=4425 -> PASS（12-04 口径）
 [bench] same_code_check kind=index code=000001 close=307138 | kind=daily close=845 -> PASS (未覆盖)
 [bench] last_day_close rows=4602 -> PASS
 [bench] query bar(kind,code) 250 rows 0.0004s -> PASS
@@ -714,9 +732,25 @@ python -m stockgroup bench
 [bench] valuation_percentile distinct_as_of=8 -> PASS (20261123..20261204)
 ```
 
+> **⚠ 上组数字中凡涉及「日期边界与行数」的已过期（2026-12-10 实测，`bench` 本身仍是 `NotImplementedError` 故无法出新的期望输出，只登记不重写）**：现库 `SELECT COUNT(*) FROM bar` = `2907003`（原 `2906532`）、`MAX(trade_date)` = `2026-12-09`（原 `2026-12-04`）、有效截面起点 = `2024-04-22`（原 `2024-04-17`）、`COUNT(DISTINCT trade_date)` = `735`（原 `732`）。同理 `same_code_check` 的 `307138`/`845` 已滚出窗口，最新交易日 `2026-12-09` 的对应值是 `363507`/`1208`。**这些是「数据随时间走」的自然过期，不是 `bench` 实现的 bug**；`bench` 落地时必须改为「从当前库现算再判线」，不许把上组数字写成断言常量。**未实测项：`bench` 的实际输出（命令未实现），故本回执不给出新的期望输出块。**
+>
+> **`sparse_tail days=92` 与 §D.7 的 `735` 不矛盾，已复算确认（2026-12-10，两个库分别实测）**：两个口径的稀疏段**不相等、不可互替**，必须分列——
+>
+> | 库 / 口径 | `distinct trade_date` | 密集日（>726） | 稀疏日（≤726） | 稀疏段行和 | 稀疏段 max |
+> |---|---:|---|---|---:|---:|
+> | `data/w34_full.db`（**12-04 口径**，即上组数字的出处） | `732` | 640 天（min `4425` / max `4603`） | **92 天** | **`4349`** | **`726`** |
+> | `data/stockgroup.db`（**现库**，MAX=`2026-12-09`） | `735` | 640 天（min `4425` / max `4603`） | **95 天** | **`4356`** | **`725`** |
+> | `data/stockgroup.db` 截到 `≤ 2026-12-04` | `732` | **637 天** | **95 天** | **`4356`** | **`725`** |
+>
+> （口径：`kind='daily'`、按 `COUNT(*)` 分组。不分 kind 全表统计时密集段是 min `4436` / max `4614`，两套数各差 11 只，来自 `etf 5 + index 6`；`min_codes_per_day` 只能取 daily 口径。）
+>
+> **`92` 与 `95` 各是各的数**：`92` 是 `w34_full` 的稀疏日数（也恰好等于 `732 − 640`）；`95` 是现库的稀疏日数（也恰好等于 `735 − 640`）。**「两种口径稀疏日都是 95 天」的说法作废**——那是把现库的 `732` 与 12-04 库的 `640` 混算出来的。已在该行行内加「（12-04 口径）」标注。
+>
+> **最易踩的坑：现库截到 12-04 时 `distinct − 640` 仍是 `92`，但稀疏日仍是 `95` 天**。这不是数据错：现库有 3 天（`2024-04-17` / `2024-04-18` / `2024-04-19`，daily 各 `450` / `570` / `725` 行）是稀疏日，而在 `w34_full` 里这 3 天各 `4447` 行、属密集日——所以现库截到 12-04 的密集日只有 **637** 天，`637 + 95 = 732`，`732 − 640 = 92` 只是算术巧合，**不代表稀疏日是 92**。故 `days` 只能由「该库全量 `distinct − 640`」得出，且必须与该库自己的稀疏日数分别核对，不能跨库互算。本节末尾「早期 92 天」的表述指 `w34_full` 这一列。
+
 任一项超线或边界不符 → 退出码 `2`。
 
-**为什么 `bench` 要连迁移边界一起验**：全量迁移后的边界值（`MIN`=2023-11-28 但只有 1 只、**有效截面起点 2024-04-17**、daily 码数 4606、最新日 4602 行、分位 8 天）是**历史回放的所有日期计算的前提**。只测性能不测边界，就会出现「跑得很快但回放区间是错的」——那比跑得慢危险得多。`same_code_check` 是为了证明 `kind` 列真的生效、指数没被个股覆盖；`sparse_tail` 那一行是为了证明早期 92 天没被当成全池截面。
+**为什么 `bench` 要连迁移边界一起验**：全量迁移后的边界值（`MIN`=2023-11-28 但只有 1 只、**有效截面起点（随窗口滚动，2026-12-10 为 2024-04-22）**、daily 码数 4606、最新日 4602 行、分位 8 天）是**历史回放的所有日期计算的前提**。只测性能不测边界，就会出现「跑得很快但回放区间是错的」——那比跑得慢危险得多。`same_code_check` 是为了证明 `kind` 列真的生效、指数没被个股覆盖；`sparse_tail` 那一行是为了证明早期 92 天没被当成全池截面。
 
 ---
 
@@ -728,9 +762,9 @@ python -m stockgroup collect <YYYY-MM-DD> [--workers N] [--out DIR] [--db PATH] 
 
 | 参数 | 必填 | 含义 |
 |---|---|---|
-| `<YYYY-MM-DD>` | 是 | 采集到哪一天；也接受紧凑格式 `YYYYMMDD`（内部归一化，见附录 A）。**这是「跑到哪天」，不是「落盘截面是哪天」**——服务器未出当日数据时落盘截面是前一交易日，实际截面以 `as_of` 字段为准 |
+| `<YYYY-MM-DD>` | 是 | **仅回显，不参与取数**（2026-12-10 实测订正，见 D.7）。也接受紧凑格式 `YYYYMMDD`（内部归一化，见附录 A）；非法日期在解析阶段退 `1`，这是该参数唯一的作用。**落盘截面与 `as_of` 恒为接口最新交易日，与命令行给的是哪一天无关**——给过去日期不回补历史，给未来日期不报错也不改截面 |
 | `--workers N` | 否 | 并发数，缺省 `16`，允许范围 **2~32**；越界按参数错误处理，退出码 `1`（用户 2026-12-06 拍板 P-04） |
-| `--out DIR` | 否 | 落盘根目录，缺省 `data/collect/`；**指向 `trade_data` 时拒绝并退 `1`**（用户 2026-12-06 拍板 P-01：`trade_data/` 仍由数据收集员独占写入） |
+| `--out DIR` | 否 | 落盘根目录，缺省 `data/collect/`；**路径落在只读区 `D:\AI文档\BOT` 之内任何位置时拒绝并退 `1`**（用户 2026-12-06 拍板 P-01：`D:\AI文档\BOT` 整根由数据侧独占写入，不只是 `trade_data/`）。判定见 `_reject_readonly_out`（`stockgroup/cli/commands.py:683`）：两侧 `realpath` + `normcase` 后比「相等或前缀」，故 `D:\AI文档\BOT` 根自身、`…\trade_data`、其任意子目录、`..` 穿越、`.` 混写**一律拒**（2026-12-10 实测六种写法全 `exit=1`） |
 | `--db PATH` | 否 | 目标库路径，缺省 `data/stockgroup.db`；库未初始化（缺 `bar` 表）时退 `3` |
 | `--json` | 否 | 输出一行 JSON（形态见附录 D） |
 
@@ -742,7 +776,8 @@ python -m stockgroup collect <YYYY-MM-DD> [--workers N] [--out DIR] [--db PATH] 
 4. 快照五列纯价格（`last`/`prev_close`/`open`/`high`/`low`）走 Wind 首发，Wind 五列任一为空整只退腾讯 `qt.gtimg.cn`，`name`/`vol`/`amplitude` 三列恒由腾讯承担；合成 `quotes_latest.csv`；
 5. 写 `meta.json`（字段与 `trade_data/meta.json` 同形，见 `csv-contracts.md` §3.4），**这是 P-03 新旧对账的落点**（用户 2026-12-06 拍板：并行 7 天，7 天内以旧产出为准，故本命令产出的每个数字都必须能与旧 meta 逐项对账）；
 6. 直连 SQLite 把刚落的盘灌进 `bar` 表（`kind` 取目录名），**不需要再跑第二段 `ingest`**；
-7. 同码四只（`000001`/`000905`/`000852`/`000688`）与指数同码，必须带 `COLLIDE` 前缀分别抓取，互不串值。
+7. 同码冲突必须靠前缀分开，互不串值。**实测冲突集合**（`stockgroup/data/fetch.py:121` 的 `COLLIDE` 与 `:132` 的 `INDEX_CODES`）：个股侧的 `000001`/`000905`/`000852`/`000688` 四只登记在 `COLLIDE` 走 `sz` 前缀；指数侧六只（`000001`/`000300`/`000852`/`000905`/`399001`/`399006`）走 `INDEX_TX` 前缀（`000001`/`000300`/`000905`/`000852` 为 `sh`，`399001`/`399006` 为 `sz`）。**两侧真正重叠的只有三只**：`000001`、`000905`、`000852`；`000688` 只在个股侧（科创50 不在指数六只里，因复盘与筛选范围不含科创板）。~~原文说「同码四只…与指数同码」~~ —— `000688` 并不在指数清单内，已由本回执（技术架构师 2026-12-10 W108）订正措辞。
+
 
 **落盘目录结构**（缺省 `data/collect/`）：
 
@@ -756,46 +791,55 @@ data/collect/
 └── meta.json                 口径与数字登记（可与 trade_data/meta.json 逐项对账）
 ```
 
-**K 线 CSV 表头**必须与 `trade_data/daily/*.csv` 完全一致（`day,open,close,high,low,vol`），因为灌库走的正是同一个 `store` 解析器；快照表头固定 `code,name,last,prev_close,open,high,low,vol,amplitude`（需求 §3.1 A-05）。
+**K 线 CSV 表头**必须与 `trade_data/daily/*.csv` 完全一致：`date,open,high,low,close,vol`（六列，真值在 `stockgroup/data/csvio.py:53` 的 `KLINE_COLUMNS` 与 `:267` 的表头逐字校验）。~~原文写 `day,open,close,high,low,vol`~~ —— 原文说列名是 `day` 且 `close` 在 `high` 之前，实测 `daily`/`etf`/`index` 三类目录下首行全部是 `date,open,high,low,close,vol`，列名与顺序都不同；且原句自称「必须与 `trade_data/daily/*.csv` 完全一致」，与它自己给的列名自相矛盾。已由本回执（技术架构师 2026-12-10 W108）提交修正。灌库走的正是同一个 `store` 解析器，故表头写错会让解析器直接拒收整份文件。快照表头固定 `code,name,last,prev_close,open,high,low,vol,amplitude`（需求 §3.1 A-05）。
 
-**期望输出（文本模式，取自 W35 全量真跑，`docs/开发/_回执_20261206_W35.md:26-28`）**：
+**期望输出（文本模式，取自 2026-12-10 W108 全量真跑，`tmp/w108/run2`）**：
 
 ```
-[collect] as_of=2026-12-04 stocks=4606 etf=5 index=6 fail=0
-[collect] snapshot wind=4152 tencent=454 suspended=4 gaps=0
-[collect] rows=2906532 inserted, elapsed=914.58s, db=409.3MB, out=data\collect_full
+[collect] as_of=2026-12-09 stocks=4606 etf=5 index=6 fail=0
+[collect] snapshot wind=4602 tencent=4 suspended=4 gaps=0
+[collect] rows=2907003 inserted, elapsed=430.59s, db=409.3MB, out=tmp\w108\run2
 ```
 
-> 上例的 `elapsed` / `db` / `out` 是**那一次运行的实测值**，不是判据——耗时随时段与限流波动（同一实现另有一次 598s 级、一次 914.58s），库体积随 WAL 状态上下 0.1MB。**只有 `stocks/etf/index/fail/wind/tencent/suspended/gaps/rows` 这些计数是判据**，见下表 A-01~B-05。
+> ~~原期望输出取自 W35（`docs/开发/_回执_20261206_W35.md:26-28`）：`as_of=2026-12-04`、`wind=4152 tencent=454`、`rows=2906532 inserted, elapsed=914.58s`~~ —— 原文说那是 12-04 沪深全量，实测该组数字已有两处过期：①`wind/tencent` 快照分流比例随时段限流变化（12-06 为 `4152/454`，12-10 为 `4602/4`），不是判据 ②`rows` 的 `2906532` 已过期（见 B-01）。已由本回执（技术架构师 2026-12-10 W108）提交修正。
 >
-> 文本模式的三行结果写 **stdout**（与 `init`/`account init`/`ingest` 一致，人读结果就是命令结果）；过程日志、限流重试、失败明细一律写 **stderr**。`--json` 时 stdout **只有一行 JSON**，一个字节的过程日志都不许混进来。**当前实现把这三行写到了 stderr（`commands.py:490/495/500` 三处 `file=sys.stderr`），与本节不符，见 D.7。**
+> 上例的 `elapsed` / `db` / `out` 是**那一次运行的实测值**，不是判据——耗时随时段与限流波动（同一实现另有一次 452.3s、一次 598s 级、一次 914.58s），库体积随 WAL 状态上下 0.1MB。**只有 `stocks/etf/index/fail/suspended.count/suspended.codes/gaps.count/rows_inserted` 这些计数是判据**，见下表 A-01~B-05；`wind_got`/`tencent_fallback` 只是当日限流分流的记录，**不作判据**（原文 `:769` 把 `wind/tencent` 也列为判据，与它自己「耗时随时段与限流波动」的理由矛盾——分流比例同理）。
+>
+> 文本模式的三行结果写 **stdout**（与 `init`/`account init`/`ingest` 一致，人读结果就是命令结果）；过程日志、限流重试、失败明细一律写 **stderr**。`--json` 时 stdout **只有一行 JSON**，一个字节的过程日志都不许混进来。~~原文：当前实现把这三行写到了 stderr（`commands.py:490/495/500` 三处 `file=sys.stderr`），与本节不符~~ —— 原文说三行走 stderr，实测三行全在 stdout、stderr `0 B`（含 `--json` 与文本两种模式），这三处 `file=sys.stderr` 已不存在（现为 `stockgroup/cli/commands.py:666/670/674`，均无该参数）。已由 软件开发师 提交 `9d25603`（W103）修正。
 
 **验收**（判据全部可命令复现，对应需求单 §3.1/§3.2/§3.3）：
 
 | 编号 | 判据 | 复核命令 |
 |---|---|---|
-| A-01 | `stocks=4606`、`etf=5`、`index=6`，退出码 `0` | `python -m stockgroup collect 2026-12-04 --json` |
+| A-01 | `stocks=4606`、`etf=5`、`index=6`，退出码 `0` | `python -m stockgroup collect 2026-12-09 --json` |
 | A-02 | `fail` 为真实失败数，不许填 0 掩盖；`fail > 0` 时退出码 `2` | 同上，`json.loads(...)["fail"]` |
-| A-03 | 同码四只不串值：`daily/000001.csv` 末根 `close` ≠ `index/000001.csv` 末根 `close`；`000905`/`000852`/`000688` 互不相同 | 读两个 CSV 末行比对 |
+| A-03 | 同码不串值：`daily/000001.csv` 末根 `close` ≠ `index/000001.csv` 末根 `close`；`000905`、`000852` 的 daily 与 index 同样互不相同 | 读两个 CSV 末行比对 |
 | A-04 | 每只 CSV 行数 **≤ 640 且 ≥ 30** | `wc -l data/collect/daily/*.csv` |
-| A-05 | `quotes_latest.csv` 表头九列齐全，行数 = 取到的只数 | `head -1 data/collect/quotes_latest.csv` |
-| B-01 | 只跑 `collect`，`bar` 总行数 = `2906532` | `SELECT COUNT(*) FROM bar` |
-| B-02 | 分类型：`daily` `2899492` / `etf` `3200` / `index` `3840` | `SELECT kind,COUNT(*) FROM bar GROUP BY kind` |
-| B-03 | 幂等：同一天连跑两次，`bar` 行数不变 | 跑两次后重数 |
-| B-04 | 金额整数分：`000001` 在 `2024-04-17` 的 `close_cents` = `845` | `SELECT close_cents FROM bar WHERE kind='daily' AND code='000001' AND trade_date='2024-04-17'` |
+| A-05 | `quotes_latest.csv` 表头九列齐全，行数 = 取到的只数 + 1（含表头） | `head -1 data/collect/quotes_latest.csv` |
+| B-01 | 只跑 `collect`，`bar` 总行数 = `2907003`。**此数每交易日增长，不是固定常数**，复核时应「落盘文件行数之和 = 表内总数」自证 | `SELECT COUNT(*) FROM bar` |
+| B-02 | 分类型：`daily` `2899963` / `etf` `3200` / `index` `3840`；且 `etf=5×640`、`index=6×640` 恒成立（ETF/指数不随日增长） | `SELECT kind,COUNT(*) FROM bar GROUP BY kind` |
+| B-03 | 幂等：同一天连跑两次，`bar` 行数不变（`rows_inserted` 可为非 0） | 跑两次后重数 |
+| B-04 | 金额整数分：取库内该只最新交易日末根，`close_cents` = CSV `close`×100 取整 | `SELECT close_cents FROM bar WHERE kind='daily' AND code='000001' ORDER BY trade_date DESC LIMIT 1` |
 | B-05 | 落盘与入库一致：同一只票 CSV 末根 `close` 换算成分 = 库内 `close_cents` | 两处各取一次 |
-| C-01 | `--json` 的 stdout 能被 `json.loads()` 直接解析，不含中文进程日志 | `python -m stockgroup collect 2026-12-04 --json \| python -c "import json,sys;json.load(sys.stdin)"` |
+| C-01 | `--json` 的 stdout 能被 `json.loads()` 直接解析，不含中文进程日志 | `python -m stockgroup collect 2026-12-09 --json \| python -c "import json,sys;json.load(sys.stdin)"` |
+
+> **A-03 的 `000688` 已从判据里删掉**：原文要求「`000905`/`000852`/`000688` 互不相同」，但 `index/` 目录只有六只（`000001`/`000300`/`000852`/`000905`/`399001`/`399006`），**不含 `000688`**，无从比对；`csv-contracts.md:58` 的指数清单同样不含它。这是原文把「个股与指数同码冲突」的四只（`000001`/`000905`/`000852`/`000688`，见上文行为第 7 条）与「指数六只」混为一谈。已由本回执（技术架构师 2026-12-10 W108）提交修正。
+>
+> **B-04 原文的黄金值已不可复现，故改写为口径判据**：原文钉死「`000001` 在 `2024-04-17` 的 `close_cents` = `845`」。实测该行已查不到——640 根滚动窗口随取数日整体后移（12-06 落盘首根 `2024-04-17`，12-10 落盘首根 `2024-04-22`），`2024-04-17` 已滚出窗口，`SELECT … WHERE trade_date='2024-04-17'` 返回 `None`。现改为「取最新末根验算」的**口径**判据，不再依赖会滚动的日期。已由本回执（技术架构师 2026-12-10 W108）提交修正。
+>
+> **B-01/B-02 原文数字已过期**：原文说 `2906532` / `daily 2899492`，实测 `2907003` / `daily 2899963`（差 471 行，来自次新股补齐与新股入池）。已由本回执（技术架构师 2026-12-10 W108）提交修正，并加注「此数随交易日增长、须自证而非背死数」。
+
 
 > **`rows_inserted` 不等于 `bar` 总行数**：前者是本次实际写入（含 UPSERT 更新）的行数，后者是表内总数。同一天重跑时 `rows_inserted` 可以非 0 而总数不变（B-03 幂等）。
 
-**退出码**：`0` 全部成功 / `1` 参数错（`--workers` 越界、`--out` 指向 `trade_data`、日期非法）/ `2` 抓取有失败（`fail > 0`）/ `3` 源不可用或目标库未初始化。
+**退出码**：`0` 全部成功 / `1` 参数错（`--workers` 越界、`--out` 落在只读区 `D:\AI文档\BOT` 内任何位置、日期非法）/ `2` 抓取有失败（`fail > 0`）/ `3` 源不可用或目标库未初始化。
 
 > **与附录 B 的关系**：`collect` 的 `2` 是「抓取有失败」、`3` 是「源不可用」，与附录 B 的「数据在但不对 / 数据没到」同构；`collect` 不返回「门禁失败」语义的 `2`——它不做门禁判定，只抓数。
 
 **不做的事**（边界，出自需求单 §4，防止实现膨胀）：
 
 - 不注册定时任务、不写调度器（用户 2026-12-06 拍板 P-05：19:30 仍由 Chief 派发）；
-- 不写 `D:\AI文档\BOT\groups\股票投资组\trade_data\`，一个文件都不写（P-01）；
+- 不写只读区 `D:\AI文档\BOT` 下任何位置（含 `groups\股票投资组\trade_data\`），一个文件都不写（P-01；`--out` 守卫口径见上文参数表）；
 - 不按 `data_hub` 派生层做事（排在灰度第二环）；
 - 不换抓数源、不改复权口径、不缩池；
 - 不因为 `trade_data` 已有同日数据就跳过——并行期两套各跑各的（`research.md` / 需求单 P-03）。
@@ -881,7 +925,7 @@ data/collect/
 
 | `code` | 退出码 | 触发 | 对应异常/来源 |
 |---|---:|---|---|
-| `usage_error` | `1` | 参数非法、日期格式错、未知子命令、`--workers` 越界、`--out` 指向 `trade_data` | `UsageError` |
+| `usage_error` | `1` | 参数非法、日期格式错、未知子命令、`--workers` 越界、`--out` 落在只读区 `D:\AI文档\BOT` 内任何位置 | `UsageError` |
 | `not_implemented` | `1` | 子命令尚未实现 | `NotImplementedError` |
 | `gate_failure` | `2` | 门禁断言不过（mismatch≠0、FAIL≠0、四式不平、漏斗不闭合、md5 不等） | `GateFailure` |
 | `migration_error` | `2` | 迁移脚本执行失败、既有表结构与契约不符 | `db.MigrationError` |
@@ -922,15 +966,15 @@ data/collect/
 | 代码列表 | 字符串数组，6 位纯数字字符串，不带交易所前缀 | `["002717", "002731"]` |
 | 字段名 | `snake_case` 英文，与现有 `stockgroup` 命名一致，**不加中文键** | `rows_inserted` |
 
-> **时间戳格式与 `meta.json` 的差异是有意为之**：`collect` 落盘的 `meta.json` 里 `generated_at` 保持 `YYYY-MM-DD HH:MM:SS` 老形态，因为 P-03 要求它能与 `trade_data/meta.json` **逐项对账**、采集员 7 项回执也按老形态写熟了；而 JSON stdout 里的 `generated_at` 按本表用 ISO+08:00。**两者不是同一字段的两种写法，是两个不同面的字段**：`meta.json` 是跨系统对账用，JSON 是程序消费用。当前实现两处共用 `_now_text()`/`_utc_like_now()` 得同一形态，**与本契约不符，须改**。
+> **时间戳格式与 `meta.json` 的差异是有意为之**：`collect` 落盘的 `meta.json` 里 `generated_at` 保持 `YYYY-MM-DD HH:MM:SS` 老形态，因为 P-03 要求它能与 `trade_data/meta.json` **逐项对账**、采集员 7 项回执也按老形态写熟了；而 JSON stdout 里的 `generated_at` 按本表用 ISO+08:00。**两者不是同一字段的两种写法，是两个不同面的字段**：`meta.json` 是跨系统对账用，JSON 是程序消费用。~~原文：当前实现两处共用 `_now_text()`/`_utc_like_now()` 得同一形态，与本契约不符，须改~~ —— 实测已分开：`meta.generated_at` = `"2026-12-10 06:59:38"`（老形态，正确），JSON `generated_at` = `"2026-12-10T07:01:32+08:00"`（ISO+08:00，正确）。两者不仅是格式不同、**时刻也不同**（JSON 的在灌库后生成，比 meta 晚约 2 分钟），符合「两个不同面的字段」。该差距已由 软件开发师 `9d25603`（W103）消除，本条由本回执（技术架构师 2026-12-10 W108）提交修正。
 
 ### D.5 各命令字段表
 
-#### D.5.1 已实现的 3 条（`--json` 开关已注册但尚未生效，下表按现有文本输出逐项映射，**已定稿，可直接实现**）
+#### D.5.1 已实现的 5 条（`--json` 开关已注册但 `init`/`account init`/`ingest` 三条尚未生效，下表按现有文本输出逐项映射，**已定稿，可直接实现**）
 
-> 「已实现」的口径是本机实测：`init` / `account init` / `ingest` 三条 `cmd_*` 有实体代码；其余 8 条一律 `raise NotImplementedError`（`commands.py:319/333/347/361/375/389/403/417`）。下表字段**全部来自现有输出与现有 `Stat` 数据类**，没有一个是凭空设计的。
+> 「已实现」的口径是本机实测：`init` / `account init` / `ingest` / `collect` / `trader` 五条有实体代码且能跑通；其余 **7** 条一律 `raise NotImplementedError`（`stockgroup/cli/commands.py:326/340/368/382/396/410/424`，对应 `ingest-hub`/`check`/`screen`/`report`/`run`/`caliber-diff`/`bench`）。~~原文说「其余 8 条一律 NotImplementedError（`commands.py:319/333/…`）」~~ —— 原文说 8 条未实现，实测是 **7** 条（`cmd_trader :343` 转调 `trader_run.run_trader`，已实现）。下表字段**全部来自现有输出与现有 `Stat` 数据类**，没有一个是凭空设计的。已由本回执（技术架构师 2026-12-10 W108）提交修正。
 
-**命令 1 `init`**（现输出 `init db=data\tmp\w44\w44.db schema_version=5 tables=8`；此数由 `max(version)` 数出，2026-12-07 加 005 迁移后自动变 5，不是写字面量）
+**命令 1 `init`**（现输出 `init db=tmp\w108\t1.db schema_version=6 tables=8`；此数由 `max(version)` 数出，加 006 迁移后自动变 6，不是写字面量。~~原文写 `schema_version=5`「2026-12-07 加 005 迁移后自动变 5」~~ —— 实测 6，已由本回执技术架构师 2026-12-10 W108 提交修正）
 
 | 字段 | 类型 | 含义 | 取值来源 |
 |---|---|---|---|
@@ -963,9 +1007,9 @@ data/collect/
 | `elapsed_sec` | float | 灌库耗时（秒） | `time.monotonic()` 差 |
 | `db_size_mb` | float | 库体积 MB，1 位小数 | 库文件字节数 |
 
-#### D.5.2 未实现的 8 条（`(未实现)` —— 以下字段**待该命令实现时定稿**）
+#### D.5.2 未实现的 7 条（`(未实现)` —— 以下字段**待该命令实现时定稿**）
 
-> 这 8 条当前一律 `raise NotImplementedError`。下表**只给已能确定的字段名与语义**；标 `(未实现)` 表示字段集可能随实现增补。**凡标注「待实现时定稿」的，实现前必须先回来改本节，不许先写代码再倒填文档。**
+> 这 **7** 条（`ingest-hub` / `check` / `screen` / `report` / `run` / `caliber-diff` / `bench`）当前一律 `raise NotImplementedError`。~~原写「8 条」，已实测订正为 7 条——`trader` 已实现，见本小节命令 6~~。下表**只给已能确定的字段名与语义**；标 `(未实现)` 表示字段集可能随实现增补。**凡标注「待实现时定稿」的，实现前必须先回来改本节，不许先写代码再倒填文档。**
 
 **命令 4 `ingest-hub`**（未实现）
 
@@ -990,7 +1034,9 @@ data/collect/
 | `fail` | int | FAIL 项数，判据 `= 0` |
 | `details` | array | 每项一条失败/缺口记录（元素结构**待实现时定稿**） |
 
-**命令 6 `trader`**（未实现）
+**命令 6 `trader`**（**已实现** —— 2026-12-10 实测订正，原文标「未实现」）
+
+> **实测字段集与下表不一致，本节待拍板后重写**：`trader right 2026-12-09 --json` 实测输出键为 `trader_id` / `trader` / `as_of` / `total_asset_cents` / `principal_cents` / `profit_cum_cents` / `profit_cum_pct` / `profit_day_cents` / `profit_day_pct` / `cash_cents` / `market_value_cents` / `holdings` / `trades` / `orders` / `candidates` / `candidate_count`。与下表差异：`mv_cents` → `market_value_cents`；`pnl_cents` 拆成 `profit_cum_cents` + `profit_day_cents`；`pnl_ratio` 拆成 `profit_cum_pct` + `profit_day_pct`；新增 `trader`/`principal_cents`/`trades`/`candidates`/`candidate_count`。**必须整数分（D.4）这一点实现是正确的。**
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
@@ -1064,8 +1110,8 @@ data/collect/
 |---|---|---|---|
 | `as_of` | string | **实际落盘截面日**，`YYYY-MM-DD`（**不是**命令行给的日期） | 文本 `as_of=`；meta `as_of` |
 | `generated_at` | string | 生成时刻，ISO 8601 带 `+08:00` | meta `generated_at`（**meta 内保持老形态**，见 D.4） |
-| `elapsed_sec` | float | 端到端总耗时（抓数 + 落盘 + 灌库），1 位小数 | 文本 `elapsed=`；meta **无此字段** |
-| `fetch_sec` | float | 仅抓数段耗时（不含灌库），1 位小数 | meta 无 |
+| `elapsed_sec` | float | 端到端总耗时（**从库校验之后**起算：抓数 + 落盘 + 灌库），1 位小数 | 文本 `elapsed=`；meta **同名但口径不同**（见下条） |
+| `fetch_sec` | float | 仅 `fetch.collect_all` 段耗时（**不含灌库，也不含 meta 内 `write_meta_json` 的收尾**），1 位小数 | meta 无 |
 | `stocks` | int | 落盘个股只数（期望 `4606`） | 文本 / meta `stocks` |
 | `etf` | int | 落盘 ETF 只数（期望 `5`） | 文本 / meta `etf` |
 | `index` | int | 落盘指数只数（期望 `6`） | 文本 / meta `index` |
@@ -1079,7 +1125,7 @@ data/collect/
 | `files` | int | 落盘文件总数（`stocks+etf+index`，期望 `4617`） | meta `files` |
 | `first_day` / `last_day` | string | 全池最早 / 最新交易日 | meta 同名 |
 | `db` | string | 目标库路径 | 文本 `db=` |
-| `db_size_mb` | float | 库体积 MB，1 位小数 | 文本 `db=...MB` |
+| `db_size_mb` | float | 库体积 MB，**1 位小数**（`round(x, 1)`，不是「文本侧 `:.1f` 格式化」） | 文本 `db=...MB`；meta 无 |
 | `out_dir` | string | 落盘根目录 | 文本 `out=`；meta 无 |
 
 > **`suspended` 为什么必须是对象**：只数可以从 `codes` 求 `len()`，反过来不行；而采集员回执要同时报「停牌 4 只」和「分别是哪 4 只」（12-04 实为 `002717`/`002731`/`301139`/`603213`）。一个字符串塞不下两种事实，硬塞成 `"4:002717,002731"` 就没人能可靠解析了。
@@ -1088,14 +1134,42 @@ data/collect/
 >
 > **`fetch_sec` 与 `elapsed_sec` 都留**：7 天并行期要拿两套采集的耗时逐段对账（P-03），只给总耗时分不清是抓数慢了还是灌库慢了。
 
+**三个耗时口径的边界（2026-12-10 实测同一轮 RUN1，必须写死，否则会被当成矛盾去「修」）**：
+
+| 数 | 起止点 | 含灌库 | 含 meta 收尾 | RUN1 实测 |
+|---|---|---|:-:|---:|
+| `--json` 的 `elapsed_sec` | `stockgroup/cli/commands.py:588` 起（**库校验之后**）→ `:613` 灌库结束 | 是 | 否 | `452.3` |
+| `--json` 的 `fetch_sec` | `:588` – `:590`，仅 `fetch.collect_all` | 否 | 否 | `365.2` |
+| `meta.json` 的 `elapsed_sec` | `stockgroup/data/fetch.py:543` 起 → `:587` 传入，仅抓数+落盘 | 否 | 否 | `338.4` |
+
+> **这三个数互不相等是设计如此，不是 bug**：`--json elapsed_sec` 是「库校验之后到灌完库」的端到端墙钟，其中灌库段不在 `fetch_sec` 里，也不在 `meta.elapsed_sec` 里；`meta.elapsed_sec` 又只覆盖 `collect_all` 内部、不含 `write_meta_json`。
+>
+> **26.8 s 的差额已解释（2026-12-10 实测，原「无法解释」的记录作废）**：`fetch_sec − meta.elapsed_sec = 365.2 − 338.4 = 26.8 s`，而两者之间唯一被 `fetch_sec` 包住、`meta.elapsed_sec` 没包住的可见工作，正是 `write_meta_json` 内的 `compute_validate`（`stockgroup/data/fetch_io.py:367`，由 `:361` 调用）。**它冷跑一次就是 ~27 s，不是 0.5 s**——`0.5–0.6 s` 是**热缓存**读数，早先把热读数当成常态，才误判出「26 s 无法解释」。实测（每次在全新副本上跑，`last_day='2026-12-09'`，4,606 只 / 132.5 MB）：
+>
+> | 场景 | `compute_validate` 耗时 |
+> |---|---:|
+> | 冷（首次访问这批文件） | **27.844 / 28.141 / 27.218 s** |
+> | 紧接第二次（热，命中 OS 文件缓存） | **0.531 / 0.516 s** |
+> | 真实 `collect_all` 流程内打点（冷） | **28.688 s**（同轮 `collect_all 全程 − meta.elapsed_sec = 29.369 s`） |
+>
+> **机制**：`compute_validate` 逐只 `open()` 4,606 个 CSV。成本几乎全落在 **`open()` 这一步**，不在读多少字节：冷跑「开而不读」= 27.218 s，「只读尾部 8KB」= 27.031 s，「读全文」= 28.297 s，三者同量级；而冷跑全量 `os.stat` 仅 0.109 s。按文件个数线性（同一档内：500 只 2.968 s≈5.94 ms/只、1,500 只 8.766 s≈5.84 ms/只，约 6 ms/只；第二次降到约 0.1 ms/只）。**但单只成本按文件大小分两档，跳变点在 `8192 B`**（2026-12-10 复测，每组 500–600 个全新文件、只 `open` 不读字节、两轮复现）：单文件 **≤ 8192 B** 约 **0.5 ms/只**（`4096 B`=0.66/0.69、`8191 B`=0.50/0.47、`8192 B`=0.50/0.47），**≥ 8193 B** 约 **5 ms/只**（`8193 B`=4.97/5.19、`8300 B`=5.59/5.25、`16384 B`=5.47、`28308 B`=4.95），**跳约 10 倍**；真实 `data/collect` 的 4,619 个 CSV 中位 **30,878 B**、4,545 个 > 16 KB，全落在高档，故 4,606 只合计 ≈27 s 与冷跑 27.2–27.8 s 自洽。**与扩展名无关**：同为 2,550 B 的 600 个文件，`.csv` 0.65 / `.txt` 0.68 / `.dat` 0.65 ms/只。
+>
+> **⚠「首次 open 0.52–0.56 s / 1,200 只」的适用边界**：该组实验用的是 **2,550 B 的小文件**（本机复现 1,200 只 × 2,550 B = **0.407 s**，与 0.52–0.56 s 同量级），**只用于证明「与扩展名无关」，不可与同段「≈6 ms/只」（~27 KB 真实 640 根 CSV）互相验算**——两者不是同一批文件、不在同一档。上一版把这两个数写进同一句且未标文件规模，被读成「小数点错位、实测 5.19–5.36 s、差 10 倍」，实为**两档混比**：5.19 s 是 > 8 KB 档的读数、0.52 s 是 ≤ 8 KB 档的读数，各自都对。
+>
+> **这是每次落盘后都要重付的成本，不是一次性开销。** 三个排除实验：①`os.fsync` 逐文件强制落盘（写耗时涨到 106.6 s）后 validate 仍 **26.578 s**；②写完后等 30 s 再验仍 **26.844 s**；③同一目录原地改写（字节不变）后再验，连做两轮都得 **26.765 s / 26.828 s**，而紧接着的第二次又回到 **0.516 / 0.515 s**。反证：重写之后先逐只读 1 字节做预热（26.640 s），validate 立刻降到 **0.687 s**。
+>
+> **对运行时的含义**：`collect` 每交易日都会重写全池 CSV，因此**这 ~27 s 每个交易日都会付一次**，不是只有装机器那天付。不允许把它写成「一次性冷开销」或「偶发抖动」。
+
 **`collect` 的失败形态**（四种，均带 `ok:false`）：
 
 | 情形 | `code` | 退出码 | 额外字段 |
 |---|---|---:|---|
-| `--workers` 越界 / `--out` 指向 `trade_data` / 日期非法 | `usage_error` | `1` | 无（参数错，未抓数） |
+| `--workers` 越界 / `--out` 指向只读区 / 日期非法 | `usage_error` | `1` | 无（参数错，未抓数） |
 | 有证券抓取失败（`fail > 0`） | `fetch_failed` | `2` | **仍给全部成功字段**（抓到的照报） |
 | universe 源不存在 / 目标库未初始化 | `data_missing` | `3` | `out_dir` / `db`，便于定位 |
 | 腾讯整体不可用 | `source_unavailable` | `3` | `fail` 与 `elapsed_sec` |
+
+> **`--out` 守卫的实际范围（2026-12-10 复测确认，正文三处已同步订正）**：实现（`stockgroup/cli/commands.py:683` 的 `_reject_readonly_out`，判 `config.BOT_ROOT` = `D:/AI文档/BOT`）拒的是**整个 `D:\AI文档\BOT` 根及其下任意位置**。四种绕过写法实测全部 `exit=1`、`stdout 0 B`：`D:/AI文档/BOT`（只读区根自身）、`D:/AI文档/BOT/groups/股票投资组/trade_data`（绝对路径直指 trade_data）、`../BOT/groups/股票投资组/trade_data`（相对穿越）、`D:/AI文档/./BOT/x`（`.` 混写）；另 `D:/AI文档/BOT/groups/股票投资组/trade_data/sub`（trade_data 子目录）亦拒。stderr 均为 `[collect] 落盘目录不得指向只读区 D:\AI文档\BOT，请用本仓库 data/ 下的路径；收到 …`。加 `--json` 时该失败形态 → `exit=1`、stdout 一行 `{"ok": false, "code": "usage_error", "message": "落盘目录不得指向只读区…", "exit_code": 1}`、stderr `0 B`（**符合 D.2/D.3**）。实现比旧契约描述更严是好事（`os.path.normcase(os.path.realpath())` 前缀比较，连根本身都拒），故**订正契约描述、不要求实现放宽**。
 
 > **`fetch_failed` 与 `data_missing` 必须能区分**：前者是「抓了但有几只没抓到」（可重跑补）、后者是「根本没得抓」（重跑无用）。混在一码会让调度方无从判断该重试还是该报警——与附录 B「`2`/`3` 必须可区分」是同一条理由。
 >
@@ -1107,26 +1181,189 @@ data/collect/
 |---|---|---|
 | J-01 | 12 条命令的签名块都在 | `grep -c "^python -m stockgroup " contracts/cli-contracts.md` = `12` |
 | J-02 | 每条命令都能解析 JSON | `python -m stockgroup <cmd> ... --json \| python -c "import json,sys;d=json.load(sys.stdin);assert 'ok' in d"` |
-| J-03 | 失败形态字段齐 | `python -m stockgroup collect 2026-12-04 --workers 1 --json` → `ok=false`、`code="usage_error"`、`exit_code=1`，且 stdout 只有一行 |
+| J-03 | 失败形态字段齐 | `python -m stockgroup collect 2026-12-09 --workers 1 --json` → `ok=false`、`code="usage_error"`、`exit_code=1`，且 stdout 只有一行 |
 | J-04 | 退出码与 `exit_code` 相等 | `python -m stockgroup ingest 2026-99-99 --json; echo $?`，与 JSON 的 `exit_code` 比对 |
 | J-05 | 未加 `--json` 时文本输出逐字不变 | 跑命令 1~12 各自的期望输出块，逐行比对 |
 | J-06 | 金额字段无浮点 | 逐字段核对 `_cents` 结尾者类型为 `int` |
 
+**这六条的实测结果（2026-12-10，技术架构师 W108）：只有 J-01 与 J-03 当前通过，J-02 / J-04 / J-05 / J-06 因命令未实现而无法整体通过。** 逐条：
+
+| 编号 | 实测 | 结论 |
+|---|---|---|
+| J-01 | `grep -c "^python -m stockgroup "` = **12** | **PASS** |
+| J-02 | `init`（50 B）/`account init`（86 B）/`ingest`（110 B）三命令 `--json` 输出均为纯文本、`json.loads` 全失败；`collect`（538 B 一行、22 键）与 `trader`（356 B 一行）可解析 | **部分通过（2/5 已实现命令）**；三条空壳未实现 |
+| J-03 | `collect 2026-12-09 --workers 1 --json` → `exit=1`、stdout **109 B 一行** `{"ok": false, "code": "usage_error", "message": "collect 的 --workers 只能是 2~32，收到 1", "exit_code": 1}`、stderr 0 B | **PASS** |
+| J-04 | `ingest 2026-99-99 --json` → `exit=1`、stdout **0 B**（无 JSON 可比 `exit_code`） | **FAIL**：J-04 的前提是「有 JSON」，`ingest` 尚无 JSON，`--json` 预扫亦未实现（见 D.3 末注与 §D.7.3 第 2 项）。**该判据在 `--json` 落地前无法执行，不算实现方违规** |
+| J-05 | 12 条里 7 条为 `NotImplementedError`，无「期望输出块」可比 | **无法执行**（依赖未实现命令先落地） |
+| J-06 | 已实现命令中 `_cents` 字段（`trader` 的 7 个、`collect` 无金额字段）实测类型均为 `int`；`collect` 的 `db_size_mb` 是 float 且 8 位小数（不属 `_cents`，属 D.5.3 的 `db_size_mb` 项） | **已实现部分 PASS**；`db_size_mb` 另计（见 §D.7.3 第 5 项） |
+
+> **J-02 的判据 `grep ... = 12` 与本节命令数一致，已实测确认为 12**（不是先定 12 再凑）。
+
 > **J-01 的 `12` 是判据型数字**：它数的是本文里真实存在的命令签名块。`grep` 数出来是几就写几，**不是**先定 12 再让 grep 去凑。
 
-### D.7 实现现状与本节的差距（如实登记，2026-12-06 本机实测）
+### D.7 实现现状与本节的差距（**2026-12-10 全量实测重写**，取代 12-06 版）
 
-| 项 | 契约要求 | 当前实现 | 差距 |
+> **本节上一版（2026-12-06）的 7 行里有 3 行已被实现追平、1 行描述有误**，逐行订正见 §D.7.1；本机实测命令与真实输出见 §D.7.2；仍未追平的差距见 §D.7.3；本轮新发现的其他不符见 §D.7.4。
+>
+> 实测环境：`D:\AI文档\软件开发`，Python `3.12.14`（`D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe`），样本日 `2026-12-09`，`--workers 16`。所有输出均以「命令原文 + 真实 stdout/stderr 字节数」登记，未执行过的步骤不写。
+
+#### D.7.1 逐条订正（原文说 X → 实测 Y → 已由 Z 提交修正）
+
+| 项 | 原文说（12-06 版） | 实测（12-10） | 订正结论与提交者 |
 |---|---|---|---|
-| `init --json` | 一行 JSON | 实测输出 `init db=data\tmp\w44\w44.db schema_version=5 tables=8`（纯文本） | 未实现 |
-| `account init --json` | 一行 JSON | 实测输出 `account init date=2026-10-19 created=0 (rightlong, leftlong, right) principal=200000` | 未实现 |
-| `ingest --json` | 一行 JSON | 实测输出两行 `[ingest] ...`；`bad` 分支走 stderr | 未实现 |
-| `collect --json` | 一行 JSON | 已实现（`commands.py:487-488` 有 `if args.json_output: print(json.dumps(...))`） | 字段缺 `ok` / 成功形态无 `ok:true`；`suspended`/`gaps` 现为裸数组而非 `{"count","codes"}`；`generated_at` 现为 `2026-12-06 21:32:31` 老形态，须改 ISO+08:00（D.4） |
-| `collect` 文本模式结果行 | 三行结果写 **stdout**（与另三条已实现命令一致） | **三行都写 stderr**（`commands.py:490/495/500` 均带 `file=sys.stderr`） | 与 `init`(`:90`)/`account init`(`:153`)/`ingest`(`:231/237`) 三条实测行为不一致；须改成 stdout，失败明细仍留 stderr |
-| `collect --out` 指向 `trade_data` | 拒绝并退 `1`（P-01） | **无守卫**：`commands.py:452` 只有 `out_dir = Path(args.out) if args.out else config.COLLECT_OUT_DIR`，全文 `grep trade_data` 只命中 `:161`/`:425` 两处文档字符串，无路径比对 | 未实现。不加守卫时会直接往 `D:\AI文档\BOT\...\trade_data\` 写盘，违反 P-01 与「BOT 只读」 |
-| 失败形态 | `ok:false` + `code` + `message` + `exit_code` | **无任何命令实现**，`main()` 只打中文到 stderr | 全缺 |
+| `init --json` | 输出纯文本 `schema_version=5 tables=8`，未实现 | `init --db tmp/w108/t1.db --json` → `exit=0`，stdout 50 B 纯文本 `init db=tmp\w108\t1.db schema_version=6 tables=8`，stderr 0 B。**`--json` 仍未实现**，但 `schema_version` 实测已是 **6**（006 迁移 `d5e5196`，开发经理 2026-12-08） | 差距仍在；数字订正由本回执（技术架构师 W108）提交 |
+| `account init --json` | 输出纯文本，未实现 | `account init 2026-12-09 --db tmp/w108/t1.db --json` → `exit=0`，stdout 86 B 纯文本 `account init date=2026-12-09 created=0 (rightlong, leftlong, right) principal=200000`，stderr 0 B | 差距仍在（未实现），无数字订正 |
+| `ingest --json` | 输出两行 `[ingest] ...`，未实现 | `ingest 2026-12-09 --db tmp/w108/t1.db --json` → `exit=0`，stdout 110 B **两行**纯文本（`[ingest] incremental since …` / `[ingest] rows=… inserted, elapsed=…`），stderr 0 B | 差距仍在（未实现），无数字订正 |
+| `collect --json` | 已实现，但缺 `ok`、`suspended`/`gaps` 是裸数组、`generated_at` 是老形态 | `collect … --json` → `exit=0`，stdout **恰好 1 行 538 B**，`json.loads` 成功、**22 个键**；含 `"ok": true`；`"suspended": {"count": 4, "codes": [...]}`、`"gaps": {"count": 0, "codes": []}` 已是对象；`"generated_at": "2026-12-10T07:01:32+08:00"` 已是 ISO+08:00 | **三条全部追平**，原文三项差距已消失。由 软件开发师 `9d25603`（W103，2026-12-10）提交 |
+| `collect` 文本结果行 | 三行都写 stderr（`commands.py:490/495/500` 带 `file=sys.stderr`） | 三行**全在 stdout**（文本模式 201 B / 三行，`--json` 模式 538 B / 一行），stderr 两种模式均 `0 B` | **追平**；原文的行号与结论双双过期（现 `stockgroup/cli/commands.py:666/670/674`，均无 `file=sys.stderr`）。同由 `9d25603` 提交 |
+| `collect --out` 守卫 | 无守卫，会直接往 `D:\AI文档\BOT\...\trade_data\` 写盘 | **有守卫**：`stockgroup/cli/commands.py:683` `_reject_readonly_out`，用 `os.path.normcase(os.path.realpath())` 做前缀比较。六种绕过写法实测全部 `exit=1`、stdout 0 B（见 §D.5.3 失败形态注） | **追平**；且比旧契约描述更严（拒整个 `D:\AI文档\BOT` 根及其下任意位置，不只 `trade_data`）。由 软件开发师 `154a0f7`（W36，2026-12-06）提交 |
+| 失败形态 | 无任何命令实现，`main()` 只打中文到 stderr | `collect` 的 `usage_error` / `fetch_failed` / `data_missing` / `source_unavailable` **均已实现**且 stdout 出 JSON（见 §D.7.2 第 5–8 条）；但 **`init`/`account init`/`ingest`/`check`/`bench`/`screen`/`report`/`run`/`caliber-diff`/`ingest-hub` 十条的失败形态仍全缺**，`internal_error` 与退出码 `4` **全无实现** | **部分追平**：`collect` 一路已实现，其余十条仍全缺 |
+| `meta.json` 与 JSON 的 `generated_at` 形态（D.4 末注） | 实现两处共用同一函数、得同一形态，与本契约不符 | `meta.generated_at` = `"2026-12-10 06:59:38"`（老形态）、JSON `generated_at` = `"2026-12-10T07:01:32+08:00"`（ISO+08:00），**已分开且时刻也不同** | **追平**。由 软件开发师 `9d25603`（W103）提交 |
+
+#### D.7.2 实测命令与真实输出（可逐条复跑）
+
+全部在 `D:\AI文档\软件开发` 下执行，`PY` = `D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe`。
+
+1. **`init --json` 未实现**
+   ```
+   "$PY" -m stockgroup init --db tmp/w108/t1.db --json
+   → exit=0  stdout(50 B): init db=tmp\w108\t1.db schema_version=6 tables=8
+              stderr(0 B): (空)
+   ```
+2. **`account init --json` 未实现**
+   ```
+   "$PY" -m stockgroup account init 2026-12-09 --db tmp/w108/t1.db --json
+   → exit=0  stdout(86 B): account init date=2026-12-09 created=0 (rightlong, leftlong, right) principal=200000
+              stderr(0 B)
+   ```
+3. **`ingest --json` 未实现**（两行纯文本）
+   ```
+   "$PY" -m stockgroup ingest 2026-12-09 --db tmp/w108/t1.db --json
+   → exit=0  stdout(110 B；字节数随 elapsed 位数浮动 110±2，非判据):
+              [ingest] incremental since 2026-12-09, from 4617 files
+              [ingest] rows=4613 inserted, elapsed=54.86s, db=0.7MB
+              stderr(0 B)
+   ```
+   对已有库再灌同源（幂等复验）：
+   ```
+   "$PY" -m stockgroup ingest 2026-12-09 --db tmp/w108/run1.db
+   → exit=0  [ingest] rows=4613 inserted, elapsed=7.00s, db=409.3MB
+   → 灌后 SELECT COUNT(*) FROM bar = 2907003（灌前 2907003，行数不变）
+   ```
+4. **`collect --json` 已实现，22 字段齐**（一次全量真跑，`--workers 16`）
+   ```
+   "$PY" -m stockgroup collect 2026-12-04 --workers 16 --out tmp/w108/run1 --db tmp/w108/run1.db --json
+   → exit=0  stdout(538 B，恰好 1 行，json.loads 成功，22 键):
+     {"ok": true, "exit_code": 0, "as_of": "2026-12-09", "generated_at": "2026-12-10T07:01:32+08:00",
+      "elapsed_sec": 452.3, "fetch_sec": 365.2, "stocks": 4606, "etf": 5, "index": 6, "fail": 0,
+      "wind_got": 4602, "tencent_fallback": 4,
+      "suspended": {"count": 4, "codes": ["002717", "002731", "301139", "603213"]},
+      "gaps": {"count": 0, "codes": []},
+      "rows_inserted": 2907003, "bad_rows": 0, "files": 4617,
+      "first_day": "2023-11-28", "last_day": "2026-12-09",
+      "db": "tmp\\w108\\run1.db", "db_size_mb": 409.30859375, "out_dir": "tmp\\w108\\run1"}
+              stderr(0 B)
+   ```
+   **注意命令行给的是 `2026-12-04`，输出 `as_of`/`last_day` 却是 `2026-12-09`** —— 见第 9 条。
+5. **`collect` 文本模式三行写 stdout**（另一轮真跑，命令行给未来日 `2026-12-10`）
+   ```
+   "$PY" -m stockgroup collect 2026-12-10 --workers 16 --out tmp/w108/run2 --db tmp/w108/run2.db
+   → exit=0  stdout(201 B，三行):
+     [collect] as_of=2026-12-09 stocks=4606 etf=5 index=6 fail=0
+     [collect] snapshot wind=4602 tencent=4 suspended=4 gaps=0
+     [collect] rows=2907003 inserted, elapsed=430.59s, db=409.3MB, out=tmp\w108\run2
+              stderr(0 B)
+   ```
+ 6. **`collect --out` 守卫：六种绕过写法全拒**（`exit=1`、stdout 0 B、stderr 同一句）
+    ```
+    --out D:/AI文档/BOT                                     （只读区根自身）
+    --out D:/AI文档/BOT/                                    （带尾斜杠）
+    --out D:/AI文档/BOT/groups/股票投资组/trade_data          （绝对路径直指 trade_data）
+    --out D:/AI文档/BOT/groups/股票投资组/trade_data/sub      （trade_data 子目录）
+    --out ../BOT/groups/股票投资组/trade_data                （相对穿越）
+    --out D:/AI文档/./BOT/x                                 （`.` 混写）
+    → 均 exit=1，stdout(0 B)，stderr: [collect] 落盘目录不得指向只读区 D:\AI文档\BOT，请用本仓库 data/ 下的路径；收到 …
+    ```
+    另测 `d:/ai文档/bot/groups/股票投资组/trade_data`（大小写变体）→ `exit=1`。
+    加 `--json` 时该形态（`--out D:/AI文档/BOT`）→ `exit=1`、stdout **156 B**（一行）、stderr(0 B)：`{"ok": false, "code": "usage_error", "message": "落盘目录不得指向只读区 D:\AI文档\BOT，请用本仓库 data/ 下的路径；收到 D:\AI文档\BOT", "exit_code": 1}`
+7. **参数阶段失败（`usage_error`）**：全部 `exit=1`、stdout **0 B**、stderr 一句中文
+   ```
+   collect 2026-13-45 --json        → 用法错误：日期格式非法：'2026-13-45'，只接受 YYYYMMDD 或 YYYY-MM-DD
+   collect 2026-12-09 --workers abc --json → 用法错误：argument --workers: invalid int value: 'abc'
+   collect --json（缺日期）          → 用法错误：the following arguments are required: <YYYY-MM-DD>
+   nosuchcmd --json                 → exit=1，stdout 0 B
+   ingest 2026-12-09 --all --json   → exit=1，stdout 0 B
+   ```
+   **`--json` 预扫未实现**：`grep argv stockgroup/cli/parser.py stockgroup/cli/__init__.py` 无预扫代码（`stockgroup/cli/__init__.py:70` 仅取 `sys.argv[1:]`）。故 D.3 末条「参数阶段失败也要出 JSON」**全缺**。
+8. **其它命令的 `--json` 与未实现命令**
+   ```
+   trader right 2026-12-09 --db tmp/w108/t1.db --json
+   → exit=0  stdout(356 B，一行 JSON，已实现)，键：trader_id/trader/as_of/total_asset_cents/
+     principal_cents/profit_cum_cents/profit_cum_pct/profit_day_cents/profit_day_pct/
+     cash_cents/market_value_cents/holdings/trades/orders/candidates/candidate_count
+   check --json / bench --json / screen --json
+   → 均 exit=1  stdout(0 B)  stderr: 尚未实现：…
+   ```
+9. **`as_of` 与命令行日期无关（本节最重要的一条实现事实）**
+   - 命令行 `2026-12-04`（过去日）→ `as_of=2026-12-09`；
+   - 命令行 `2026-12-10`（未来日）→ `as_of=2026-12-09`，`exit=0`、不报错；
+   - 两轮落盘 `meta.json` 的 `as_of` 均为 `2026-12-09`。
+   根因：`stockgroup/data/fetch.py:509` 的 `collect_all(out_dir, workers=WORKERS_DEFAULT)` 签名里没有日期参数；`_collect_impl` 全文只在 docstring 与输出里用到 `as_of`，从未把 `args.as_of` 传下去。
+   连动事实：640 根滚动窗口随取数日整体后移——12-06 落盘的 `daily/000001.csv` 首根是 `2024-04-17`，12-10 落盘首根是 `2024-04-22`。故 B-04 原黄金值（`000001`@`2024-04-17` 的 `close_cents=845`）**已滚出窗口、不可复现**（该 `trade_date` 现查得 `None`；`close_cents=845` 现只出现在 `2024-09-10` 与 `2024-09-20`），已改写为口径判据（见命令 12 验收表注）。
+10. **`db_size_mb` 未按契约取 1 位小数**
+    ```
+    "db_size_mb": 409.30859375        ← 8 位小数
+    ```
+    根因 `stockgroup/cli/commands.py:290` 的 `_db_size_mb`，`:312` 的 `return total / (1024 * 1024)` 未 `round(…, 1)`；文本侧靠 `:.1f` 格式化才显示成 `409.3MB`。**`--json` 侧因此违反 D.5.3。**
+11. **`internal_error` / 退出码 `4` 全无实现**：`grep -rn internal_error stockgroup/ tests/` **零命中**；`stockgroup/cli/__init__.py:49` 的 `main()` 只翻 `UsageError→1`、`MigrationError→2`、`GateFailure→2`、`DataMissingError→3`、`NotImplementedError→1`，未捕获异常直接冒泡（无 `ok:false` 包裹）。
+12. **五种失败形态已实现三种（`data/_w104_verify/failure_forms.py`，3/3 PASS）**
+    ```
+    "$PY" data/_w104_verify/failure_forms.py
+    → [fetch_failed]       退 2，stdout 1 行 JSON
+    → [source_unavailable] 退 3，{"ok": false, "code": "source_unavailable", "message": "腾讯行情源整体不可用：stocks=0 fail=4617，一只都没抓到", "exit_code": 3, "fail": 4617, "elapsed_sec": 0.0}
+    → [gate_failure]       退 2
+    → 汇总 3/3 PASS
+    ```
+    `usage_error` 与 `data_missing` 用真命令行覆盖（第 6/7 条与下条）：
+    ```
+    ingest 2026-12-09 --db tmp/w108/nodb.db --json
+    → exit=3  stdout 0 B  stderr: 数据缺失：目标库尚未初始化（缺 bar 表）…
+    trader right 2026-12-09 --db tmp/w108/nonexist.db --json
+    → exit=3  stdout 0 B
+    ```
+    **两条 `data_missing` 均未出 JSON。** `failure_forms.py` 用 monkeypatch 替换 `fetch.collect_all`/`store.ingest_since` 返回值，但仍走真实 `cmd_collect`→`_collect_impl`→`_emit_collect_failure` 路径（因 universe 源硬编码只读区、断网无法安全制造 `source_unavailable`）。
+
+#### D.7.3 仍未追平的差距（截至 2026-12-10）
+
+| # | 项 | 契约要求 | 实测现状 | 缺口 |
+|:-:|---|---|---|---|
+| 1 | `init --json` / `account init --json` / `ingest --json` | 一行 JSON | 三条均纯文本（§D.7.2 第 1–3 条） | 全缺 |
+| 2 | `--json` 预扫 | 参数阶段失败也出 `ok:false` JSON（D.3 末条） | 参数错时 stdout 恒 `0 B` | 全缺 |
+| 3 | `internal_error` + 退出码 `4` | D.2/D.3 定义 | 关键词零命中，`main()` 不兜底 | 全缺 |
+| 4 | 其余十条命令的失败形态 | D.2 统一四字段 | 只有 `collect` 与 `trader` 有 JSON 路径 | 缺十条 |
+| 5 | `db_size_mb` 1 位小数 | `round(x, 1)` | `409.30859375`（8 位） | 一处 |
+| 6 | `collect --json` 的 `as_of` 语义 | 契约已改为「落盘截面日」（D.5.3） | 与命令行日期无关（§D.7.2 第 9 条），**契约已与实现对齐，但 `collect_all` 仍收不到日期** | 实现侧「日期参数完全无效」未修，契约侧已如实登记 |
+| 7 | 三个耗时口径差 26.8 s | 除 `collect_all` 与 `compute_validate` 外无已知开销 | **已解释：`compute_validate` 的冷读开销**。冷跑 27.218–28.141 s，热跑 0.531 s；成本在 `open()` 不在读字节；`fsync`/等待/`stat` 预热都消不掉，**每次重写文件后重付** | **已闭合**（原「无法解释」作废），机制与实测见 D.5.3 耗时表注 |
+| 8 | `B-04` 黄金值 | 原钉死 `000001`@`2024-04-17` | 已滚出 640 根窗口 | 契约已改写为口径判据；若仍需要固定黄金值，须另存一份不滚动的历史样本库 |
+
+#### D.7.4 本轮新发现、契约其它位置的不符（同一文件，已一并订正或登记）
+
+| # | 位置 | 原文 | 实测 | 处理 |
+|:-:|---|---|---|---|
+| 1 | `:27` / `:31` / `:36` / `:39`（命令 1 `init`） | `schema_version=5`；「执行 `001_建行情表.sql` ~ `005_给持仓加颈线价.sql`」；「五份迁移后 `max(version)` 必然 = 5」 | 实测 `schema_version=6`；迁移目录有 `001`–`006`（含 `006_给成交加清仓原因.sql`） | **已订正**（本回执，技术架构师 W108）。同错另见 `quickstart.md:36`/`:43`、`README.md:88`/`:104` —— **不属本文件，只登记，待各自作者改** |
+| 2 | `:759`（K 线 CSV 表头） | `day,open,close,high,low,vol` | `date,open,high,low,close,vol`（真值 `stockgroup/data/csvio.py:53` `KLINE_COLUMNS`、`:267` 逐字校验） | **已订正**（本回执） |
+| 3 | `:200-216`（命令 6 的 `trader` JSON）vs `D.5.2 :997-1004` | 前者给**元为单位的浮点小数**（`total_asset: 205173.27`）；后者给**整数分**（`total_asset_cents`/`mv_cents`/`pnl_cents`/`pnl_ratio`） | 实现在用**第三套**：`total_asset_cents`/`principal_cents`/`profit_cum_cents`/`profit_cum_pct`/`profit_day_cents`/`profit_day_pct`/`cash_cents`/`market_value_cents`/`holdings`/`trades`/`orders`/`candidates`/`candidate_count` | **未订正，需拍板**：契约内部三处互斥，且 `:200-216` 的浮点写法直接违反 D.4「金额严禁浮点」。属设计分歧，不单方择一，已登记进回执待决策 |
+| 4 | `D.5.2` 标题与首注 | 「未实现的 8 条」「这 8 条当前一律 `raise NotImplementedError`」 | `trader` 已实现（`cmd_trader :343` 转调 `trader_run.run_trader`），未实现的是 **7 条**（`ingest-hub`/`check`/`screen`/`report`/`run`/`caliber-diff`/`bench`）。**计数口径必须写清**：数的是 `^    raise NotImplementedError` 语句行，不是 `NotImplementedError` 字样 | **已订正**（见下「计数口径」） |
+| 5 | `:771`（已随 §D.7.1 处理） | 括注「当前实现把这三行写到了 stderr（`commands.py:490/495/500`）」 | 三行在 stdout，那三处 `file=sys.stderr` 已不存在 | **已订正**（本回执；实现由 `9d25603` 修） |
+| 6 | `:39` 等引用 `stockgroup/cli.py:286` | 引用单文件 `cli.py` | 该文件已拆包：`stockgroup/cli/` 目录（`__init__.py`/`commands.py`/`parser.py`/`schema.py`/`trader_run.py`/`trader_view.py`） | **已订正本处引用**；其它同类旧引用登记待清 |
+| 7 | 命令 12 参数表 | 「指向 `trade_data` 时拒绝」 | 拒整个 `D:\AI文档\BOT`（`_reject_readonly_out`，`stockgroup/cli/commands.py:683`，判 `config.BOT_ROOT`） | **已订正，正文三处已同步**（2026-12-10：`--out DIR` 参数行 `:755`、退出码说明 `:823`、`usage_error` 触发条件表 `:916`，均改为「只读区 `D:\AI文档\BOT` 内任何位置」。原先只在本表写「已订正」而正文未改，属虚报，已纠正。行号按本次修订后的文本计） |
+| 8 | 命令 12 `:769` | 「只有 `stocks/etf/index/fail/wind/tencent/suspended/gaps/rows` 是判据」 | `wind/tencent` 随时段限流波动（12-06 `4152/454`、12-10 `4602/4`），与它自己「耗时随时段波动」的理由同构，**不能作判据** | **已订正**（本回执） |
+
+> **计数口径 —— 本块解释的是上表第 4 条（`D.5.2` 的「未实现 8 条」），不是紧邻的第 8 条**（2026-12-10 实测，`copy` 复跑即可核）：`stockgroup/cli/commands.py` 里 `NotImplementedError` 的**字样**出现 **15** 次（含 docstring 里对函数的说明文字与注释），而**可执行语句** `^    raise NotImplementedError` 只有 **7** 行——`grep -c "NotImplementedError" stockgroup/cli/commands.py` = `15`，`grep -c "^    raise NotImplementedError" stockgroup/cli/commands.py` = `7`。**日常不许写不带行首锚点的 `grep NotImplementedError` 再报 7**，那样读者照抄会得 15。7 行明细：`:326`(`ingest-hub`) / `:340`(`check`) / `:368`(`screen`) / `:382`(`report`) / `:396`(`run`) / `:410`(`caliber-diff`) / `:424`(`bench`)。
 
 > **这是契约与实现的差距表，不是「已实现」的自证**：契约先定，实现按契约补；差距消失前不许在验收回执里写「`--json` 已支持」。
+>
+> **本节的重写依据**：全部条目均来自 2026-12-10 本机实测（命令与真实输出见 §D.7.2），未按记忆或推断填写；凡未实跑过的项（例如 `init` 重复执行的幂等输出形态）都标注「未实测」，不作结论。
 
 
 
