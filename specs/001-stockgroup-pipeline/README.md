@@ -13,11 +13,11 @@
 | `spec.md` | 约 470 行 | 需求转录（需求方提供，`docs/需求/` 放入后由本方案转录） |
 | `plan.md` | 约 340 行 | 实施计划：技术上下文、项目结构、分期验收、历史迁移章 |
 | `research.md` | 约 460 行 | 研究决策 R-01~R-16（每条 Decision / Rationale / Alternatives） |
-| `data-model.md` | 约 600 行 | 七张业务表 DDL、迁移脚本、容量与迁移边界 |
+| `data-model.md` | **1,682 行（2026-12-12 实测）** | 七张业务表 DDL、迁移脚本、容量与迁移边界 |
 | `quickstart.md` | 约 545 行 | 从零到跑通的操作手册 + 故障表 |
-| `contracts/cli-contracts.md` | 1132 行（2026-12-08 W64 后） | 12 条命令的入参、期望输出、退出码；附录 D 为 `--json` 字段契约。**命令 9 `run` 含 7 阶段编排与 §9.1 进度文件契约**；命令 7/8 另有 §7.1/§8.1 落地方案摘要 |
+| `contracts/cli-contracts.md` | **1845 行 / 13 条命令（2026-12-12 实测）** | 13 条命令的入参、期望输出、退出码；附录 D 为 `--json` 字段契约。**命令 9 `run` 含 7 阶段编排与 §9.1 进度文件契约**；命令 10 caliber-diff / 11 bench 已按库内实测重写示例；命令 7/8 另有 §7.1/§8.1 落地方案摘要 |
 | `contracts/csv-contracts.md` | 约 200 行 | CSV 数据集契约、BOM、混源与口径陷阱 |
-| `contracts/trader-contracts.md` | 约 600 行 | 交易员基类接口、插件边界、三个策略参数 |
+| `contracts/trader-contracts.md` | **1,016 行（2026-12-12 实测）** | 交易员基类接口、插件边界、三个策略参数 |
 | `contracts/coding-standard-compliance.md` | 约 440 行 | v1.1 编码规范逐条映射、D-07/D-08/D-09 自检 |
 
 ## 二、状态口径
@@ -63,7 +63,7 @@
 
 | 编号 | 结论 | 依据 | 落点 |
 |---|---|---|---|
-| **Q-23** | Python 单文件上限 **600 行** | 开发经理 2026-12-05 裁定沿用本方案推荐值，原话「Q-23 单文件 600 行、Q-24 mypy 默认基线：我裁了沿用你文档里的推荐，不必改」 | `contracts/coding-standard-compliance.md` §3.5、§五第 3 行、§七 |
+| **Q-23** | Python 单文件上限 **600 行** | **2026-12-12 修订：降为建议值（软指标），超限登记留档即可、不阻断交付；硬约束改锚单函数 ≤60 行。原 12-05 裁定「沿用本方案推荐值 600 行」作废** | `contracts/coding-standard-compliance.md` §3.5（含「超限登记」表）、§五第 3 行、§七 |
 | **Q-24** | mypy 用**默认基线**，不启 `--strict` | 同上裁定（`--strict` 对 `sqlite3.Row` 的 `Any` 会大量误报） | 同上 |
 | **Q-17** | 右交常量**改用语义名**（原 `POOL_MAX`/`BOT_DEV`/`MIN_GAP`/`MIN_REB` 缩写违反规范 1.1） | 派工第 2 项对照实现发现：`config.py:162-171` 已改为 `RIGHT_POOL_MAX`/`RIGHT_BOT_DEV`/`RIGHT_MIN_GAP`/`RIGHT_MIN_REB`/`RIGHT_BREAK_DAYS`，各带中文注释 | 已实现，无文档需改 |
 | **Q-27** | ST/退市强制清仓、逻辑失效清仓，`op_type` 一律记 **`'止损'`** | 用户 2026-12-07 拍板（`docs/决策/拍板记录_20261207_Q27_Q33.md` §一、§三）。**三值不变、不加第四值**；四类离场（含 Q-37 吊灯离场）都进 5 个交易日禁买期；**`op_type` 反推不出清仓原因**——**Q-36 拍板后原因改由 `trade.close_reason` 5 项枚举承载，信息损失已消除**；自由文本 `reason` 仍可写人读理由但不得用于判定。**触发条件（何时判 ST/退市/逻辑失效）本轮未定**，`should_exit()` 钩子虽有（`base.py:165` 定义、`base.py:352` 调用）但三个插件全是 `return None`（`leftlong.py:362`、`rightlong.py:295`、`right.py:519`），实现前需另行定案（Q-38） | `data-model.md:173`/`:175`/`:200-214`；`contracts/trader-contracts.md` §2.4（`:188-196`）、§五 Q-27 说明；`spec.md:166`（FR-040 补注）、`:189`（FR-057 补注）、Q-27 行、冲突-3 |

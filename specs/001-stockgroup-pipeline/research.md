@@ -462,7 +462,7 @@ class TraderBase(ABC):
 > - `contracts/csv-contracts.md`：Q-11（universe 5→6 列）、Q-12（`valuation` 的 `pe_pct` 整列空）、Q-13（事件/政策停在 20261201）、Q-18（与 Q-08 同题，**Q-08 已拍板，Q-18 结论同 Q-08**）
 > - `contracts/cli-contracts.md`：Q-14（`trader` 默认不写库）、Q-15（`run` 25 分钟上限）、**Q-34**（文本模式退出码 `4`）
 > - `contracts/trader-contracts.md`：Q-16（左长 ④「当前侧」取法）、Q-17（右交常量缩写命名，**已因实现改语义名而关闭**）、**Q-32**（右交移动止盈参照价）、**Q-33**（左长计划内分批，**已拍板启用**）、**Q-35**（分批批次参数，**已拍板**）、**Q-36**（清仓原因枚举列，**已拍板**）、**Q-37**（吊灯进禁买期，**已拍板**）、**Q-38**（强制清仓触发条件与执行价，**已拍板**）
-> - `contracts/coding-standard-compliance.md`：Q-23（Python 单文件行数上限，**已定 600 行**）、Q-24（mypy 默认 vs `--strict`，**已定默认基线**）
+> - `contracts/coding-standard-compliance.md`：Q-23（Python 单文件行数上限，**2026-12-12 已降为建议值 600 行，超限登记留档即可、不阻断交付**；硬约束改锚单函数 ≤60 行）、Q-24（mypy 默认 vs `--strict`，**已定默认基线**）
 > - `spec.md`：Q-04、Q-05、Q-06、Q-07、Q-08、Q-09、Q-22、Q-25、Q-27～Q-38（与上表同号同义，属投影非另起）
 >
 > **新增问题一律从 Q-39 起编号**（Q-38 已用；本批未再登记新编号）。

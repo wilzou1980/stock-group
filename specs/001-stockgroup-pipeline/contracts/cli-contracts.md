@@ -1,16 +1,22 @@
 # CLI 契约（可执行验收）
 
+> **角色名注记（2026-12-11）**：用户 2026-12-11 把「软件开发师」改名为**后端开发工程师**。本文件里出现的「软件开发师」有两种含义，读时须区分：
+> - 出现在**提交记录、回执署名**（如「由 软件开发师 `9d25603`（W103）提交」）里 —— 是历史事实，指提交身份 `软件开发师 <dev@local>`，**不改**，它和变更过的代码行号一一对应。
+> - 出现在**现行状态描述**（如「软件开发师正按此实现」）里 —— 指现在的后端开发工程师，已就地改为现名。
+>
+> 不要因为名字对不上就认为存在一个叫「软件开发师」的现役成员。
+
 **命令入口**：`python -m stockgroup <子命令> [参数]`
 **所有命令**：默认从 `data/stockgroup.db` 读写，`--db <path>` 可覆盖；`--json` 输出机器可读。
 
 **章程约定**：
-- 命令章节统一 `## 命令 <序号>. <命令名>`，序号 **1~12 连续、不跳号**。
+- 命令章节统一 `## 命令 <序号>. <命令名>`，序号 **1~13 连续、不跳号**。
 - 非命令章节集中在文末，统一 `## 附录 A/B/C/D`。
 - 各命令末尾的「**退出码**」一行只列该命令可能返回的码；码的含义与触发条件见 **附录 B**。
 - 日期一律按**位置参数**传，两种书写格式的归一化规则见 **附录 A**。
 - `--json` 的通用形态、字段类型约定与各命令字段表见 **附录 D**。
 
-**命令清单（12 条）**：`init`（命令 1）、`account init`（命令 2）、`ingest`（命令 3）、`ingest-hub`（命令 4）、`check`（命令 5）、`trader`（命令 6）、`screen`（命令 7）、`report`（命令 8）、`run`（命令 9）、`caliber-diff`（命令 10）、`bench`（命令 11）、`collect`（命令 12）。
+**命令清单（13 条）**：`init`（命令 1）、`account init`（命令 2）、`ingest`（命令 3）、`ingest-hub`（命令 4）、`check`（命令 5）、`trader`（命令 6）、`screen`（命令 7）、`report`（命令 8）、`run`（命令 9）、`caliber-diff`（命令 10）、`bench`（命令 11）、`collect`（命令 12）、`ui`（命令 13，**CLI 侧尚未接、当前只能用 `python -m stockgroup.ui` 启动**，见该节状态注记）。
 
 ---
 
@@ -80,7 +86,7 @@ account init date=2026-10-19 created=0 (rightlong, leftlong, right) principal=20
 
 **退出码**：`0` 成功或已存在 / `1` 用法错误（缺日期、日期格式非法、未知参数）/ `2` `account` 表不存在（未先跑 `init`）/ `3` 数据库文件不存在。
 
-> **为什么补这两条**：`quickstart.md:30-51` 一直在用 `init` 与 `account init`，但本文此前只定义了 9 条命令（ingest / ingest-hub / check / trader / screen / report / run / caliber-diff / bench），这两条属**契约空白**（开发经理 2026-12-05 复核确认，`grep -n "init" cli-contracts.md` 零命中）。本条规格以 `quickstart.md:30-51` 的期望输出为准，未另定格式。补入后本文为 **11 条命令**（`init` 与 `account init` 作为命令 1、2 置前，其余原命令依次顺延为 3~11）；2026-12-06 再补命令 12 `collect` 后**当前共 12 条**。
+> **为什么补这两条**：`quickstart.md:30-51` 一直在用 `init` 与 `account init`，但本文此前只定义了 9 条命令（ingest / ingest-hub / check / trader / screen / report / run / caliber-diff / bench），这两条属**契约空白**（开发经理 2026-12-05 复核确认，`grep -n "init" cli-contracts.md` 零命中）。本条规格以 `quickstart.md:30-51` 的期望输出为准，未另定格式。补入后本文为 **11 条命令**（`init` 与 `account init` 作为命令 1、2 置前，其余原命令依次顺延为 3~11）；2026-12-06 再补命令 12 `collect`、2026-12-11 补命令 13 `ui`（UI 启动）后**当前共 13 条**。
 
 ---
 
@@ -112,7 +118,7 @@ python -m stockgroup ingest <YYYY-MM-DD> [--full] [--all] [--db PATH]
 - `SELECT COUNT(DISTINCT code) FROM bar WHERE kind='daily'` = `4606`
 - 同码不覆盖：取**最新交易日** `2026-12-09`，`kind='index' AND code='000001'` 的 `close_cents` = `363507`（上证指数 3635.07），同码同日 `kind='daily'` = `1208`（平安银行 12.08），两者互不覆盖
 - 耗时 `< 180` 秒（12-05 实测 82.67 s 为全量重建；12-10 增量灌 4613 行为 7.00 s）
-- 库体积 `< 500 MB`（实测 409.3 MB）
+- 库体积 **`< 800 MB`**（行情层库；判据 2026-12-12 由 `< 500 MB` 放宽，见 §命令 11「双库前提」；实测行情层 409.6 MB、派生层另库 320.8 MB）
 - `bad` 必须为 `0`
 
 > **本轮订正的四处过期值**（原文说 X，实测 Y，已由技术架构师 2026-12-10 W108 提交修正）：`bar` 总数 `2906532` → `2907003`；`daily` `2899492` → `2899963`；`MAX(trade_date)` `2026-12-04` → `2026-12-09`；有效截面起点 `2024-04-17` → `2024-04-22`、`distinct trade_date` `732` → `735`。`同码不覆盖` 那条原文钉在 `2024-04-17`（该日现已滚出窗口、两处均查得 `None`），改钉最新交易日 `2026-12-09`。
@@ -129,13 +135,19 @@ python -m stockgroup ingest-hub --from <YYYYMMDD> --to <YYYYMMDD> [--db PATH]
 
 **行为**：把 `data_hub/` 下各数据集的历史份**按各自 meta 的 `as_of` 原样入档**，不做任何重算、不回填缺失日；每个缺失的请求日写一条缺口记录（`missing_reason` 取 `no_source` / `not_generated` / `failed`）。
 
-**为什么不复用 `ingest`**：`ingest` 只处理行情（`bar` 表，来路是 `trade_data/daily`）；`data_hub` 的 10 类数据集结构不同、有各自 meta 与 gaps，混在一个命令里会让「缺哪一层」无法定位——12-03 的报告污染就是两层混写造成的。
+**为什么不复用 `ingest`**：`ingest` 只处理行情（`bar` 表，来路是 `trade_data/daily`）；`data_hub` 的 11 类数据集（见下方键名表）结构不同、有各自 meta 与 gaps，混在一个命令里会让「缺哪一层」无法定位——12-03 的报告污染就是两层混写造成的。
 
-**期望输出**（区间 20261106~20261204，21 个交易日，实测）：
+**期望输出**（区间 20261106~20261204，21 个交易日，实测；2026-12-11 W157 后台开发工程师改输出措辞后复跑）：
 ```
 [ingest-hub] universe=21 snapshot=21 moneyflow=21 price_index=21 valuation=19 indicators=19 pct_watchlist=18 pct_local=8 f10=12 lhb=18 policy=6
 [ingest-hub] days_all_tables=5 days_core_only=21 gaps_written=47
+[ingest-hub] scanned=381 ingested=307 rows=887009 gaps_total=60 elapsed=32.42s db=245.8MB
 ```
+> **第三行两栏口径（2026-12-11 用户拍板新增，取代原单一 `files=`）**：
+> - **`scanned`** = 全盘扫描到的份数（= 原 `files`，逐字未变，仍为 `stat.files`）。区间 20261106~20261204 时为 **381**，其中**含 74 份区间外的份**（`20261207`–`20261211` 五个交易日 13/13/13/13/16 共 68 份、`20261108` 周日 5 份、`20261121` 周六 1 份）。
+> - **`ingested`** = 区间内**实际入档**的份数，同一区间为 **307**。`381 − 307 = 74`，与上面 74 份逐一对应。
+> - 两栏差额不是丢数据：`scanned` 在 `_build_calendar` **之前**统计（`ingest_hub.py:2183`），`ingested` 只累加落在交易日历内的份（`ingest_hub.py:2045`/`:2123` 的 `stat.ingested += len(present)`）。
+> - **验收以 `rows` / `days_all_tables` / `gaps_written` 为准，不以份数为判据**；改名前 `files=381` 与改名后 `scanned=381` 实测逐字相等，`rows=887009`、`gaps_total=60` 亦不变，可证这次只改了输出措辞、未动入档逻辑。
 **验收**（实测基准）：
 - `valuation_percentile` 的 `SELECT COUNT(DISTINCT as_of)` = **8**（20261123~20261204；缺 20261202、20261203）
 - 20261123 之前每个被请求的交易日，缺口表中必须各有一条 `missing_reason='no_source'`
@@ -145,7 +157,9 @@ python -m stockgroup ingest-hub --from <YYYYMMDD> --to <YYYYMMDD> [--db PATH]
 
 **硬约束**：**不许用后一日的分位回填前一日，不许 `fillna(0)`**。这两条不是风格问题，是 12-03「口径换血」事故的同一类错误。
 
-**退出码**：`0` 成功 / `3` 区间内一个数据集文件都没有 / `2` 某数据集 meta 的 `as_of` 与文件名日期不一致。
+**退出码**：`0` 成功 / `1` 参数非法（如 `--from` 晚于 `--to`，属用法错误，须打用法提示后退出，不得静默返回 0）/ `3` 区间内一个数据集文件都没有 / `2` 某数据集 meta 的 `as_of` 与文件名日期不一致。
+
+> **订正记录（2026-12-11，开发经理自订）**：原文只写 `0/3/2` 三档，漏了 `1`。实测 `python -m stockgroup ingest-hub --from 2026-12-04 --to 2026-12-01` 退出码为 **1**（`stockgroup/cli/commands.py:344-345` 的 `if args.date_from > args.date_to:` 分支，注释已写明「参数写反，属用法错误，退出码 1」），实现是对的、契约漏登记，已补。
 
 ---
 
@@ -265,44 +279,38 @@ python -m stockgroup screen <YYYY-MM-DD> [--json] [--detail-csv PATH]
 
 **验收**：`A+B+C+D == 可交易池`（`sum` 必须等于 4,423，**不是 4,424**）；两套口径都闭合。
 
-**口径说明（必须打印，不许省）**：主口径 = Wind20 为主 + 东财 20 日兜底 + 停牌 none；对照 = 全东财 20 日。**两套结果不许混用**，跨口径比较必须标「不可比」。
+**口径说明（必须打印，不许省）**：主口径 = Wind20 为主 + 东财 20 日兜底 + `none`（停牌 ∪ 两源20日皆空）；对照 = 全东财 20 日（东财 20 空则整只落 D）。**两套结果不许混用**，跨口径比较必须标「不可比」。**判据与分档的完整口径见 `screen-contracts.md` §四~§七，本节不重复。**
 
-### 7.1 `screen` 落地方案摘要（W64）
+### 7.1 `screen` 落地方案摘要（W64，2026-12-10 改为引用独立契约）
 
-> 现状：`stockgroup/screener/` 下只有 `.gitkeep`（实测 `find stockgroup/screener -type f` → 1 个文件、0 行 `.py`），`cmd_screen` 是 `raise NotImplementedError`（`commands.py:362`）。
+> **2026-12-10 变更（开发经理）**：筛选模块的描述此前**只**存在于本节，没有独立契约、没有 `ScreenResult` 定义——四模块架构确认时判定「股票筛选架构不成立」。现已补 **`screen-contracts.md`**（独立文件，含 `ScreenResult`/`TierCount`/`StockJudgement` 三个 dataclass 的字段表、十判据逐条口径、涨跌停板块幅度、两套口径硬约束、S-1~S-10 可验收项、四文件拆分方案）。
+>
+> **本节与它的分工**：**本节只管命令行行为与 stdout 格式**；判据口径、字段名、验收项**一律以 `screen-contracts.md` 为准**。两者冲突时以 `screen-contracts.md` 为准，并把本节改过来。原 7.1 里关于十判据分档、`m1_mode`、拆三文件的描述已移入独立契约，**不再在此重复**（重复即第二份真相）。
 
 **实现入口**：`stockgroup/screener/tier.py` 的 `screen(as_of: date, data: DataPort) -> ScreenResult`。`cli/commands.py` 的 `cmd_screen` 只做三件事——取数、调 `screen()`、打印/写 CSV，**不含任何判据算式**（与 `report/` 只吃中间结构同一条分层原则，`plan.md:212`）。
 
-**十判据的分档口径引用**：判据本身逐条照 `spec.md` FR-103 ~ FR-117，分档规则照 FR-114/115/116/117：
-
-- A = `fAll and m_pass == 3 and (P1 or P2)`
-- B = `fAll and m_pass >= 2 and pAny`
-- C = `fAll and m_pass >= 2`
-- D = 其余
-
-`fAll` = F1~F4 全过（FR-103~106）；`m_pass` = M1~M3 过几项（FR-107~110）；`pAny` = P1~P3 任一项（FR-111~113）。**这四条是引用，不是我新定的口径**——原文在 `spec.md:258-261`。
-
-**M1 的三支判定口径引用 Q-05 决议**（`plan.md:335`）：Wind 主 + 东财 20 日兜底 + 停牌 `none`，不加 Wind 当日/5 日列；`caliber` 表基线写 `m1_20d_source = wind_primary_east_fallback`。`m1_mode` 三段（`full`/`lite`/`none`）的计数必须单独打印（本文 `:245`），**且三段不可拼接比较**（跨段数字含义不同，见 `spec.md` NFR 与 12-03 事故）。
+**两套口径的行数口径引用**：判据本身逐条照 `spec.md` FR-103 ~ FR-121，分档规则照 FR-114/115/116/117，**原文与可执行形态见 `screen-contracts.md` §四、§五**。
 
 **输出落三个文件**：
 
 | 文件 | 内容 | 何时写 |
 |---|---|---|
 | `data/outputs/<d>/全量明细_<d>.csv` | 十判据逐只明细（每只一行，含 F1~F4/M1~M3/P1~P3 各列与最终档位） | 恒写（`screen` 的一部分，不是 `report` 的附加物） |
-| `data/outputs/<d>/screen_<d>.json` | 两套口径的 `{"A","B","C","D","sum"}` + `m1_mode` + `pool` | 恒写（`--json` 与它同源，数值必须一致） |
+| `data/outputs/<d>/screen_<d>.json` | 两套口径的 `{"A","B","C","D","sum"}` + `m1_mode` + `pool` + `board_other` | 恒写（`--json` 与它同源，数值必须一致） |
 | `--detail-csv PATH` 指定路径 | 同 `全量明细` 内容的副本 | 仅给了参数时写 |
 
 > **`全量明细_<d>.csv` 归属澄清**：本文命令 8 的 `:260` 把它写进 `report` 的行为里。二者不冲突——**内容由 `screen` 生成并落盘，`report` 只做自证（字节数/行数/md5）不复写**。理由：明细是十判据的产物，`report/` 若自己算一遍就是第二份实现（`plan.md:212` 的禁 import `csv` 硬规则也是这么来的）。`report` 的 `--detail-csv` 语义与本文 `:950` 的 `detail_csv` 字段保持一致。
 
-**预计拆 3 个文件**：
+**拆四个文件（不是三个，2026-12-10 调整）**：
 
 | 文件 | 职责 | 不许做什么 |
 |---|---|---|
-| `screener/tier.py` | 十判据逐项判定 + 分档 + 两套口径编排（主 / `tier_east`） | 不读 CSV、不写文件（只吃 `DataPort`） |
+| `screener/types.py` | `ScreenResult` / `TierCount` / `StockJudgement` 三个 dataclass | 不含任何判断 |
+| `screener/tier.py` | 编排：遍历池、调三个判据组、分档、算两套口径 | 不含判据算式本身 |
 | `screener/fundamental.py` | F1~F4 四项，含 F2 的 `deduct_q`/`deduct_qoq` 取自 `data_hub/财务/derived`（**不在 `indicators` 的 33 列里**，见 `csv-contracts.md:78` 与 `:87`） | 不判定资金面与技术面 |
 | `screener/money_tech.py` | M1~M3（含 `m1_mode` 三支）+ P1~P3 + 涨跌停判定（`Decimal` + `ROUND_HALF_UP`，FR-119） | 不做分档 |
 
-> 拆三个而非一锅的原因：F2 的取数路由（derived 而非 indicators）与 M1 的三支降级是**两个独立易错点**，各自有独立的黄金测试值；混在一个文件里，12-03 那类「口径换血」错误排查时无法一眼定位是基本面错还是资金面错。文件数从 1 变 3 是本次预估，**若实现时发现 `tier.py` 超过 Q-23 的 600 行上限，须先回来改本节再拆**。
+> 拆四个而非一锅的原因：F2 的取数路由（derived 而非 `indicators`）与 M1 的三支降级是**两个独立易错点**，各有独立的黄金值；混在一个文件里，12-03 那类「口径换血」错误排查时无法一眼定位。**数据结构单独一文件**是照 `traders/types.py` 的既有先例（那份 93 行）。**若实现时任一文件超 600 行，不必回来改本节——600 行自 2026-12-12 起是建议值不是门禁（见 `coding-standard-compliance.md` 「超限登记」），但新超限文件须在该表登记；单函数仍受 ≤60 行硬约束。**（原先的「须先回来改本节再拆」规则同日作废。）
 
 ---
 
@@ -351,15 +359,30 @@ python -m stockgroup report <YYYY-MM-DD> [--send-mail]
 
 **`report` 不允许自己算数**：`plan.md:212` 硬规则——`grep -n "import sqlite3\|import csv" stockgroup/report/` 必须为空。四份产物要的数全部由上游（`screen`/`traders`/`account`）算好放进 `report/model.py` 的中间结构，模板只渲染（`plan.md:197`）。
 
-**预计拆 4 个文件 + 1 个模板目录**（沿用 `plan.md:162-167` 已规划的分工，不新增结构）：
+**拆分方案（2026-12-12 订正：4 个 `.py` → 6 个 `.py` + 1 个模板目录）**
 
-| 文件 | 职责 |
-|---|---|
-| `report/model.py` | 中间结构：报告要的每个数先算在这里，全部整数分/明确类型 |
-| `report/brief.py` | 简报 md 十节渲染 |
-| `report/wechat.py` | 微信 txt 终稿（字段白名单 = Q-07 代码化：只三交易员四人四项，多一个字算违约） |
-| `report/mail.py` | 邮件 html 生成 + `mail.log` |
-| `report/templates/` | 只渲染，不含算式、不含常量 |
+> **订正依据与过程**：W169 实现 `report/model.py` 实测 **932 行**，超 Q-23 的 600 行上限（`coding-standard-compliance.md:123`、`:373`）。按当时（2026-12-08）本文 `:313` 的规则「若实现时任一文件超 Q-23 的 600 行上限，**须先回来改本节再拆，不许就地塞**」改写本节。**该规则已于 2026-12-12 作废**：600 行自当日起是建议值不是门禁，超限只需在 `coding-standard-compliance.md` 的「超限登记」表登记，不强制拆文件（硬约束仍是单函数 ≤60 行）。**本次拆分不因规则作废而回退**——拆开的 6 个文件已在 W169 交付并测试通过，为拆而拆地合回去是白做工；该规则只约束「今后新增超限文件」。**超限成因不是实现臃肿**：932 行里约 210 行是 9 个 dataclass 的类 docstring、约 230 行是各 `def` 的 docstring，两者均为 `docs/规范/代码编写规范_20261204.md` §2.3/§2.4 与 D-07/D-08 的强制内容，压缩即判不合规。故只能拆文件，不能压实现。
+
+| 文件 | 职责 | 不许做什么 |
+|---|---|---|
+| `report/model.py` | 九个 dataclass 结构 + 三个取数原语 `_ratio`/`_as_int`/`_as_decimal` | 不装配、不渲染 |
+| `report/model_build.py` | `build_account`/`build_team`/`build_screen`/`build_funnel` 四个装配 + `check_team_balance`/`check_funnel`/`self_check_text` 三个自检 | 不做文本格式化 |
+| `report/text.py` | 三个格式化原语 `yuan_text`/`ratio_text`/`price_text`（被 brief/wechat/mail 共用，故不放在 model 层） | 不含算式、不取数 |
+| `report/brief.py` | 简报 md 第一~五节渲染 + 十节编排（`render_brief`）；并 re-export `SECTION_PREFIX` 供本文件与 `brief_sections.py` 共用（**实测 526 行**） | 不算数 |
+| `report/brief_sections.py` | 简报 md 第六~十节渲染（`_section_data` 起至 `_section_closing`），并定义 `SECTION_PREFIX = "## "`（**实测 211 行**）；2026-12-12 由 W173 创建 | 不算数 |
+| `report/wechat.py` | 微信 txt 终稿（字段白名单 = Q-07 代码化：只三交易员四人四项，多一个字算违约） | 不算数 |
+| `report/mail.py` | 邮件 html 生成 + `mail.log` | 不算数 |
+| `report/templates/` | 只渲染，不含算式、不含常量；**允许只留 `.gitkeep`**——渲染用内联格式化不强制建模板文件 | — |
+
+> **与 `plan.md:162-167` 的关系**：原规划是「model 一文件」，本次把 model 层按「结构 / 装配 / 文本」三段内拆，未新增抽象层；三个渲染出口与 `templates/` 维持原样。据此 `report/` 由 4 个 `.py` 变 **8 个（全部已建）**，**这是本节授权的结果，不是实现自选**。
+>
+> **2026-12-12 二次订正记录（已执行完毕）**：`brief.py` 首版 700 行仍超 Q-23，按同一规则再拆出 `report/brief_sections.py`（第六~十节），`brief.py` 保留第一~五节与 `render_brief` 编排。**本节于 05:02 授权拆分，后端开发工程师 W173 于 05:12 执行完成**：`brief.py` **700 → 526 行**、`brief_sections.py` **211 行**，两者均 ≤600。搬移的 176 行（原 `:517-692`）逐字未变。两次订正合计把 `report/` 从 4 个 `.py` 扩到 **8 个 `.py`（全部已建）**。
+>
+> **`SECTION_PREFIX` 归属（执行时发现的结构约束）**：该常量被前五节用 6 次、后五节用 5 次。若留在 `brief.py` 而 `brief.py` 又从 `brief_sections` 导入函数，会形成循环导入。故 **`SECTION_PREFIX` 随搬走块落到 `brief_sections.py:33` 定义，由 `brief.py:29` 反向导入**——这是单向依赖，非随意摆放；日后重构不得把该常量挪回 `brief.py`。
+>
+> **2026-12-12 产物可复现性裁定**：`data/outputs/<d>/复盘简报_<d>.md` 第 3 行与第十节含**生成时刻（含秒）**，导致同日重跑 md5 必变（实测两跑 diff 仅 2 行、全为时间戳）。契约 `csv-contracts.md:188` 与需求 §5.4 均**未要求**简报逐字节可复现，只要求「自证字节数 + 行数 + md5」且与 `_最新` 副本一致（需求 §5.3 末条），故**保持现状不改**。这意味着：`复盘简报` 与 `邮件 html` 的 md5 只在同一次运行内自洽（产物 ↔ `_最新` 镜像 ↔ `mail.log` 取同一次运行的值），**跨次运行不可比**；微信 txt 无时间戳、md5 稳定可比（实测连续两次均 `ba8f370a…`）。
+>
+> **既有超限文件不在本次处置范围**（实测 `ingest_hub.py` 2214、`check.py` 1363、`cli/commands.py` 1159、`ui/render.py` 903、`data/port_impl.py` 744、`traders/right.py` 663、`traders/addposition.py` 650）：这些是已交付成果，按 C-01 归属各自创建者，另行排期，不得借本次订正回头大改。
 
 ---
 
@@ -416,14 +439,18 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 
 **结论（写进编排，不含糊）**：`run` 的 **`bar` 由阶段 1「采集行情」产出**，`run` 的 **`check` 校验的是外部派生层（`trade_data/` + `data_hub/`），不校验阶段 1 刚采的那份**。因此：
 
-- 「启动复盘」按钮覆盖的是**行情层采集 + 全部计算与产出**，**不包含派生层（`data_hub` 十类数据集）的构建**——派生层归数据整理员产出，本程序对 `D:\AI文档\BOT` 一个字节都不写（宪章与 P-01）。
+- 「启动复盘」按钮覆盖的是**行情层采集 + 全部计算与产出**，**不包含派生层（`data_hub` 数据集）的构建**——派生层归数据整理员产出，本程序对 `D:\AI文档\BOT` 一个字节都不写（宪章与 P-01）。
 - 若某日 `data_hub` 当日份未由数据整理员产出，`run` 会在阶段 2 以 `3` 退出，`run_progress.json` 的 `error.code` 记 `data_missing`。UI 此时应显示「派生层未就绪，请先让数据整理员出数」，**不得**把它显示成程序故障。
 
-**待经理确认（未编号，编号由经理统一分配；我不自行开号）**：
+**开发经理裁定（2026-12-12，三条全部已定，编号 Q-43/Q-44/Q-45；不再是待确认项）**：
 
-1. **「从数据采集开始」是否应含派生层**：现结论是「不含，派生层仍靠外部产出」。若要求真一键到底，则必须新增派生层构建能力（`data_hub` 十类数据集的程序化生成），那是全新功能面、远超本契约范围，须用户单独拍板。
-2. **是否要 `run` 把 `check` 指向本仓库 `data/collect/`**：技术上可行（`_source_root()` 已是现成机制），但会让「并行期以旧产出为准」（P-03，7 天并行）失效，且在派生层仍是外部产出的前提下毫无意义——因为 `check` 验的是派生层不是行情层。我按「不指向」写，若要改须重新拍板。
-3. **按钮触发的 `run` 没有 `--send-mail`，会写 skip flag 吗**：原语义是「全部完成 **且** 邮件实发（若 `--send-mail`）才写」，即未给 `--send-mail` 时只看「全部完成」。按此，按钮跑过一次后当日再点会被跳过标记挡住，UI 需显示「当日已完成」而不是「什么都没发生」。是否要按钮触发的 run 不写 flag，请经理定。
+| 编号 | 问题 | 裁定 | 理由 |
+|---|---|---|---|
+| **Q-43** | 「从数据采集开始」是否应含派生层（`data_hub` 构建） | **不含**。`run` 覆盖行情层采集 + 全部计算与产出，派生层仍由外部（数据整理员）产出 | 宪章与 P-01 定死 `D:\AI文档\BOT` 一字节不写；派生层构建是全新功能面，不在本契约范围。若用户要真一键到底，须另开需求，不在此处塞 |
+| **Q-44** | 是否让 `run` 把 `check` 指向本仓库 `data/collect/` | **不指向**，维持现状 | `check` 验的是派生层不是行情层，指向 `data/collect/` 在本前提下毫无意义，且会破坏 P-03 七天并行期「以旧产出为准」的前提 |
+| **Q-45** | UI 按钮触发（无 `--send-mail`）的 `run` 是否写 skip flag | **写**。语义按原契约不变：全部阶段 `OK`/`SKIP` 即写 `skip_daily_<d>.flag`；`--send-mail` 时另加「邮件实发」条件 | 同一日数据不变，重跑无产出差异；挡住重复跑是正确行为。UI 须把该状态显示为「当日已完成」并给「强制重跑」入口（即 `--force`），不许显示「什么都没发生」 |
+
+以上三条不再需要用户拍板——都是工程内部边界，与用户可感知行为无关。**若日后用户要求「按钮一键到底含派生层」，那是新需求，走需求单，不许在本契约内扩范围。**
 
 **取锁失败（`lock`）的处置 —— 与进度文件强相关，缺一即错**：
 
@@ -436,6 +463,30 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 - 任一阶段 `GateFailure` → 立即停，写 `FAILED.json`，**下游一个都不跑**。
 - `--force` 只跳过 `skip_daily_<d>.flag` 检查，**不跳过任何门禁**。
 - 全部完成且邮件实发（若 `--send-mail`）才写 `tmp/skip_daily_<d>.flag`。
+
+#### 9.0.1 陈锁（stale lock）处置
+
+**背景（2026-12-12 开发经理实测复现）**：`run` 被强杀（如 `timeout` 到期、Ctrl-C 后进程死亡、断电）会留下 `data/outputs/<d>/.lock` 里的 `pid=<N>`。此后每次重跑都被挡在「当日已有进程在跑」，而该 PID 早已不存在——**用户被自己的残留锁永久锁死当日复盘**，只能手动删文件才能恢复，且没有任何提示告诉他该删哪个文件。
+
+**判定规则（三条，全部满足任一即为陈锁）**：
+
+| # | 条件 | 实现要点 |
+|---|---|---|
+| S-1 | **PID 不存在** | 运行时不存在该 PID 的进程。Windows 可用 `ctypes` 调 `OpenProcess`（`PROCESS_QUERY_LIMITED_INFORMATION`）判 `INVALID_HANDLE_VALUE`；**不许引第三方依赖**（`psutil` 不在 vendor 里） |
+| S-2 | **PID 被复用** | 该 PID 存在，但其进程创建时间**晚于**锁文件记录的 `at=` 时间——说明是另一个进程碰巧占了这个号，不是原持锁者 |
+| S-3 | **锁文件内容不可解析** | 读不出 `pid=` 或 `at=`（半截写入、非法字符） |
+
+**陈锁时的行为（三条硬约束）**：
+
+1. **不自动删锁、不自动接管**。理由：两个进程同跑会互相覆盖 `run_progress.json`，UI 上进度条会来回跳，比停下来更坏；自动删锁还有「误删活进程锁」的风险。此口径与 `:517` 的 UI 侧「只提示、不删锁、不自动重跑」一致。
+2. **message 必须明确告知怎么修**，不能只说「已有进程在跑」。固定形态：
+   ```
+   [run] 取锁失败：持锁进程 pid=20300 已不存在（陈锁），可删除 data/outputs/20261211/.lock 后重跑
+   ```
+   陈锁要说出「陈锁」二字与「可删除 <完整相对路径> 后重跑」；**非陈锁**（PID 存活）则输出 `[run] 当日已有进程在跑，取锁失败：pid=<N> at=<时间>`，不带「陈锁」也不给删除建议。
+3. **退出码仍为 `2`**，且仍然**一个字节都不写**（S-1~S-3 只影响 message，不影响「取锁失败不写进度文件」那条）。
+
+**为什么不做「自动接管」**：判定「上一个进程真死了」与「进程正卡在长 IO 里」在操作系统层面无法可靠区分（PID 存活但无响应的情况常见于等网络）。宁可让用户手动删一次，也不要冒两个进程同时写进度文件的风险。
 
 ### 9.1 进度文件契约（UI 唯一进度来源）
 
@@ -676,7 +727,7 @@ python -m stockgroup caliber-diff <d1> <d2>
 
 **行为**：逐项比对两个日期的 `caliber` 表版本（同日已有多行时按 `effective_date <= 该日` 取每项最新一行），**逐项**判定可比性，任一可比项不一致即整体标 `NOT COMPARABLE`。**不许整日一刀切**——某一项一致不代表全部可比。
 
-**必须比对的六个 `item`**（`data-model.md` §2.7 的六行，`004_建口径表.sql` 以 `INSERT OR IGNORE` 落库）：
+**要比对的 `item` 集合必须现查，不许写死**：`SELECT DISTINCT item FROM caliber`。`004_建口径表.sql` 落库后为 7 个 `item`（下表 6 个 2026-12-05 拍板项 + 1 个历史漂移项 `m1_20d_source`），但**数量会随拍板增长**，实现里不得出现任何 `item` 名常量或 `range(6)`。
 
 | `item` | 首个 `effective_date` | 可比性影响 |
 |---|---|---|
@@ -686,53 +737,158 @@ python -m stockgroup caliber-diff <d1> <d2>
 | `pct_watchlist_cap` | `2026-12-05` | 只影响名单断言，不影响数值可比性 |
 | `valuation_table_set` | `2026-12-05` | 只影响契约校验范围，不影响数值可比性 |
 | `migration_segment_policy` | `2026-12-05` | 只影响回放区间口径 |
+| `m1_20d_source` | `2026-11-30` | 四次历史漂移，四天四口径，任意两天不可互比 |
 
-**期望输出（20261203 vs 20261204，必测用例——恰在换源当日）**：
+**逐项判定算法（五类，逐字照此实现，不许另创口径）**：对上面现查出的每个 `item`，分别取两日的有效行（`effective_date <= 该日` 的最新一行），按状态归类：
+
+| 两日状态 | 分类 | 计入字段 | 是否判不可比 |
+|---|---|---|---|
+| 两日**都无**有效行 | `ABSENT` | 只计入 `items_absent` | 否 |
+| 两日都有，`value` 相同 | `SAME` | 计入 `items_compared` | 否 |
+| 两日都有，`value` 不同 | `CHANGED` | 计入 `items_compared` 与 `changed` | **是** |
+| 左日无有效行、右日有 | `APPEARED` | 计入 `changed`（**不计入** `items_compared`） | **是** |
+| 左日有、右日无 | `DISAPPEARED` | 计入 `changed`（**不计入** `items_compared`） | **是** |
+
+字段定义：`items_total` = `SELECT COUNT(DISTINCT item) FROM caliber`；`items_compared` = `SAME` + `CHANGED`；`changed` = `CHANGED` + `APPEARED` + `DISAPPEARED`；`items_absent` = `ABSENT`。
+
+**自检用五类分区式（2026-12-12 第二次订正，唯一正确的恒等式）**：
+
+```
+SAME + CHANGED + ABSENT + APPEARED + DISAPPEARED == items_total
+```
+
+**不成立即实现 bug，按 `GateFailure`（退出码 2）报，不许静默通过。**
+
+> ⚠️ **原式 `items_compared + items_absent == items_total` 是错的，已作废，任何人不得再照它实现**。原因：`items_compared` 只含 `SAME + CHANGED`，而 `APPEARED`/`DISAPPEARED` 按上表**只计入 `changed`、不计入 `items_compared`**，却同样占着 `items_total` 一格。于是只要出现一项 `APPEARED` 或 `DISAPPEARED`，原式必然不等。现库数据可反向证明：`2026-12-03 vs 2026-12-04` 实测 `compared=1 absent=5`，`1+5=6≠7`，差的正是 `snapshot_price_cols` 那一项 `APPEARED`。**同一天比对时（无 APPEARED/DISAPPEARED）原式恰好成立**（`12-04 vs 12-04` 实测 `compared=2 absent=5`，`2+5=7` ✓）——所以这个错只会在跨换源日/跨首次生效日才暴露，属于「平时看不出来、一到关键用例就误报」的类型。
+>
+> 若要保留原来那个更直观的写法，只能用**限定制**：`APPEARED + DISAPPEARED == 0` 时，`items_compared + items_absent == items_total` 成立；一旦出现这两类，必须改用上面的五类分区式。实现里可以两条都写（先无条件查五类分区，再在无 APPEARED/DISAPPEARED 时顺带查原式），但**不许只写原式**。
+
+> **本节 2026-12-12 订正理由（原示例与库内真实数据不符，照原示例实现必然跑不通）**：①原写「必须比对的六个 item」，实际库内 `COUNT(DISTINCT item)` = **7**；②原示例 `items_compared=6`，而实测 `2026-12-03` 当日只有 **1** 个 item 有生效行（`m1_20d_source`），其余 6 项要到 `2026-12-04`/`12-05` 才首次生效，根本进不了「两日都有」的口径；③原示例 `'tencent_all' -> 'wind_first_5cols_tencent_rest'` 左值在表里**不存在**（12-03 无 `snapshot_price_cols` 行），实为「右日首次出现」即 `APPEARED`；④原示例 `m1_20d_source 'east_only' -> 'wind_primary_east_fallback'` 两个值都不对，`2026-11-30` 实为 `east_full`、`2026-12-01` 实为 `east_degraded_1497`；⑤原「影响: 12-01 A=18 只中仅 2 只留存, 新进 12 只」是 12-02→12-03 的漂移，被错贴到 11-30 vs 12-01 的输出里。以上五处均按 2026-12-12 库内实测订正，下表三个示例的计数可用附注命令逐条复算。
+
+**示例的复算命令**（任何人对本节数字有疑，跑这段即可，不必信本文）：
+
+```bash
+python -c "
+import sqlite3; c=sqlite3.connect('data/stockgroup.db')
+rows=list(c.execute('select effective_date,item,value from caliber order by effective_date,id'))
+def eff(d):
+    out={}
+    for ed,i,v in rows:
+        if ed<=d: out[i]=v
+    return out
+for d in ('2026-10-19','2026-11-30','2026-12-01','2026-12-03','2026-12-04','2026-12-05'):
+    e=eff(d); print(d, len(e), sorted(e.items()))
+"
+```
+
+**期望输出（2026-12-03 vs 2026-12-04，必测用例——恰在换源前一日 vs 换源当日）**：
 ```
 [caliber-diff] 2026-12-03 vs 2026-12-04
-[caliber-diff] items_compared=6 changed=1
-[caliber-diff] CHANGED(2026-12-04): snapshot_price_cols 'tencent_all' -> 'wind_first_5cols_tencent_rest'
-[caliber-diff] SCOPE: 快照价格列(last/prev_close/open/high/low) 与 amount/turnover_rate/vol_ratio/float_mv/pb 不同源
-[caliber-diff] RESULT: NOT COMPARABLE — 仅限价格列与量能列；筛选结论可比但须并列标注「快照已换源」
+[caliber-diff] items_total=7 compared=1 changed=1 absent=5
+[caliber-diff] APPEARED(2026-12-04): snapshot_price_cols '-' -> 'wind_first_5cols_tencent_rest'
+[caliber-diff] RESULT: NOT COMPARABLE — 1 项口径在 2026-12-03 与 2026-12-04 之间不同，拒绝输出对比表
 ```
-退出码 `2`。
+退出码 `2`。计数来源：`compared=1` 是 `m1_20d_source`（两日同为 `wind_primary_east_fallback`）；`changed=1` 是 `snapshot_price_cols` 属 `APPEARED`；`absent=5` 是另外五项要到 12-05 才生效。**上面这五行是 2026-12-12 W176 实现的真实输出，已逐字核对**。
+
+> ⚠️ **2026-12-12 第二次订正：删掉原示例的 `SCOPE:` 行，统一走「拒绝输出对比表」**。原此处写 `SCOPE: 快照价格列(...) 与 amount/turnover_rate/... 不同源` + `RESULT: NOT COMPARABLE — 仅限价格列与量能列；筛选结论可比但须并列标注「快照已换源」`，而 `2026-11-30 vs 2026-12-01` 那段写 `RESULT: NOT COMPARABLE — 拒绝输出对比表`——**同一场景两种后缀，实现无法同时满足**。取「拒绝输出对比表」的理由：①`SCOPE:` 那行要说出「哪几列不同源」，必须硬编码 `snapshot_price_cols` 这个 item 名与它的列清单，而本节开头明令「实现里不得出现任何 item 名常量」，两条自相矛盾；②「筛选结论可比但须标注」是**业务判断**，程序没有依据替人下这个结论——它只知道口径变了，不知道变了之后结论还算不算数。业务侧的「快照已换源须并列标注」仍由 `screen` 产物与报告层承担，不在 `caliber-diff` 的职责里。`snapshot_price_cols` 的影响面另在本节上方表格与 `data-model.md` §2.7 有完整记载，没有信息丢失。
 
 **期望输出（口径不同时）**：
 ```
 [caliber-diff] 2026-11-30 vs 2026-12-01
-[caliber-diff] items_compared=6 changed=1
-[caliber-diff] CHANGED: m1_20d_source 'east_only' -> 'wind_primary_east_fallback'
-[caliber-diff] RESULT: NOT COMPARABLE — 拒绝输出对比表
-[caliber-diff] 影响: 12-01 A=18 只中仅 2 只留存, 新进 12 只（需求 §7 实测漂移）
+[caliber-diff] items_total=7 compared=1 changed=1 absent=6
+[caliber-diff] CHANGED: m1_20d_source 'east_full' -> 'east_degraded_1497'
+[caliber-diff] RESULT: NOT COMPARABLE — 1 项口径在 2026-11-30 与 2026-12-01 之间不同，拒绝输出对比表
 ```
-退出码 `2`。
+退出码 `2`。计数来源：两日只有 `m1_20d_source` 有生效行且值不同，其余六项两日都无。五类分区式核对：`SAME 0 + CHANGED 1 + ABSENT 6 + APPEARED 0 + DISAPPEARED 0 = 7` ✓。**注意 `compared` 与 `CHANGED` 不是两拨数**——`compared = SAME + CHANGED`，本例 `SAME=0`，所以 `compared=1` 指的就是那一项 `CHANGED` 本身，两者不能相加。**这四行是 W176 真实输出，逐字核对**。
 
-> ⚠️ **`m1_20d_source` 是历史漂移行，不在上面六个「2026-12-05 拍板项」里**：它属于需求 §7 表里「已经真实发生过」的四次口径漂移（11-30 `east_full` / 12-01 `east_degraded_1497` / 12-02 `east_degraded_1108` / 12-03 `wind_primary_east_fallback`），`data-model.md` §2.7 已把它列为「另须补的三行历史漂移」。`004_建口径表.sql` 必须把这四行一并 `INSERT OR IGNORE` 落库，否则上面这条示例输出跑不出来。**取值规则**：`caliber-diff d1 d2` 对每个 `item` 取「`effective_date <= 该日` 的最新一行」作为该日有效口径——不许假设表里只有一行。
+**期望输出（口径相同时，以 2026-12-04 vs 2026-12-04 为例——W176 真实输出，逐字核对）**：
+```
+[caliber-diff] 2026-12-04 vs 2026-12-04
+[caliber-diff] items_total=7 compared=2 changed=0 absent=5
+[caliber-diff] RESULT: IDENTICAL — 口径逐项一致，可跨日比较
+[caliber-diff] main: A 8 -> 8  B 39 -> 39  C 40 -> 40  D 4336 -> 4336  sum 4423 -> 4423
+[caliber-diff] east: A 1 -> 1  B 2 -> 2  C 3 -> 3  D 4417 -> 4417  sum 4423 -> 4423
+[caliber-diff] 标的进出（main 档）: A 档新增 0 只 / 移出 0 只；全部档位变化 0 只
+[caliber-diff] note: 逐只明细只列 A 档进出，B/C/D 档位变化只计只数
+```
+退出码 `0`。计数来源：12-04 当日有生效行的是 `m1_20d_source`（`wind_primary_east_fallback`）与 `snapshot_price_cols`（`wind_first_5cols_tencent_rest`）两项，同日比对必为 `SAME`，故 `compared=2`；其余五项到 12-05 才生效，`absent=5`；`2+0+0+5+0=7` ✓ 五类分区式成立。**`RESULT: IDENTICAL` 在第 3 行不是首行**（第 2 行是计数行）——上面这七行是实际形态。
 
-**期望输出（口径相同时）**：退出码 `0`，输出 A/B/C/D 变化表与标的进出明细。
+数据来源固定为 `data/outputs/<YYYYMMDD>/screen_<YYYYMMDD>.json`（两日的 `main`/`east` 分档数）与 `全量明细_<YYYYMMDD>.csv`（逐只进出）——**不许重新跑一遍 `screen`**。任一天的上述产物缺失 → 退出码 `3`（数据没到），不许输出空表冒充「无变化」。
+
+**同日（d1 == d2）**：按上表全部落 `SAME`/`ABSENT`，必为 `IDENTICAL`、退出码 `0`。同日也要正常打印 `items_total` 与 `compared`，不许特判成「直接返回 0」——那会让「表被清空」与「口径未变」看起来一样。
+
+> ⚠️ **`m1_20d_source` 是历史漂移行，不在六个「2026-12-05 拍板项」里**：它属于需求 §7 表里「已经真实发生过」的四次口径漂移（11-30 `east_full` / 12-01 `east_degraded_1497` / 12-02 `east_degraded_1108` / 12-03 `wind_primary_east_fallback`），`data-model.md` §2.7 已把它列为「另须补的四行历史漂移」。`004_建口径表.sql` 已把这四行一并 `INSERT OR IGNORE` 落库（实测 `caliber` 表 10 行 / 7 个 `item`）。**取值规则**：`caliber-diff d1 d2` 对每个 `item` 取「`effective_date <= 该日` 的最新一行」作为该日有效口径——不许假设表里只有一行。
 
 ---
 
 ## 命令 11. `bench` — 性能与迁移边界自证
 
 ```
-python -m stockgroup bench
+python -m stockgroup bench [--with-ingest] [--db <行情层库>] [--hub-db <派生层库>] [--json]
 ```
 
-**验收**（上组数字为 2026-12-05 实测基准；**边界数值已随数据增长过期，见下方注**）：
+**双库前提（用户 2026-12-12 拍板「拆两个库，各判各的，同时单库判据放宽到 800 MB」）**：
+
+| 库 | 缺省路径 | 装什么 | 谁写 |
+|---|---|---|---|
+| **行情层库** | `data/stockgroup.db`（`config.DB_PATH`） | `bar` / `account` / `trade` / `holding` / `ratchet` / `stopcount` / `caliber` | `collect` / `ingest` / `trader` |
+| **派生层库** | `data/stockgroup_hub.db`（`config.HUB_DB_PATH`） | `universe` / `tradable_pool` / `snapshot` / `snapshot_etf` / `valuation` / `valuation_percentile` / `valuation_watchlist` / `moneyflow` / `price_index` / `f10` / `f10_board` / `financial_*` / `event_*` / `policy` / `ingest_gap` | `ingest-hub` |
+
+**为什么拆**：①两层混写会让「缺哪一层」无法定位，12-03 那次「口径换血」事故就是这么来的；②体积互不挤占——行情层实测 409.6 MB、派生层实测 320.8 MB，混成一个库实测 730.1 MB，早超原 500 MB 线。**两个库都要先跑 `init`**（同一个 `init` 建全部 33 表，两库结构一致，只是各自往里灌不同层的行）。
+
+**`--db` 与 `--hub-db` 都可单独指定**；只给 `--db` 时 `--hub-db` 仍取缺省 `data/stockgroup_hub.db`。派生层库不存在时，B-8 与任何依赖派生层的判据记 `SKIP`（不是 `FAIL`），message 须写明「派生层库不存在，先跑 `init --db <hub_db>` 再 `ingest-hub`」。
+
+**共同前提（2026-12-12 立，三条，缺一即实现错误）**：
+
+1. **所有判据必须从目标库现算再判线**，实现里不得出现任何具体日期、行数、码数常量。下面「实测基线」只是给人对照用的记录，**不是断言预期**。
+2. **`bench` 默认全程只读**（连接用 `mode=ro` 或至少不开写事务）。`bench` 不进 `run`，也不会被 UI 定时调，没有理由让它写库。唯一例外见下条。
+3. **灌库耗时与库体积项**：库体积可只读量（`os.path.getsize`）；**灌库耗时默认记 `SKIP`**（理由：跑一遍全量灌库要 82 s 以上且会写库，把只读的自证命令变成写库命令，副作用与收益不成比例）。要真测得显式给 `--with-ingest`，此时**必须**在临时库上跑（`--db tmp/bench_<pid>.db`），跑完删除，**绝不在生产库上重灌**。未给 `--with-ingest` 时该行固定输出 `ingest SKIP (未给 --with-ingest；库体积另由 db_size_mb 现量)`。
+
+**九项判据（逐项，`PASS`/`FAIL`/`SKIP` 三态，任一 `FAIL` → 退出码 `2`；全部 `PASS` 或 `SKIP` → `0`）**：
+
+| # | 判据 | 判线 | 说明 |
+|---|---|---|---|
+| B-1a | `db_size_mb`（**行情层库**） | `< 800 MB` | 现量 `--db` 指向的库：**主库 + `-wal`，不含 `-shm`**，`round(x, 1)` |
+| B-1b | `hub_db_size_mb`（**派生层库**） | `< 800 MB` | 现量 `--hub-db` 指向的库，口径同 B-1a；**库不存在记 `SKIP`** |
+| B-2 | `ingest_elapsed_sec` | `< 180 s` | 默认 `SKIP`；`--with-ingest` 才在临时库真测 |
+| B-3 | `date_range` | `MIN` 早于有效截面起点、`MAX` 等于库内最新交易日、`daily_codes` = `COUNT(DISTINCT code) WHERE kind='daily'` | 三个值全须现算；**查行情层库** |
+| B-4 | `sparse_tail` | `days` = `distinct_trade_date − 640`；`rows` = 稀疏日行和；`max_codes_per_day` = 稀疏日最大码数 | **口径固定 `kind='daily'`**，不许混 `etf`/`index`；**查行情层库** |
+| B-5 | `same_code_check` | `index` 与 `daily` 同码在最新交易日收盘价**不相等** | 相等即说明 `kind` 没生效、指数被个股覆盖；**查行情层库** |
+| B-6 | `last_day_close` | 最新交易日 `kind='daily'` 行数 > 0，且 `<` 全池 daily 码数（差额即停牌，允许为 0） | 现算，不写死；**查行情层库** |
+| B-7 | `query` | 单只 250 根 `< 1 s`；全池截面前 `cross-section latest` `< 2 s` | 现测 `time.perf_counter()`；**查行情层库** |
+| B-8 | `valuation_percentile distinct_as_of` | 表存在则要求 `> 0` 天；**表不存在或派生层库不存在记 `SKIP`** 并在 message 里点名缺哪几条迁移 | **查派生层库** `--hub-db` |
+
+**为什么判线从 500 MB 放宽到 800 MB**：用户 2026-12-12 明令。依据是实测——行情层 409.6 MB（其中 `bar` 表 248.5 MB + 索引 `uk_bar_kind_code_trade_date` 101.5 MB + `idx_bar_trade_date` 59.3 MB）、派生层 320.8 MB，单库混装 730.1 MB。800 MB 让两库各自都有余量。**`plan.md:43`/`:47` 的「< 500 MB」须同步改为 `< 800 MB`（双库各判）**。
+
+**开发经理裁定（2026-12-12，两条，W177 提出，均已定）**：
+
+| # | 问题 | 裁定 | 理由 |
+|---|---|---|---|
+| **库体积口径** | B-1 是否把 `-shm` 算进体积 | **不算**。只算主库 + `-wal` | `-shm` 是 SQLite 的共享内存页索引缓存，**每次打开库重建**、大小与本机页配置绑定（本机恒 32768 B），与库数据量无关。把它算进体积会让同一库在「刚打开」与「刚关闭」时给出不同数字，判据失去意义。`-wal` 要算，因为它是真实未合并数据 |
+| **只读自证口径** | 验收用什么证明「bench 没写库」 | **以「主库 + `-wal` 的字节数与 mtime 前后完全不变」为准**；`-shm` 的 mtime 变化**不算违约** | `mode=ro` 无法阻止 SQLite 触碰 `-shm`（打开库就要建/读页索引）。只有 `immutable=1` 能不碰，但那会在别的进程正写库时读到脏数据——为了一个 mtime 换来正确性风险，不划算。故验收命令必须**显式只比主库与 `-wal`** |
+
+**2026-12-12 实测基线（双库，只作对照记录，不是断言）**：
 
 ```
-[bench] ingest 4617 files (daily 4606 / etf 5 / index 6) 2906532 rows 82.67s db=409.2MB -> PASS (< 180s, < 500MB)
-[bench] date_range MIN=2023-11-28 MAX=2026-12-04 effective_section_start=2024-04-17 daily_codes=4606 -> PASS
-[bench] sparse_tail days=92 rows=4349 max_codes_per_day=726 full_section days=640 min_codes_per_day=4425 -> PASS（12-04 口径）
-[bench] same_code_check kind=index code=000001 close=307138 | kind=daily close=845 -> PASS (未覆盖)
-[bench] last_day_close rows=4602 -> PASS
-[bench] query bar(kind,code) 250 rows 0.0004s -> PASS
-[bench] query cross-section latest 0.0244s -> PASS (< 2s)
-[bench] valuation_percentile distinct_as_of=8 -> PASS (20261123..20261204)
+【行情层库 data/stockgroup.db】db_size_mb=409.6  schema_version=14 表=33
+bar 总行数=2907316  distinct_trade_date=737  MIN=2023-11-28  MAX=2026-12-11
+daily 码数=4606  etf 码数=5  index 码数=6
+最新交易日 2026-12-11：daily 4600 行（停牌 6）/ etf 5 / index 6
+稀疏日 97 天（distinct 737 − 640），行和 4358 / max_codes_per_day 723
+有效截面起点 = 2024-04-24（随窗口滚动）
+same_code_check：index 000001=362910 vs daily 000001=1210（不相等 → PASS）
+
+【派生层库 data/stockgroup_hub.db】hub_db_size_mb=320.8  schema_version=14 表=33
+universe=119756  tradable_pool=110572  snapshot=119756  valuation=110544
+valuation_percentile=59878 行 / 13 个 distinct as_of  moneyflow=119756  price_index=119756
+ingest_gap=77 条（区间 20261106~20261211）
 ```
 
-> **⚠ 上组数字中凡涉及「日期边界与行数」的已过期（2026-12-10 实测，`bench` 本身仍是 `NotImplementedError` 故无法出新的期望输出，只登记不重写）**：现库 `SELECT COUNT(*) FROM bar` = `2907003`（原 `2906532`）、`MAX(trade_date)` = `2026-12-09`（原 `2026-12-04`）、有效截面起点 = `2024-04-22`（原 `2024-04-17`）、`COUNT(DISTINCT trade_date)` = `735`（原 `732`）。同理 `same_code_check` 的 `307138`/`845` 已滚出窗口，最新交易日 `2026-12-09` 的对应值是 `363507`/`1208`。**这些是「数据随时间走」的自然过期，不是 `bench` 实现的 bug**；`bench` 落地时必须改为「从当前库现算再判线」，不许把上组数字写成断言常量。**未实测项：`bench` 的实际输出（命令未实现），故本回执不给出新的期望输出块。**
+**为什么行情层库体积从 409.3 涨到 409.6、行数从 2907003 涨到 2907316**：2026-12-12 开发经理核对命令可用性时误跑了一次 `init` + `ingest`（未加 `--db` 防护），把该库从 `schema_version` 6 升到 14、表 8 张变 33 张、`bar` 补入 12-10/12-11 两日。**数据未损坏**（`ingest` 是幂等增量），派生层 007~014 只是建了空表。此事件已如实登记，不影响判据设计。
+
+**已知缺口（必须如实记 `SKIP`，不许假装 PASS）**：**派生层库不存在时**，B-8 记 `SKIP` 并点名「先跑 `init --db data/stockgroup_hub.db` 再 `ingest-hub`」。若派生层库存在但 `valuation_percentile` 表为空（`distinct_as_of=0`），B-8 记 `FAIL`——这与「表都没建」性质不同：表建了却没灌数，说明 `ingest-hub` 没跑或跑失败，属数据问题。`bench` 不得把「库/表不存在」判成 `FAIL`，那会让「迁移没跑」看起来像「性能不达标」，两者处置完全不同。
+
+> **上一版（2026-12-05 的八行示例）作废**，原因逐条登记：①它把 `2906532` 行、`82.67 s`、`409.2 MB`、`2026-12-04`、`2024-04-17`、`92` 天、`307138`/`845` 全写成了断言常量，而这些都会随交易日滚动（2026-12-10 已实测漂到 `2907003`/`735`/`2026-12-09`/`2024-04-22`/`95` 天/`363507`/`1208`）；②它没有 `SKIP` 态，导致「表没建」只能被误判成 `FAIL`；③它默认会真跑一遍全量灌库，违背只读原则。**本节的 `days` 与 §D.7 的 `735` 不矛盾**：`days` 是「稀疏日数」= `distinct − 640`，`735` 是 `distinct trade_date` 本身，两者相差恒为 640。
 >
 > **`sparse_tail days=92` 与 §D.7 的 `735` 不矛盾，已复算确认（2026-12-10，两个库分别实测）**：两个口径的稀疏段**不相等、不可互替**，必须分列——
 >
@@ -750,7 +906,7 @@ python -m stockgroup bench
 
 任一项超线或边界不符 → 退出码 `2`。
 
-**为什么 `bench` 要连迁移边界一起验**：全量迁移后的边界值（`MIN`=2023-11-28 但只有 1 只、**有效截面起点（随窗口滚动，2026-12-10 为 2024-04-22）**、daily 码数 4606、最新日 4602 行、分位 8 天）是**历史回放的所有日期计算的前提**。只测性能不测边界，就会出现「跑得很快但回放区间是错的」——那比跑得慢危险得多。`same_code_check` 是为了证明 `kind` 列真的生效、指数没被个股覆盖；`sparse_tail` 那一行是为了证明早期 92 天没被当成全池截面。
+**为什么 `bench` 要连迁移边界一起验**：全量迁移后的边界值（`MIN`=2023-11-28 但只有 1 只、**有效截面起点（随窗口滚动，2026-12-12 实测为 2024-04-22）**、daily 码数 4606、最新日 4602 行、分位 8 天）是**历史回放的所有日期计算的前提**。只测性能不测边界，就会出现「跑得很快但回放区间是错的」——那比跑得慢危险得多。`same_code_check` 是为了证明 `kind` 列真的生效、指数没被个股覆盖；`sparse_tail` 那一行是为了证明早期 95 天稀疏段没被当成全池截面（这 95 天里 `2023-11-28`~`2024-04-16` 只有 1 只、`2024-04-17/18/19` 分别是 450/570/725 只，全都不是全池）。
 
 ---
 
@@ -846,6 +1002,291 @@ data/collect/
 
 ---
 
+## 命令 13. `ui` — 起本机看板服务（只绑回环）
+
+> **当前实现状态（2026-12-11 实测，如实标注，勿当成已有功能）**：
+> - **`python -m stockgroup ui` 尚不存在**。`stockgroup/cli/parser.py:137-220` 的子命令表只有命令 1~12 共 12 个，实跑报 `argument <子命令>: invalid choice: 'ui' (choose from init, account, ingest, collect, ingest-hub, check, trader, screen, report, run, caliber-diff, bench)`。
+> - **能用的是独立模块入口 `python -m stockgroup.ui`**（`stockgroup/ui/__main__.py`，71 行；`stockgroup/ui/server.py` 425 行；`stockgroup/ui/sources.py` 369 行；`stockgroup/ui/render.py` 839 行；`stockgroup/ui/__init__.py` 20 行）。该目录 `git status` 显示 `?? stockgroup/ui/`，**未提交、未跟踪**。
+> - 测试已有：`tests/unit/test_ui_server.py`（341 行），实跑 `PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q` → **24 passed in 9.12s**。
+> - 本节写的是**目标契约**。凡标 **[现状]** 的段落是已实现事实，标 **[待接]** 的是按本节还需补的部分。本节一律不把目标写成已有。
+
+### 13.1 命令形式
+
+```
+python -m stockgroup ui [--port <N>] [--quiet]
+```
+
+| 参数 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `--port` | int | `8765` | 监听端口；`0` 表示由系统分配空闲端口（测试用，实际端口见启动 stdout） |
+| `--quiet` | flag | 关 | 关闭逐请求访问日志 |
+
+**[现状]** 独立入口 `python -m stockgroup.ui` 已支持上述两个参数（`ui/__main__.py:24-48`）；**[待接]** `stockgroup ui` 子命令需在 `cli/parser.py` 加一条，内部转调 `stockgroup.ui.server.main(port=..., quiet=...)`，**不得另写一套启动逻辑**。
+
+**硬性设计约束（宪章 v1.2 第五条）**：该子命令只允许暴露 `--port` 与 `--quiet`。**不许加 `--host`、`--bind`、`--allow-remote` 或任何能改变绑定地址的开关**——一旦可配，宪章「只绑 127.0.0.1」就从代码保证退化成文档约定。端口是用户唯一可调项。
+
+### 13.2 默认端口与占用行为
+
+- 默认端口 **8765**（`ui/__init__.py:20` `DEFAULT_PORT: int = 8765`）。
+- **端口被占用的行为：[现状] 不自动改端口、不静默重试，以退出码 `2` 结束并打印一行可读原因**。
+  - 实测代码路径：`ui/__main__.py:63-67` 捕获 `OSError` → `stderr.write(f"启动失败：{exc}\n提示：换一个端口试试，如 --port 8766\n")` → `return 2`。
+  - 理由（写进契约以免后人“优化”掉）：自动换端口会让用户以为服务在 8765，实际在 8766，书签与 `netstat` 验证对不上；且宪章的 `netstat -ano | findstr :<端口>` 验收需要一个**确定**的端口。
+- **[待接]** `stockgroup ui` 子命令必须保留同一退出码 `2` 语义，并在附录 B 中登记。
+
+### 13.3 启动后的 stdout
+
+必须是下面**两行逐字**，才能让人知道访问哪个地址（**[现状]** `ui/server.py:417-418`）：
+
+```
+stockgroup 看板已启动：http://127.0.0.1:8765/
+只绑回环 127.0.0.1，Ctrl+C 结束。
+```
+
+- 第一行的 `{host}` 取 `httpd.server_address[0]`、`{port}` 取 `httpd.server_address[1]`，**不从常量拼**——用 `--port 0` 时才能打出系统实际分配的端口（实测 `--port 0` → `http://127.0.0.1:49827/`）。
+- 两行都要 `flush=True`：否则重定向到管道时用户看不见地址。
+
+### 13.4 只绑 127.0.0.1 的**代码级**强制方式
+
+这不是文档要求，是三条代码事实，缺一条就退化成约定：
+
+1. **地址常量写死，无可配参数**：`ui/__init__.py:17` `DEFAULT_HOST: str = "127.0.0.1"`；`ui/server.py:398` `ThreadingHTTPServer((DEFAULT_HOST, port), _BoardHandler)` —— 元组第一位直接引用该常量，**没有 `host` 形参可以从外部传进来**。`create_server()` 签名只有 `(port, *, quiet)`。
+2. **命令行没有退路**：`--host` 类参数不存在（见 §13.1）；`argparse` 未开 `parse_known_args`，未知参数直接报错退出，不会把 `--host 0.0.0.0` 吞掉。
+3. **验证命令**（宪章第五条列的就是这条）：
+   ```
+   netstat -ano | findstr :<端口>
+   ```
+   期望：**「本地地址」列只出现 `127.0.0.1:<端口>`**，不得出现 `0.0.0.0:<端口>` 或 `[::]:<端口>`。
+
+   ✅ **本条已实跑（2026-12-11，`create_server(port=0)` 起服务 + `netstat -ano` 子进程抓取）**：
+   ```
+   PORT=55817
+   LOCAL_ADDR= 127.0.0.1:55817   FOREIGN_ADDR= 0.0.0.0:0   STATE= LISTENING
+   本地地址不是 127.0.0.1 的行数 = 0
+   本地地址被绑成 0.0.0.0/[::] 的行数 = 0
+   ```
+   ⚠️ **判读陷阱（务必写进契约，否则后人会误判为失败）**：`netstat` 那行里**必然会看到一次 `0.0.0.0`**，但那在**「外部地址」列**（`0.0.0.0:0`），是监听套接字的正常占位，**不是绑定地址**。判断只看「本地地址」列。用 `grep 0.0.0.0` 一刀切会得到假阳性。
+
+### 13.5 `/api/*` 的来源校验规则
+
+**[现状]** 实现在 `ui/server.py:65-91` `_is_loopback_origin()` 与 `:221-237` `_check_origin()`：
+
+| 情形 | 判定 | 结果 |
+|---|---|---|
+| **无 `Origin` 头** | 放行 | 同源导航、`curl`、本机直连都不带 Origin，拒掉会误伤正常用法 |
+| `Origin` = `http://127.0.0.1:<本服务端口>` | 放行 | — |
+| `Origin` = `http://localhost:<本服务端口>` | 放行 | 同一回环别名 |
+| `Origin` = `http://[::1]:<本服务端口>` | 放行 | IPv6 回环 |
+| `Origin` 主机是回环但**端口不等于本服务端口** | **403** | 防端口混淆：同机另一个服务（如 50502 的 DSH Web GUI）拿浏览器去打 8765 必须被拒 |
+| `Origin` 主机非回环（任何外部域名/公网 IP） | **403** | 宪章第五条「非回环一律 403」 |
+
+- **403 响应体**（逐字，`ui/server.py:357`）：`{"ok": false, "error": "origin not allowed: only loopback same-port is accepted"}`
+- 校验**只对 `/api/*` 生效**，页面与静态资源不做来源校验（它们本来就被绑在回环上，且不带凭证）。
+- **[待接]** 若将来加 `/api/` 下的新路径，必须在 `_check_origin()` 生效范围内，不许开旁路。
+
+### 13.6 退出方式与退出码
+
+| 触发 | 行为 | 退出码 |
+|---|---|---|
+| `Ctrl+C`（`KeyboardInterrupt`） | 打印 `已停止。` 后 `server_close()` 释放端口 | **`0`** |
+| 端口被占用 / 无权限绑定（`OSError`） | stderr 打印原因 + 换端口提示 | **`2`** |
+| 参数非法（如 `--port abc`、`--port 70000`） | `argparse` 报错 | **`2`**（argparse 默认） |
+
+**[现状]** `ui/server.py:419-424` `try: serve_forever() except KeyboardInterrupt: print("\n已停止。") finally: server_close()`，`return 0`。
+
+### 13.7 与宪章第五条的对应（四条可跑验收）
+
+| # | 宪章要求 | 命令 | 当前结果 |
+|---|---|---|---|
+| 1 | 对比度全过 | `python docs/设计/contrast_check.py` | **已过**：实跑「共 61 组，通过 61 组，失败 0 组」，退出码 0。⚠️ 宪章 `:77` 正文写「当前 43 组」、需求单 W-06 写「35 组」，**两处都与实测 61 不符**，属宪章/需求单需订正，不影响通过与否 |
+| 2 | 响应式断点截图非空 | `bash docs/设计/shoot_screenshots.sh` | **口径已变**：脚本头部（2026-12-11 改）写明「用户 2026-12-11 拍板：只做电脑桌面，不做移动/平板，截图不含 820/390 断点」。故「四断点」不再成立，现 `screenshots/` 共 23 张。**新下限须用户重新拍板** |
+| 3 | 只绑回环 | `netstat -ano \| findstr :<端口>` | **已过**：实测本地地址 `127.0.0.1:55817`，非回环本地地址 0 行（见 §13.4 第 3 条；注意「外部地址」列的 `0.0.0.0:0` 是正常占位，不是绑定地址） |
+| 4 | 唯一写入口 | `grep -rn "do_POST\|do_PUT\|do_DELETE" stockgroup/ui/ --exclude-dir=__pycache__` | **已过**：命中 **1**（仅 `ui/server.py:332 def do_POST`）。**`--exclude-dir=__pycache__` 必须带**——跑过 pytest 后 `ui/__pycache__/server.cpython-312.pyc` 会被 grep 当二进制命中，命中数变 2，是假失败 |
+
+### 13.8 写入口的当前行为：**501，不伪造执行**
+
+`POST /api/run` 当前**不是「什么都不做」也不是「假装成功」**，而是如实返回 501（`ui/server.py:369-381`，实测）：
+
+```json
+{
+  "ok": false,
+  "disabled": true,
+  "reason": "后端未实现：cmd_run 仍是 NotImplementedError，进度文件不会产生。",
+  "date": "2026-12-11",
+  "date_source": "server",
+  "command": "python -m stockgroup run <当日>"
+}
+```
+
+配套三条已实现事实：
+- **请求体一律读完丢弃**（`ui/server.py:347-350`）：本端点不接受任何业务参数，`date` 取服务器当日（`date_source: "server"` 即此意），与宪章「不得接受请求体里的业务参数」一致。
+- **首页按钮当前 `disabled`**，禁用原因文案写死「后端未实现：`stockgroup.pipeline.runner` 的 `cmd_run` 仍是 NotImplementedError，进度文件不会产生。按钮保持禁用，不会伪造运行。」（`ui/render.py:283-286`）
+- **后端未实现的根因**：`stockgroup/cli/commands.py:503` `def cmd_run(args)` 仍抛 `NotImplementedError`。
+
+**[待接] 后端实现后本端点必须改成**：`subprocess` 调用 `python -m stockgroup run <当日>`（宪章「只允许调用该 CLI 命令本身，不得在 HTTP 处理器里直接写库、直接改表、直接调交易员函数」），且**同一时刻只允许一个复盘在跑**——并发第二个请求必须被拒（返回 409 或等效语义），不得排队也不得并发。当前 `disabled` 状态**不能**当作「并发已防」的证据。
+
+### 13.9 路由与静态白名单（实现事实）
+
+| 路径 | 行为 | 代码位置 |
+|---|---|---|
+| `/`、`/trading`、`/issues` | 三页 HTML，各 200 | `ui/server.py:55` `PAGE_ROUTES` |
+| `/api/run-status` | 进度快照 JSON | `ui/server.py:58` `API_STATUS_PATH` |
+| `POST /api/run` | 唯一写入口（现 501） | `ui/server.py:332` |
+| `/static/tokens.css` → `docs/设计/tokens.css` | 200 | `ui/server.py:43-47` `STATIC_WHITELIST` |
+| `/static/prototypes/app.css` → `docs/设计/prototypes/app.css` | 200 | 同上 |
+| `/static/page-fixes.css` → `stockgroup/ui/static/page-fixes.css` | 200 | 同上 |
+| `/static/` 下其余一切 | **404** | 精确白名单，非前缀匹配——这是路径穿越的唯一防线 |
+| 其他任意路径 | 404 | 实测 `/nope` → 404 |
+
+**实测五条**（`create_server(port=0)` + `urllib`）：
+```
+/                    200 len=6475      /api/run-status      200 len=315
+/trading             200 len=11545     /static/tokens.css   200 len=10495
+/issues              200 len=7553      /nope                404
+```
+
+**响应安全头**（`ui/server.py:140-161` `_common_headers()`，每页与非静态响应都带）：`X-Content-Type-Options: nosniff`、`Referrer-Policy: same-origin`、`Content-Security-Policy: default-src 'self'`、`X-Frame-Options: DENY`、`Cache-Control: no-store`。
+
+### 13.10 读路径：直连 SQLite 只读，不走任何抽象层
+
+**决策：`ui/sources.py` 用 `sqlite3` URI `mode=ro` 直接只读库；不引入 `DataPort` 之类的抽象。**
+
+**取舍（两方案对比）**：
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| **A. 直连只读 SQLite（选）** | 零第三方依赖、零抽象层代码；`mode=ro` 是 SQLite 内建只读语义，**不取写锁、不会与正在跑的 `run` 争锁**；SQL 直接写、想查什么就查什么，加一个区块只需加一条 SELECT | SQL 分散在 `sources.py` 却集中成单一文件，仍可验；与业务层的 `data.store` 各写各的 SQL，有重复 | **采用** |
+| B. 走 `data.store` 的 Python API | 复用既有查询函数、口径统一 | `data.store` 的连接是**可写**连接（默认 `PRAGMA foreign_keys=ON` 且非 ro），UI 复用它等于把写能力带进视图层；且 `data.store` 是业务层，`ui` 依赖它会让「UI 是单向出口」这条变模糊 | 否决 |
+
+**代码级保证**（契约要求，已实现）：
+- **全包只有一处 `sqlite3.connect`**：`ui/sources.py:84` `sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=3.0)`。
+  - 验证命令：`grep -rn "sqlite3.connect" stockgroup/ui/` → 期望命中数 **1**（实测 1）。
+  - 注：`ui/server.py:21` 有 `import sqlite3`，但只用于 `except sqlite3.Error` 捕获异常，**不建连接**，不算违反。
+- `mode=ro` 下任何写尝试都会被 SQLite 拒绝（`attempt to write a readonly database`），**不需要靠人自觉**。
+- `timeout=3.0`：拿不到锁 3 秒即失败返回，不把 UI 卡死。
+- **所有读取函数返回 `{"ok": bool, ..., "error": str|None}`**，异常内部消化，不向 HTTP 层抛——库文件缺失/损坏时页面显示空态而不是 500 栈。
+
+### 13.11 写路径：唯一入口只调 CLI 命令
+
+见 §13.8。**关键取舍**：用 `subprocess` 起 `python -m stockgroup run`，**不在 HTTP 线程内 `import` 并直调 `runner.run()`**。
+
+理由（宪章第五条明写「只允许调用该 CLI 命令本身，不得在 HTTP 处理器里直接写库、直接改表、直接调交易员函数」）：
+
+| 方案 | 优点 | 缺点 | 结论 |
+|---|---|---|---|
+| **A. `subprocess` 调 CLI（须采用）** | 与手动跑命令**完全等价**，一条命令一条路径；CLI 的退出码/日志/锁全复用；UI 进程不持有 DB 写连接，崩溃不污染库 | 需处理子进程生命周期与并发锁；拿不到中间对象只能读进度文件 | **契约指定** |
+| B. 线程内直调 `runner.run()` | 能拿返回值、能共享日志 | 绕开 CLI 层，等于在 HTTP 处理器里直接驱动写库流程；**直接违反宪章第五条**；并发与锁要靠自己再写一遍 | 否决（禁） |
+
+**并发控制**：同一时刻只允许一个复盘在跑。当前实现的锁文件是 `data/outputs/<当日>/.lock`（`O_CREAT|O_EXCL`，见命令 9 阶段 0），UI 侧**必须复用这把锁**而不是自建一套——自建两套锁必然出现「UI 认为在跑、CLI 认为没在跑」。
+
+### 13.12 校验命令（可复现）
+
+```bash
+# 1. 三页可达
+python -m stockgroup.ui --port 0   # 记下 stdout 打印的实际端口，浏览器打开三页
+
+# 2. 全包唯一写入口
+grep -rn "do_POST\|do_PUT\|do_DELETE" stockgroup/ui/ --exclude-dir=__pycache__   # 期望 1
+
+# 3. 全包唯一 DB 连接
+grep -rn "sqlite3.connect" stockgroup/ui/ --exclude-dir=__pycache__              # 期望 1
+
+# 4. 不反向依赖（业务层不许 import UI）
+grep -rn "from stockgroup.ui\|import stockgroup.ui" stockgroup/ --exclude-dir=__pycache__ | grep -v "^stockgroup/ui/"   # 期望 0
+
+# 5. 只绑回环
+netstat -ano | findstr :8765                             # 期望「本地地址」列只见 127.0.0.1:8765（外部地址列的 0.0.0.0:0 是正常占位）
+
+# 6. 单元测试
+PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 24 passed
+```
+
+> ⚠️ **`--exclude-dir=__pycache__` 不许省**（2026-12-11 实测踩到）：跑过 pytest 后 `stockgroup/ui/__pycache__/server.cpython-312.pyc` 是二进制文件，`grep` 会报 `binary file matches` 并让命中数从 1 变成 2，第 2/3 条命令就会假失败。这不是代码问题，是命令没排除缓存。
+
+**退出码**：`0` 正常（Ctrl+C 停止）/ `2` 端口占用或参数非法。
+
+### 13.13 读路径数据源对照表（每页区块 → 数据源，含「无数据源」的诚实标注）
+
+**本表的用途**：前端开发工程师按此表取数，不许自己发明字段；缺源的区块一律显示空态，**不许用「看起来合理」的常数占位**。
+
+**当前库状态（2026-12-11 实测，只读探测）**：`data/stockgroup.db` **429,191,168 字节**，用户表只有 **8 张**——
+
+| 表 | 行数 | 说明 |
+|---|---:|---|
+| `account` | 3 | 三账户，principal/cash 均 20000000 分（20 万元，无持仓） |
+| `bar` | 2,907,003 | daily 2,899,963（2023-11-28~2026-12-09）/ etf 3,200 / index 3,840 |
+| `caliber` | 10 | 口径沿革 |
+| `holding` | **0** | 零行 |
+| `trade` | **0** | 零行 |
+| `ratchet` | **0** | 零行 |
+| `stopcount` | **0** | 零行 |
+| `schema_version` | 6 | 只执行到迁移 006 |
+
+**`universe` / `tradable_pool` / `snapshot` / `moneyflow` / `price_index` / `valuation` / `valuation_percentile` / `valuation_watchlist` / `financial_indicator` / `event_lhb` 十张表库内根本不存在**（迁移 007~014 的 DDL 文件已写好，但库只跑到 006）。任何依赖这十张表的区块**当前无数据源**。
+
+#### 首页（`/`）
+
+| 区块 | 数据源 | 字段 | 现状 |
+|---|---|---|---|
+| 启动复盘按钮 | `POST /api/run` | — | **后端未实现，恒 `disabled`**（§13.8） |
+| A 复盘进度 | `data/outputs/<YYYYMMDD>/run_progress.json` | `overall_status`、`stages[]`、`updated_at`、`failed_stage` | **文件不存在**（`data/outputs/` 只有 `.gitkeep`）→ 空态 `NOT_STARTED` |
+| A 进度·锁状态 | `data/outputs/<YYYYMMDD>/.lock` | 文件存在与否 | **不存在** → 未在跑 |
+| B 行情覆盖 | **`bar` 表** | `SELECT kind, COUNT(*), MIN(trade_date), MAX(trade_date) FROM bar GROUP BY kind` | **有源，真实读库** |
+| C 行情层交付 | `D:\AI文档\BOT\groups\股票投资组\trade_data\meta.json`（只读外部） | `generated_at`、`stocks`、`etf`、`index`、`fail`、`last_day`、`elapsed_sec`、`snapshot.*`、`validate.*` | **有源**：实测 `stocks=4606 / etf=5 / index=6 / fail=0 / last_day=2026-12-11 / validate.mismatch=0` |
+| D 持仓情况与资金曲线 | `holding` + 净值序列 | — | `holding` **0 行**；**净值序列无表**（任何 schema 里都没有），故资金曲线「待接入」 |
+
+#### 交易情况（`/trading`）
+
+| # | 区块 | 数据源 | 现状 |
+|---|---|---|---|
+| 01 | 当日结论 | `data/outputs/<d>/复盘简报_<d>.md` 或 `trader_<id>_<d>.json` | **无源**：`data/outputs/` 为空，且 `report` 未实现 |
+| 02 | 分账户明细 | **`account` 表** 3 行 | **有源**（`id`/`trader`/`principal_cents`/`cash_cents`）；**持仓市值无源**（`holding` 0 行）→ 显示「⏤ 缺持仓市值，不合并估算」 |
+| 03 | 当日操作 | **`trade` 表** | **0 行** → 空态「当日无成交记录」 |
+| 04 | 次日挂单计划 | `trader_<id>_<d>.json` 的 `orders` | **无源**（`trader` 未实现、无 json） |
+| 05 | 选股结果·口径选择 | `tradable_pool` + `snapshot` + `valuation*` | **无数据源（表不存在）** |
+| 06 | 筛选取舍漏斗 | 同上 + `screen` 产物 | **无数据源（分档未实现）** |
+| 07 | A 档清单 | `screen` 产物 | **无数据源** |
+| 08 | pct_watchlist 观察名单 | `valuation_watchlist` | **无数据源（表不存在）**，上限 40 为硬阈值 |
+| 09 | 当前持仓·离场线分组 | **`holding` + `ratchet`** | 两表均 **0 行** |
+| 10 | 禁买期（丙） | `trade`（离场记录）+ `stopcount` | 两表均 **0 行** |
+| 11 | 交易流水·清仓原因 | **`trade`** 的 `op_type` / `close_reason` | **0 行** |
+| 12 | 计划内分批（仅 leftlong） | `trade` 分批行 | **0 行** |
+| 13 | 空态说明 | 静态文案（`counts` 六表行数） | **有源** |
+
+#### 异常与待办（`/issues`）
+
+| # | 区块 | 数据源 | 现状 |
+|---|---|---|---|
+| 01 | 阻断项 | 门禁 FAIL 记录（`run_progress.json` 的 `failed_stage`） | **无源** → 空态「本节无运行期阻断项」 |
+| 02 | 数据层八项断言 | `run_progress.json` stages + `check` 结果 | **无源**（`check` 未产出） |
+| 03 | m1_mode 三段划分 | `caliber` 表 `m1_20d_source` 项 | **有源**（`caliber` 10 行） |
+| 04 | 口径沿革与断点 | **`caliber` 表** | **有源**：按 `effective_date` 升序求同一 `item` 上次值，变化即断点 |
+| 05 | 数据缺口（gaps） | `data_hub/gaps_<YYYYMMDD>.json`（只读外部） | **有源**：实测 **27 个** `gaps_*.json`（20261106~20261211）；另有 7 个 `gaps_financial_*.json` 已被正则排除 |
+
+#### 特别说明：`run_progress.json` 的空态行为
+
+`cli-contracts.md` §9.1 把该文件定为「UI 唯一进度来源」。**当前 `data/outputs/` 目录下不存在任何 `run_progress.json`**（全仓 `find data -name run_progress.json` 无结果，该目录只有 0 字节的 `.gitkeep`）。
+
+因此 UI 的行为**必须是空态而不是报错**，已实现为：
+
+> **先说清一个易混淆点**：下表第一列是 **UI 侧派生的 `state`**，取自 `ui/sources.py:249-250` 的六个值。其中 **`STALLED` 与 `MALFORMED` 是 UI 自己推出的，文件里永远不会写这两个值**——文件里的 `overall_status` 只有 §9.1 规定的四个（`NOT_STARTED`/`RUNNING`/`SUCCESS`/`FAILED`）。写这两态的理由：契约 §9.1 明确要求「`RUNNING` 超 1800 秒 → UI 显示疑似中断，不得改文件」，那 UI 就必须有一个内部态承载它；JSON 损坏同理。
+
+| 条件 | UI `state` | 页面表现 |
+|---|---|---|
+| 文件不存在 | `NOT_STARTED` | 「今日尚未启动复盘」+ 按钮（禁用并写明原因） |
+| 文件不是合法 JSON | `MALFORMED`（UI 派生） | 异常页「进度文件损坏」提示 |
+| `overall_status=="RUNNING"` 且 `updated_at` 距今 ≤ 1800 s | `RUNNING` | 显示阶段与当前阶段名 |
+| `overall_status=="RUNNING"` 但距今 > 1800 s | `STALLED`（UI 派生） | 「疑似卡住」+ 最后更新时间 |
+| `overall_status=="SUCCESS"` | `SUCCESS` | 显示完成时间 |
+| `overall_status=="FAILED"` | `FAILED` | 显示失败阶段与原因 |
+
+⚠️ **`STALLED` 时绝不做三件事**（契约 §9.1 明写）：不改文件为 `FAILED`、不删 `.lock`、不自动重跑。
+
+**1800 秒阈值**在代码里是常量 `ui/sources.py:29 PROGRESS_STALL_SECONDS: int = 1800`，**不许从配置或请求参数覆盖**——改阈值等于改判定口径，须走宪章流程。
+
+**七阶段名逐字固定**（`ui/sources.py:35-43`，照抄 §9.1）：`采集行情` / `数据门禁` / `选股` / `交易员决策` / `全轮校验` / `报告` / `邮件`。UI 只显示这七个名字，**不许自行改名或增删阶段**。
+
+---
+
 ## 附录 A 日期参数统一规则（全命令适用）
 
 **必须同时接受两种格式并在入口归一化**：
@@ -882,7 +1323,7 @@ data/collect/
 - `trader` 默认不写库（只读复盘），是否可接受？还是要求复盘即入库？（Q-14）
 - `run` 的 25 分钟上限是否需要更严（现 collector 实测 514s 已占 8.6 分钟）？（Q-15）
 - ~~`ingest` 需要 `--all` 全量历史灌入与 `ingest-hub` 子命令吗？~~ → **已定**：用户 2026-12-05 拍板「历史数据全量迁移」，两个入口均采纳，见命令 3 与命令 4。
-- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令（命令 3、命令 4），理由是两层数据结构与门禁不同（行情 vs 10 类数据集），合并会重演 12-03 两层混写。该决策作出时尚只有 9 条命令，加上后来补入的 `init` 与 `account init`、以及 2026-12-06 补入的 `collect` 后**当前契约共 12 条命令**（见文首命令清单）。（Q-26）
+- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令（命令 3、命令 4），理由是两层数据结构与门禁不同（行情 vs 11 类数据集），合并会重演 12-03 两层混写。该决策作出时尚只有 9 条命令，加上后来补入的 `init` 与 `account init`、2026-12-06 补入的 `collect`、2026-12-11 补入的 `ui` 后**当前契约共 13 条命令**（见文首命令清单）。（Q-26）
 - **文本模式要不要也加退出码 `4`（未预期异常）**：附录 D 已把 `internal_error` / `4` 定义为**仅 `--json` 下**的兜底；文本模式保持现有行为（未捕获异常冒泡打栈）。两条路各有利弊——统一加 `4` 可让 shell 侧也区分「程序崩了」与「数据不对」，但会改现有 `main()` 行为、影响已写的 4 条退出码断言。（Q-34）
 
 ---
@@ -1009,21 +1450,65 @@ data/collect/
 
 #### D.5.2 未实现的 7 条（`(未实现)` —— 以下字段**待该命令实现时定稿**）
 
+> **进度（2026-12-10）**：命令 4 `ingest-hub` 与命令 5 `check` 的字段**已定稿**（W139），不再标「待定稿」；其余 5 条（`screen`/`report`/`run`/`caliber-diff`/`bench`）仍待定稿。
+
 > 这 **7** 条（`ingest-hub` / `check` / `screen` / `report` / `run` / `caliber-diff` / `bench`）当前一律 `raise NotImplementedError`。~~原写「8 条」，已实测订正为 7 条——`trader` 已实现，见本小节命令 6~~。下表**只给已能确定的字段名与语义**；标 `(未实现)` 表示字段集可能随实现增补。**凡标注「待实现时定稿」的，实现前必须先回来改本节，不许先写代码再倒填文档。**
 
-**命令 4 `ingest-hub`**（未实现）
+**命令 4 `ingest-hub`**（**字段已定稿**，W139 于 2026-12-10；实现仍未写）
+
+> 本节原标「`datasets` 键名与 `gaps` 元素结构待实现时定稿」，现按 `data-model.md` §2.9（同次 W139 定稿）补齐。**`datasets` 的键取短名**（与下方实测 stdout 输出行逐字一致），**入库表名是另一套名字**（见 `data-model.md` §2.9.1），两者有 4 处不同：`indicators`→`financial_indicator`、`pct_local`→`valuation_percentile`、`pct_watchlist`→`valuation_watchlist`、`lhb`→`event_lhb`。
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
-| `date_from` / `date_to` | string | 区间端点 `YYYY-MM-DD` |
-| `datasets` | object | 数据集名 → 当日份数（10 类，键名见 `data-model.md` §3） |
-| `days_all_tables` | int | 全表齐的日数（实测基准 5） |
-| `days_core_only` | int | 仅核心表齐的日数（实测基准 21） |
-| `gaps_written` | int | 写入的缺口记录数（实测基准 47） |
+| `date_from` / `date_to` | string | 区间端点 `YYYY-MM-DD`（交易日，闭区间） |
+| `datasets` | object | 数据集名 → 当日份数（**11 类**，键名见下表；原写「10 类」是笔误——`命令 4` 正文的实测输出行本身就有 11 个键。另 6 类照入库但不进本对象，见 `data-model.md` §2.9.12） |
+| `days_all_tables` | int | 全表齐的日数（实测基准 **5**，11 类口径） |
+| `days_core_only` | int | 仅核心表齐的日数（实测基准 **21**） |
+| `gaps_written` | int | 写入的缺口记录数（实测基准 **47**，11 类口径） |
+| `scanned` | int | **全盘扫描**到的份数（含区间外与区间内），实测基准 **381**。2026-12-11 前该栏名叫 `files`，改名后取值逐字未变 |
+| `ingested` | int | **区间内实际入档**的份数，实测基准 **307**；`scanned − ingested` = 74（区间外 68 + 非交易日 6） |
 
-> `datasets` 的具体键名与 `gaps` 元素结构**待实现时定稿**（依赖 `data_hub` 十类数据集的最终命名）。
+**`datasets` 的 11 个键名（逐个写死，顺序固定便于 diff）**：
 
-**命令 5 `check`**（未实现）
+> **键名口径（W139 定，2026-12-10）**：`datasets` 的键取**短名**，与 `命令 4` 正文实测输出行（`universe=21 … policy=6`）逐字一致；**表名另有一列**，两者不是一回事。不要拿 `data-model.md` §2.9.1 的英文表名当 `datasets` 的键——那样会让已有的 stdout 样例与 `quickstart.md:106` 同时失效。
+
+| # | `datasets` 键（stdout 用） | 入库表名（`data-model.md` §2.9.1） | 磁盘来源（`data_hub/` 下） | 区间基准份数 |
+|---:|---|---|---|---:|
+| 1 | `universe` | `universe` | `标的池/universe_<d>.csv` | 21 |
+| 2 | `snapshot` | `snapshot` | `收盘快照/snapshot_<d>.csv` | 21 |
+| 3 | `moneyflow` | `moneyflow` | `资金流/moneyflow_<d>.csv` | 21 |
+| 4 | `price_index` | `price_index` | `行情索引/price_index_<d>.csv` | 21 |
+| 5 | `valuation` | `valuation` | `估值/valuation_<d>.csv` | 19 |
+| 6 | `indicators` | `financial_indicator` | `财务/indicators/indicators_<d>.csv` | 19 |
+| 7 | `pct_watchlist` | `valuation_watchlist` | `估值/pct_watchlist_<d>.csv` | 18 |
+| 8 | `pct_local` | `valuation_percentile` | `估值/pct_local_<d>.csv` | 8 |
+| 9 | `f10` | `f10`（+ `f10_board`） | `基础资料/f10_<d>.csv` | 12 |
+| 10 | `lhb` | `event_lhb` | `事件/lhb_<d>.csv` | 18 |
+| 11 | `policy` | `policy` | `政策/policy_<d>.csv` | 6 |
+
+> **`datasets` 的值口径**：该数据集在 `[date_from, date_to]` 区间内**磁盘实有份数**，不是「成功入库份数」。份数 < 基准即存在缺口，逐条写 `ingest_gap`（`ingest_gap.dataset` 存**短名**，与 `datasets` 的键同域，便于两处对账）。
+
+**`gaps_written` 写出的 `ingest_gap` 元素结构（即 `data-model.md` §2.9.8 的表行）**：
+
+| 列 | 类型 | 含义 |
+|---|---|---|
+| `as_of` | string | 缺数据的交易日 `YYYY-MM-DD` |
+| `dataset` | string | 上表 11 个短名之一（与 `datasets` 的键同域） |
+| `missing_reason` | string | **三值**：`no_source` / `not_generated` / `failed`，由 `CHECK` 约束锁定 |
+| `detail` | string \| null | 补充说明，如「该数据集自 20261123 才开始生成」 |
+| `detected_by` | string \| null | `hub_file`（磁盘无该日文件）/ `meta_as_of`（meta 与文件名不符） |
+
+**三值判定边界（不许有第四种值，不许用空串冒充）**：
+
+| 值 | 判定条件 |
+|---|---|
+| `no_source` | 该数据集在磁盘上**从未有过** `as_of` 当日或之前的任何一份文件 |
+| `not_generated` | 该数据集此前有过份，但 `as_of` 当日没有生成 |
+| `failed` | 当日份存在，但 meta 的 `as_of` 与文件名日期不一致，或 meta 自报采集失败 |
+
+> ⚠️ **`valuation_percentile` 的行内 `as_of_date` 不触发 `failed`**：实测 `pct_local_20261208/09/10.csv` 三份的行内 `as_of_date` 全是 `2026-11-23`，但三份的 **meta `as_of` 与文件名一致**（`2026-12-08/09/10`），不满足上表 `failed` 的触发条件。分区键一律取**文件名日期**，行内列原样存 `as_of_date` 只作数据源标注（依据见 `data-model.md` §2.9.9；与 `stockgroup/data/port_impl.py:626-680` 既有实现一致）。若判成 `failed`，`gaps_written` 会从 47 变成 50 并撞 `plan.md:239` 锚点 —— 取舍见回执未决项 ②。
+
+**命令 5 `check`**（**字段已定稿**，W139 于 2026-12-10；实现仍未写）
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
@@ -1032,7 +1517,22 @@ data/collect/
 | `mismatch` | int | 不一致项数，判据 `= 0` |
 | `gaps` | int | 当日缺口数，**不设上限**（当日事实非阈值） |
 | `fail` | int | FAIL 项数，判据 `= 0` |
-| `details` | array | 每项一条失败/缺口记录（元素结构**待实现时定稿**） |
+| `details` | array | 每项一条失败/缺口记录，元素结构见下 |
+
+**`details` 元素结构（两个变体，靠 `kind` 区分）**：
+
+| 字段 | 类型 | `kind="mismatch"` | `kind="gap"` |
+|---|---|---|---|
+| `kind` | string | `"mismatch"` | `"gap"` |
+| `dataset` | string | 数据集名（同上 11 键） | 数据集名 |
+| `code` | string \| null | 股票代码 | `null`（缺口是数据集级，不是个股级） |
+| `field` | string \| null | 不一致的字段名 | `null` |
+| `expected` | string \| null | 期望值（字符串化） | `null` |
+| `actual` | string \| null | 实际值（字符串化） | `null` |
+| `missing_reason` | string \| null | `null` | 三值之一，同上 |
+| `message` | string | 人读一句话，含 `check_daily.py` 的规则号（如 `5.12`） | 同左 |
+
+> **`details` 为什么不分两个数组**：`fail` 与 `gaps` 是两个独立计数（前者判据 `=0`，后者不设上限），但两者的明细都要落盘给人看。用 `kind` 单字段区分，保证 `len(details) == fail + gaps` 恒成立，可用一条断言验收。**`len(details) == fail + gaps` 是硬判据**，实现时必须断言。
 
 **命令 6 `trader`**（**已实现** —— 2026-12-10 实测订正，原文标「未实现」）
 
@@ -1071,16 +1571,38 @@ data/collect/
 | `mail` | object\|null | `{"sent":bool,"log":"mail.log 路径","brief_md5":...}`；未 `--send-mail` 时 `null` |
 | `skip_flag` | string\|null | 写了 flag 给路径，未写给 `null`（`skip_flag: NOT WRITTEN (mail pending)` 的机器版） |
 
-**命令 9 `run`**（未实现）
+**命令 9 `run`**（**已实现**，W178 交付、W184 独立验收；下表为实测字段，2026-12-12 定稿）
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
+| `ok` | bool | `exit_code == 0` 的机器可判形态 |
+| `exit_code` | int | 透传失败阶段码 `1`/`2`/`3`，全成功 `0` |
 | `as_of` | string | 跑批日 |
-| `stages` | array | 每阶段 `{"name","status","elapsed_sec"[,"detail"]}`，`status` 取 `"OK"`/`"FAIL"`/`"SKIP"`（**与 `run_progress.json` 同一套枚举**，见 §9.1；`PENDING`/`RUNNING` 只出现在进度文件里，不会出现在 `--json` 结果里——`--json` 是跑完之后的一次性结果） |
+| `stages` | array | 每阶段 `{"name","status","elapsed_sec"[,"detail"]}`，`status` 取 `"OK"`/`"FAIL"`/`"SKIP"`（**与 `run_progress.json` 同一套枚举**，见 §9.1；`PENDING`/`RUNNING` 只出现在进度文件里，**不会**出现在 `--json` 结果里——`--json` 是跑完之后的一次性结果，未跑到的下游阶段必须在此**剔掉**而不是原样照搬） |
 | `stages[].name` | string | **逐字取 §9.1 的 7 个阶段名**：`采集行情`/`数据门禁`/`选股`/`交易员决策`/`全轮校验`/`报告`/`邮件` |
+| `stages[].detail` | string | 仅 `status` 为 `OK`/`FAIL` 时出现，取该阶段的 `message` 原文；`SKIP` 不带 |
 | `total_elapsed_sec` | float | 总耗时，判据 `< 1500` |
-| `failed_json` | string\|null | 失败时 `FAILED.json` 路径 |
+| `failed_json` | string\|null | 失败时 `FAILED.json` 路径；成功为 `null` |
 | `progress_json` | string | `run_progress.json` 路径（恒非 null，成功后它就在那儿） |
+| `code` / `message` | string | **仅失败时出现**：`failed_code`（如 `data_missing`/`gate_failure`）与 `failed_message` |
+| `error` | object | **仅失败时出现**：透传进度文件里的 `error` 对象 |
+
+#### D.5.2a `FAILED.json` 字段表（2026-12-12 定稿，实测 8 字段）
+
+**落点**：`data/outputs/<YYYYMMDD>/FAILED.json`。与 `run_progress.json` 同一目录、同样 `ensure_ascii=False` + `indent=2` + UTF-8 无 BOM + `\n` 结尾，**但不是原子替换**（失败是终态，没有第二个写者会覆盖它）。
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `as_of` | string | 跑批日（`YYYY-MM-DD`） |
+| `tz` | string | 恒 `"UTC"`（与进度文件同口径） |
+| `stage` | string | 失败阶段名，逐字取 §9.1 的 7 个名字 |
+| `code` | string | 失败码：`data_missing` / `gate_failure` / `fetch_failed` / `usage_error` |
+| `message` | string | 失败原因原文 |
+| `exit_code` | int | 该阶段应透传的退出码 `1`/`2`/`3` |
+| `failed_at` | string | 失败时间（取进度文件 `finished_at`，UTC） |
+| `stages` | array | 每项 `{"name","status","message"}` 三字段（**比进度文件少** `started_at`/`finished_at`/`elapsed_sec`——失败时那三个对下游阶段无意义） |
+
+**为什么 `stages` 只留三字段**：`FAILED.json` 是给人看「哪一步挂了、下游为什么没跑」的，不是进度视图；进度细节已在 `run_progress.json` 里完整保留。两处冗余同一份时间戳会带来「两个文件的 `elapsed_sec` 不一致该信谁」的问题，故明确分工。
 
 **命令 10 `caliber-diff`**（未实现）
 
@@ -1102,7 +1624,7 @@ data/collect/
 
 > `bench` 的 8 项检查名与阈值**已定**（见命令 11 正文），但 `detail` 的键**待实现时定稿**——`bench` 输出的是多维边界值（`MIN`/`MAX`/`sparse_tail` 五元组等），硬套统一键会把信息压掉。
 
-#### D.5.3 命令 12 `collect`（**已定稿**，软件开发师正按此实现）
+#### D.5.3 命令 12 `collect`（**已定稿**，后端开发工程师正按此实现）
 
 成功形态字段（`ok: true` 之外）：
 
@@ -1179,22 +1701,22 @@ data/collect/
 
 | 编号 | 判据 | 复核命令 |
 |---|---|---|
-| J-01 | 12 条命令的签名块都在 | `grep -c "^python -m stockgroup " contracts/cli-contracts.md` = `12` |
+| J-01 | 13 条命令的签名块都在 | `grep -c "^python -m stockgroup " contracts/cli-contracts.md` = `13` |
 | J-02 | 每条命令都能解析 JSON | `python -m stockgroup <cmd> ... --json \| python -c "import json,sys;d=json.load(sys.stdin);assert 'ok' in d"` |
 | J-03 | 失败形态字段齐 | `python -m stockgroup collect 2026-12-09 --workers 1 --json` → `ok=false`、`code="usage_error"`、`exit_code=1`，且 stdout 只有一行 |
 | J-04 | 退出码与 `exit_code` 相等 | `python -m stockgroup ingest 2026-99-99 --json; echo $?`，与 JSON 的 `exit_code` 比对 |
-| J-05 | 未加 `--json` 时文本输出逐字不变 | 跑命令 1~12 各自的期望输出块，逐行比对 |
+| J-05 | 未加 `--json` 时文本输出逐字不变 | 跑命令 1~13 各自的期望输出块，逐行比对 |
 | J-06 | 金额字段无浮点 | 逐字段核对 `_cents` 结尾者类型为 `int` |
 
 **这六条的实测结果（2026-12-10，技术架构师 W108）：只有 J-01 与 J-03 当前通过，J-02 / J-04 / J-05 / J-06 因命令未实现而无法整体通过。** 逐条：
 
 | 编号 | 实测 | 结论 |
 |---|---|---|
-| J-01 | `grep -c "^python -m stockgroup "` = **12** | **PASS** |
+| J-01 | `grep -c "^python -m stockgroup "` = **13**（2026-12-11 补命令 13 `ui` 后重测；补前为 12） | **PASS** |
 | J-02 | `init`（50 B）/`account init`（86 B）/`ingest`（110 B）三命令 `--json` 输出均为纯文本、`json.loads` 全失败；`collect`（538 B 一行、22 键）与 `trader`（356 B 一行）可解析 | **部分通过（2/5 已实现命令）**；三条空壳未实现 |
 | J-03 | `collect 2026-12-09 --workers 1 --json` → `exit=1`、stdout **109 B 一行** `{"ok": false, "code": "usage_error", "message": "collect 的 --workers 只能是 2~32，收到 1", "exit_code": 1}`、stderr 0 B | **PASS** |
 | J-04 | `ingest 2026-99-99 --json` → `exit=1`、stdout **0 B**（无 JSON 可比 `exit_code`） | **FAIL**：J-04 的前提是「有 JSON」，`ingest` 尚无 JSON，`--json` 预扫亦未实现（见 D.3 末注与 §D.7.3 第 2 项）。**该判据在 `--json` 落地前无法执行，不算实现方违规** |
-| J-05 | 12 条里 7 条为 `NotImplementedError`，无「期望输出块」可比 | **无法执行**（依赖未实现命令先落地） |
+| J-05 | 13 条里 7 条为 `NotImplementedError`，无「期望输出块」可比 | **无法执行**（依赖未实现命令先落地） |
 | J-06 | 已实现命令中 `_cents` 字段（`trader` 的 7 个、`collect` 无金额字段）实测类型均为 `int`；`collect` 的 `db_size_mb` 是 float 且 8 位小数（不属 `_cents`，属 D.5.3 的 `db_size_mb` 项） | **已实现部分 PASS**；`db_size_mb` 另计（见 §D.7.3 第 5 项） |
 
 > **J-02 的判据 `grep ... = 12` 与本节命令数一致，已实测确认为 12**（不是先定 12 再凑）。
