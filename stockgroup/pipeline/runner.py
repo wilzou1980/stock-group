@@ -1,0 +1,1378 @@
+"""`run` 的总编排：取锁 → 七个阶段串行推进 → 写 skip flag。
+
+功能：
+    把 `cli-contracts.md` 命令 9 的阶段编排落成一份可执行的实现：
+
+    ```
+    lock → 采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件 → skip flag
+    ```
+
+    **本模块不重复实现任何阶段业务**：阶段 1/2/3/6 直接转调 `cli/commands.py` 的
+    `cmd_collect`/`cmd_check`/`cmd_screen`/`cmd_report`（以 `--json` 形态取回机器可读
+    结果），阶段 4 转调 `cli/trader_run.py` 的 `build_payload`，阶段 5 转调
+    `pipeline/gates.py`。这样「`run` 与逐条命令跑出来一致」是结构上只有一份实现。
+
+    三处需要写清的边界：
+
+    ① **进度文件第一版写在采集之前**（契约 §9.1）：采集实测 514~914 秒，若等它跑完
+       才第一次写进度，UI 会在这 8~15 分钟里显示「未运行」，用户会以为按钮没生效。
+    ② **取锁失败一个字节都不写**（契约 L457）：不写进度文件、不写 `FAILED.json`，
+       只在 stderr 打持锁 PID 与取锁时间，退 2。否则第二个进程会把正在跑的那份
+       进度覆盖成「刚启动、零阶段」，UI 上进度条突然归零，比不显示更坏。
+    ③ **`.lock` 的释放时机契约未定**（grep 全文只有「STALLED 时不得删 .lock」）：
+       本实现的选择是**正常结束（成功或门禁失败）时删除**，进程被强杀时留下锁由
+       UI 按 30 分钟无更新判疑似中断、人工清理。理由与替代方案已写进回执登记缺口。
+
+    阶段 5 与阶段 6 的先后与契约 §9.1 的「六项全过」有矛盾（附件指纹、两处副本要读
+    阶段 6 才生成的简报与微信版）。本实现按契约的阶段表执行：阶段 5 判能判的六项、
+    两项记 `DEFERRED`；阶段 6 报告落盘后再复核一次这两项，不过则整轮判失败、
+    `error.stage` 仍记「全轮校验」。矛盾已写进回执，不改契约。
+
+参数：无（模块级只有常量与函数）。
+返回：`run_pipeline` 返回进程退出码。
+异常：
+    `UsageError`: 当日已完成且未给 `--force`。
+    `DataMissingError` / `GateFailure`: 各阶段透传（由 `cli.main()` 翻成 3 / 2）。
+副作用：
+    建 `data/outputs/<YYYYMMDD>/`；写进度文件、`FAILED.json`、四份产物、`bar` 表；
+    `--send-mail` 时连 SMTP；写 `data/tmp/skip_daily_<YYYYMMDD>.flag`。
+
+依据：`specs/001-stockgroup-pipeline/contracts/cli-contracts.md` 命令 9 与 §9.1；
+      `plan.md:196`、`quickstart.md:124`（skip flag 路径）；
+      `.specify/memory/constitution.md:70`（UI「启动复盘」从数据采集开始）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import ctypes
+import io
+import json
+import os
+import sys
+import time
+from datetime import UTC, date, datetime
+from pathlib import Path
+from typing import Any
+
+from stockgroup import config
+from stockgroup.cli import commands, trader_run
+from stockgroup.cli.report_io import md5_of, product_names
+from stockgroup.cli.report_mail import deliver_mail
+from stockgroup.cli.schema import _display_path
+from stockgroup.data import db
+from stockgroup.data.port_impl import HubDataPort
+from stockgroup.errors import DataMissingError, GateFailure, UsageError
+from stockgroup.pipeline.gates import GateResult, run_gates
+from stockgroup.pipeline.progress import (
+    STAGE_CHECK,
+    STAGE_COLLECT,
+    STAGE_GATES,
+    STAGE_MAIL,
+    STAGE_REPORT,
+    STAGE_SCREEN,
+    STAGE_TRADERS,
+    RunProgress,
+)
+
+# 当日锁定文件的名字：`O_CREAT|O_EXCL` 独占创建，内容不参与判定
+LOCK_FILE_NAME: str = ".lock"
+
+# 失败记录文件的名字（契约 L463 要求门禁失败时写）
+FAILED_FILE_NAME: str = "FAILED.json"
+
+# skip flag 的文件名模板，落在 `data/tmp/` 下（`plan.md:196`）
+SKIP_FLAG_TEMPLATE: str = "skip_daily_{compact}.flag"
+
+# 交易日三位交易员的固定标识与顺序，取自 `config.ACCOUNT_IDS`
+TRADER_IDS: tuple[str, ...] = config.ACCOUNT_IDS
+
+# 采集阶段的并发，取 `fetch.WORKERS_DEFAULT` 同值（契约 D.5.3 允许 2~32）
+COLLECT_WORKERS: int = 16
+
+# 报告阶段写出的四份产物键，供「报告」阶段拼 message
+REPORT_PRODUCT_KEYS: tuple[str, ...] = ("brief", "wechat", "mail_html", "detail_csv")
+
+
+def run_pipeline(args: argparse.Namespace) -> int:
+    """`run` 子命令入口：跑完一整天的流水线。
+
+    功能：
+        按契约的顺序推进七个阶段。任一阶段失败立即停、写 `FAILED.json`、下游一个都
+        不跑；全部 `OK`/`SKIP` 且（若给了 `--send-mail`）邮件实发才写 skip flag。
+
+    参数：
+        args: 含 `as_of`（`date`）、`send_mail`（bool）、`force`（bool）、`db`、`json_output`。
+
+    返回：
+        进程退出码：0 全过；1 用法错误（当日已完成且没给 `--force`）；2 门禁或
+        阶段失败、或要求发信而未实发；3 数据缺失（派生层未就绪、库没建）。
+
+    异常：
+        `DataMissingError`: 库文件不存在（由各阶段抛出）。
+        `GateFailure`: 门禁失败（本函数捕获后转成 FAILED.json 与退出码，不再外抛）。
+
+    副作用：
+        建产物目录；写进度文件、`FAILED.json`、`bar` 表、四份产物、skip flag；
+        `--send-mail` 时连 SMTP。
+    """
+    as_of: date = args.as_of
+    as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
+    as_of_compact = as_of.strftime(config.DATE_FORMAT_COMPACT)
+    out_dir = config.OUTPUTS_DIR / as_of_compact
+
+    # 当日已完成检查必须在取锁之前：`--force` 只跳这一检查，不跳任何门禁
+    flag_path = config.TMP_DIR / SKIP_FLAG_TEMPLATE.format(compact=as_of_compact)
+    if flag_path.is_file() and not args.force:
+        print(
+            f"[run] 当日已完成（{_display_path(flag_path)} 存在），"
+            f"如需重跑请加 --force",
+            file=sys.stderr,
+        )
+        return 1
+
+    # 取锁：目录必须先建出来，否则首个 run 会因目录不存在而取不到锁（契约 L462）
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = out_dir / LOCK_FILE_NAME
+    lock_handle = _acquire_lock(lock_path)
+    if lock_handle is None:
+        # 契约 L457：取锁失败一个字节都不写，只在 stderr 报持锁 PID 与时间
+        held = _read_lock_owner(lock_path)
+        print(f"[run] 当日已有进程在跑，取锁失败：{held}", file=sys.stderr)
+        stale_note = _stale_lock_note(lock_path)
+        if stale_note is not None:
+            # 陈锁：进程已不在（或 PID 被复用）。**不自动删锁、不自动接管**——
+            # 两个进程同跑会互相覆盖进度文件，比停下来更坏（契约 L517 的口径）
+            print(f"[run] {stale_note}", file=sys.stderr)
+        return 2
+
+    started = time.monotonic()
+    progress = RunProgress(out_dir=out_dir, as_of_text=as_of_text)
+    try:
+        # 第一版进度必须写在采集之前（契约 §9.1），此时 current_stage 已是「采集行情」
+        progress.flush()
+        _log(args, f"[run] {as_of_text} lock acquired pid={os.getpid()}")
+
+        outcome = _drive(progress, args, as_of, as_of_text, as_of_compact, out_dir)
+        elapsed = round(time.monotonic() - started, 1)
+        if outcome.failed_stage is not None:
+            exit_code = _finish_failure(progress, outcome, out_dir, elapsed)
+        else:
+            exit_code = _finish_success(progress, outcome, args, flag_path, elapsed)
+        if args.json_output:
+            # 契约 D.1：--json 时标准输出只有这一行，人读摘要一律已在 _log 里改走 stderr
+            print(
+                json.dumps(
+                    _result_payload(progress, outcome, out_dir, elapsed, exit_code),
+                    ensure_ascii=False,
+                )
+            )
+        return exit_code
+    finally:
+        # 正常结束（含门禁失败）释放锁；被强杀时锁会留下，由 UI 判疑似中断后人工清
+        lock_handle.close()
+        try:
+            lock_path.unlink()
+        except OSError:
+            # 删不掉不改变结论：锁只是个标记，退出码已经由上面定了
+            pass
+
+
+class _Outcome:
+    """一次编排的结果载体。
+
+    功能：
+        在阶段函数之间传「已完成哪些阶段、每个阶段的摘要、失败在哪」。
+        用可变对象而不是返回值层层往上传，是因为阶段是线性推进的，中途失败时
+        前面的摘要素要原样保留给进度文件与 `--json`。
+
+    参数：
+        见字段注释。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：无。
+    """
+
+    # 失败阶段名；None 表示全过
+    failed_stage: str | None = None
+    # 失败码，如 gate_failure / data_missing
+    failed_code: str = ""
+    # 面向人的失败摘要
+    failed_message: str = ""
+    # 失败阶段的退出码（2 或 3）
+    failed_exit_code: int = 2
+    # 各阶段的结果摘要，键为阶段名；在 `__init__` 里赋值（可变默认值不能挂在类属性上）
+    messages: dict[str, str]
+    # 三份交易员载荷，阶段 5 要用
+    trader_payloads: dict[str, dict[str, Any]]
+    # 筛选摘要，阶段 5 要用
+    screen_payload: dict[str, Any]
+    # 全轮校验结论；未跑到该阶段时为空
+    gates: GateResult | None = None
+
+    def __init__(self) -> None:
+        """初始化空结果。
+
+        功能：把可变默认值放在实例上，避免类属性共享。
+        参数：无。
+        返回：无。
+        异常：无。
+        副作用：无。
+        """
+        self.messages = {}
+        self.trader_payloads = {}
+        self.screen_payload = {}
+        self.gates = None
+        self.failed_stage = None
+        self.failed_code = ""
+        self.failed_message = ""
+        self.failed_exit_code = 2
+
+
+def _drive(
+    progress: RunProgress,
+    args: argparse.Namespace,
+    as_of: date,
+    as_of_text: str,
+    as_of_compact: str,
+    out_dir: Path,
+) -> _Outcome:
+    """阶段 1~7 的线性推进。
+
+    功能：
+        每阶段开始写一次进度、结束写一次；失败立即返回（下游保持 PENDING）。
+        邮件阶段在没给 `--send-mail` 时记 `SKIP`，不算失败。
+
+    参数：
+        progress: 进度对象。
+        args: 命令行参数。
+        as_of: 跑批日。
+        as_of_text: 跑批日文本。
+        as_of_compact: 跑批日紧凑形式。
+        out_dir: 当日产物目录。
+
+    返回：结果载体（`failed_stage` 非空表示失败）。
+
+    异常：无（阶段异常被收进结果）。
+
+    副作用：写进度文件与各阶段产物。
+    """
+    outcome = _Outcome()
+
+    # ---------- 阶段 1：采集行情 ----------
+    if not _stage_collect(progress, outcome, args, as_of_compact):
+        return outcome
+
+    # ---------- 阶段 2：数据门禁 ----------
+    if not _stage_check(progress, outcome, args, as_of):
+        return outcome
+
+    # ---------- 阶段 3：选股 ----------
+    if not _stage_screen(progress, outcome, args, as_of, as_of_compact, out_dir):
+        return outcome
+
+    # ---------- 阶段 4：交易员决策 ----------
+    if not _stage_traders(progress, outcome, args, as_of, as_of_text, as_of_compact, out_dir):
+        return outcome
+
+    # ---------- 阶段 5：全轮校验（阶段 5 时点，报告两项 DEFERRED） ----------
+    if not _stage_gates(progress, outcome, args, as_of, as_of_compact, out_dir):
+        return outcome
+
+    # ---------- 阶段 6：报告（含发信由阶段 7 单独判） ----------
+    if not _stage_report(progress, outcome, args, as_of, as_of_text, as_of_compact, out_dir):
+        return outcome
+
+    # ---------- 阶段 6 后复核：附件指纹与两处副本 ----------
+    if not _stage_gates_recheck(progress, outcome, args, as_of, as_of_compact, out_dir):
+        return outcome
+
+    # ---------- 阶段 7：邮件 ----------
+    _stage_mail(progress, outcome, args)
+    return outcome
+
+
+def _invoke_stage(handler: Any, stage_args: argparse.Namespace) -> tuple[int, str]:
+    """转调一个子命令处理函数，把它的标准输出收走再改道到标准错误。
+
+    功能：
+        被转调的子命令在 `--json` 下都会往**标准输出**打一行 JSON（`collect` /
+        `check` / `screen` / `report` 四处的契约形态都是这样）。而 `run --json`
+        的契约 D.1 规定标准输出**只允许 `run` 自己那一行**结果 JSON——子命令那四行
+        混进去会让 `json.loads(stdout)` 直接失败。
+
+        所以这里在调用期间把标准输出接到一个缓冲区，调用完再把缓冲区内容整段写到
+        标准错误。子命令的实现一个字都不用改（它们各自的契约形态保持不变，单独跑时
+        照旧打 stdout），而 `run` 的标准输出保持干净；子命令的 JSON 也没丢，它连同
+        人读日志一起落在标准错误里，排查时照样能看。
+
+        **缓冲区内容回给调用方**：阶段 2 需要用它区分「派生层当日份缺失」（契约
+        要求退 3、`error.code=data_missing`）与「数据在但不对」（退 2、`gate_failure`），
+        而这个区分只有 `check` 的结果 JSON 里有。不解析就没有依据，只能一律猜 2。
+
+    参数：
+        handler: 子命令处理函数，如 `commands.cmd_check`。
+        stage_args: 为该子命令组装的命名空间。
+
+    返回：
+        `(退出码, 子命令写往标准输出的原文)`。后者为空串表示该子命令没往 stdout
+        写东西（文本模式下人读摘要走的就是 stdout，故不会为空）。
+
+    异常：无（子命令项目异常由调用方按阶段分别捕获）。
+
+    副作用：写标准错误；被调用的子命令自身的副作用照旧。
+    """
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        code = int(handler(stage_args))
+    captured = buffer.getvalue()
+    if captured:
+        print(captured, file=sys.stderr, end="" if captured.endswith("\n") else "\n")
+    return code, captured
+
+
+def _log(args: argparse.Namespace, line: str) -> None:
+    """按 `--json` 与否把人读日志写到正确的流上。
+
+    功能：
+        契约 D.1 规定 `--json` 时**标准输出只允许一行 JSON**，其余人读内容一律
+        改走标准错误。所有阶段摘要都必须经本函数打印，否则 `--json` 模式下
+        `json.loads(stdout)` 会因前面那几行摘要素直接失败。
+
+    参数：
+        args: 命令行参数（取 `json_output`）。
+        line: 要打印的一行。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：写标准输出或标准错误。
+    """
+    print(line, file=sys.stderr if args.json_output else sys.stdout)
+
+
+def _result_payload(
+    progress: RunProgress,
+    outcome: _Outcome,
+    out_dir: Path,
+    elapsed: float,
+    exit_code: int,
+) -> dict[str, Any]:
+    """组装契约 L1527-1538 规定的 `--json` 结果对象。
+
+    功能：
+        字段逐项取契约：`as_of`、`stages[]`（`name`/`status`/`elapsed_sec`，成功与
+        失败阶段另带 `detail`）、`total_elapsed_sec`、`failed_json`、`progress_json`，
+        另加 `ok`/`exit_code` 与失败时的 `code`/`message`（与其它命令的 `--json` 同形）。
+
+        `stages[].status` 只取 `OK`/`FAIL`/`SKIP`——契约明确 `PENDING`/`RUNNING`
+        不会出现在跑完的结果里，故未跑到的下游阶段在这里**剔掉**，不原样照搬进度文件。
+
+    参数：
+        progress: 进度对象（取阶段状态与产物路径）。
+        outcome: 结果载体（取失败码与消息）。
+        out_dir: 当日产物目录。
+        elapsed: 总耗时（秒）。
+        exit_code: 最终退出码。
+
+    返回：可直接 `json.dumps` 的字典。
+
+    异常：无。
+
+    副作用：无（只读内存状态）。
+    """
+    stages: list[dict[str, Any]] = []
+    for item in progress.state["stages"]:
+        status = str(item["status"])
+        if status not in ("OK", "FAIL", "SKIP"):
+            continue
+        entry: dict[str, Any] = {
+            "name": item["name"],
+            "status": status,
+            "elapsed_sec": item["elapsed_sec"],
+        }
+        if status in ("OK", "FAIL"):
+            entry["detail"] = item["message"]
+        stages.append(entry)
+    payload: dict[str, Any] = {
+        "ok": exit_code == 0,
+        "exit_code": exit_code,
+        "as_of": progress.state["as_of"],
+        "stages": stages,
+        "total_elapsed_sec": elapsed,
+        "failed_json": (
+            str(out_dir / FAILED_FILE_NAME) if outcome.failed_stage is not None else None
+        ),
+        "progress_json": str(out_dir / "run_progress.json"),
+    }
+    if outcome.failed_stage is not None:
+        payload["code"] = outcome.failed_code
+        payload["message"] = outcome.failed_message
+        payload["error"] = dict(progress.state.get("error") or {})
+    return payload
+
+
+def _mark_failure(
+    progress: RunProgress,
+    outcome: _Outcome,
+    stage: str,
+    code: str,
+    message: str,
+    exit_code: int,
+) -> None:
+    """把某阶段记为失败并写进结果载体。
+
+    功能：
+        同时推进度（`end(FAIL)`）与结果对象，避免两处各写一遍导致不一致。
+        门禁类失败还要写 `FAILED.json`（契约 L463），这一步在 `_finish_failure` 里做。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        stage: 阶段名。
+        code: 失败码。
+        message: 面向人的摘要。
+        exit_code: 该阶段的真实退出码。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：写一次进度文件。
+    """
+    progress.end(stage, "FAIL", message)
+    outcome.failed_stage = stage
+    outcome.failed_code = code
+    outcome.failed_message = message
+    outcome.failed_exit_code = exit_code
+
+
+def _stage_collect(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of_compact: str,
+) -> bool:
+    """阶段 1：采集行情（等价命令 12 `collect`）。
+
+    功能：
+        转调 `cmd_collect`，用一份合成的 `argparse.Namespace` 把参数固定成流水线
+        该有的值（`--json` 必开、`--out` 用默认值、并发取 `COLLECT_WORKERS`）。
+        `cmd_collect` 的返回码 0 才算通过；2/3 直接透传。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（只取 `db`）。
+        as_of_compact: 跑批日紧凑形式（仅用于日志）。
+
+    返回：True 表示该阶段通过。
+
+    异常：无。
+
+    副作用：抓数、落盘、写 `bar` 表、写进度。
+    """
+    progress.begin(STAGE_COLLECT, "抓全池前复权日K与当日快照")
+    collect_args = argparse.Namespace(
+        as_of=None,
+        workers=COLLECT_WORKERS,
+        out=None,
+        db=args.db,
+        json_output=True,
+    )
+    try:
+        code, _ = _invoke_stage(commands.cmd_collect, collect_args)
+    except DataMissingError as err:
+        _mark_failure(progress, outcome, STAGE_COLLECT, "data_missing", str(err), 3)
+        return False
+    except GateFailure as err:
+        _mark_failure(progress, outcome, STAGE_COLLECT, "gate_failure", str(err), 2)
+        return False
+    except UsageError as err:
+        _mark_failure(progress, outcome, STAGE_COLLECT, "usage_error", str(err), 1)
+        return False
+    if code != 0:
+        _mark_failure(
+            progress,
+            outcome,
+            STAGE_COLLECT,
+            "fetch_failed",
+            f"采集未通过，退出码 {code}",
+            code if code in (1, 2, 3) else 2,
+        )
+        return False
+    # `cmd_collect` 在 `--json` 下把结果打在 stdout，这里不解析它（解析会与契约
+    # D.5.3 的单行 JSON 绑死，改一处就崩两处）；摘要直接取池内只数事实
+    message = f"采集完成，落盘目录 {_display_path(config.COLLECT_OUT_DIR)}"
+    progress.end(STAGE_COLLECT, "OK", message)
+    outcome.messages[STAGE_COLLECT] = message
+    _log(args, f"[run] {STAGE_COLLECT}  OK  {message}")
+    return True
+
+
+def _stage_check(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of: date,
+) -> bool:
+    """阶段 2：数据门禁（等价命令 5 `check`）。
+
+    功能：
+        转调 `cmd_check`。派生层当日份未就绪时按契约 L443 记 `data_missing`、退 3
+        ——UI 显示「派生层未就绪，请先让数据整理员出数」，不得显示成程序故障。
+        `cmd_check` 对「缺当日份」与「数据在但不对」的退出码都是 2，故用它的结果
+        明细区分（见 `_check_missing_daily`）。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（只取 `db`，`check` 不读库但保留一致性）。
+        as_of: 跑批日。
+
+    返回：True 表示通过。
+
+    异常：无。
+
+    副作用：只读派生层；写进度。
+    """
+    progress.begin(STAGE_CHECK, "校验派生层当日份与 meta")
+    check_args = argparse.Namespace(as_of=as_of, db=args.db, json_output=True)
+    try:
+        code, stdout_text = _invoke_stage(commands.cmd_check, check_args)
+    except DataMissingError as err:
+        _mark_failure(progress, outcome, STAGE_CHECK, "data_missing", str(err), 3)
+        return False
+    except GateFailure as err:
+        _mark_failure(progress, outcome, STAGE_CHECK, "gate_failure", str(err), 2)
+        return False
+    if code != 0:
+        # 契约 L443 把「派生层当日份未就绪」单列成退 3 / `data_missing`，与「数据在
+        # 但不对」的退 2 必须可区分：UI 对前者显示「请先让数据整理员出数」，不显示成
+        # 程序故障。`cmd_check` 对这两种情况的退出码都是 2，唯一依据是它的结果 JSON
+        # 里 `details[].message` 是否含「缺当日份」（`data/check.py:552` 的原文）。
+        missing = _check_missing_daily(stdout_text)
+        if missing:
+            _mark_failure(progress, outcome, STAGE_CHECK, "data_missing", missing, 3)
+            return False
+        _mark_failure(
+            progress,
+            outcome,
+            STAGE_CHECK,
+            "gate_failure",
+            f"数据门禁未过（FAIL 或 mismatch 非 0），退出码 {code}",
+            code if code in (1, 2, 3) else 2,
+        )
+        return False
+    message = "FAIL=0 mismatch=0"
+    progress.end(STAGE_CHECK, "OK", message)
+    outcome.messages[STAGE_CHECK] = message
+    _log(args, f"[run] {STAGE_CHECK}  OK  {message}")
+    return True
+
+
+def _check_missing_daily(stdout_text: str) -> str:
+    """从 `check` 的结果 JSON 里判断失败是否因「派生层当日份缺失」而起。
+
+    功能：
+        契约把「派生层当日份未就绪」定为退 3 / `error.code=data_missing`，UI 对
+        它显示「请先让数据整理员出数」；而 `cmd_check` 对「缺当日份」与「数据在
+        但不对」都返回 2，两者只能用明细区分。
+
+        判据取 `data/check.py:552` 那句失败的原文「缺当日份」（不含退回 latest 的
+        路径——该模块已明确删掉那条路）。只要有一条明细命中，就判为数据缺失：
+        当日份都没到，其余校验本来就无从谈起，先报「没到」比报「不对」准确。
+
+    参数：
+        stdout_text: `cmd_check` 在 `--json` 下写到标准输出的那行 JSON。
+
+    返回：
+        命中时返回面向人的一句（带首个缺失数据集），未命中的返回空串。
+
+    异常：无（JSON 坏、字段缺都按未命中处理，退回 exit 2 的通路）。
+
+    副作用：无。
+    """
+    try:
+        payload = json.loads(stdout_text)
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    details = payload.get("details")
+    if not isinstance(details, list):
+        return ""
+    for item in details:
+        if not isinstance(item, dict):
+            continue
+        message = str(item.get("message") or "")
+        if "缺当日份" in message:
+            return f"派生层当日份未就绪，请先让数据整理员出数：{message}"
+    return ""
+
+
+def _stage_screen(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of: date,
+    as_of_compact: str,
+    out_dir: Path,
+) -> bool:
+    """阶段 3：选股（等价命令 7 `screen`）。
+
+    功能：
+        转调 `cmd_screen`，随后把当日 `screen_<d>.json` 读回来存进结果载体——
+        阶段 5 的「分档合计」与「十判据计数」要用它，且必须是**落盘的那一份**，
+        不能另算一遍（否则两项校验变成自己比自己）。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（只取 `db`）。
+        as_of: 跑批日。
+        as_of_compact: 紧凑形式，用于定位产物。
+        out_dir: 当日产物目录。
+
+    返回：True 表示通过。
+
+    异常：无。
+
+    副作用：写两份产物（全量明细、筛选摘要）与进度。
+    """
+    progress.begin(STAGE_SCREEN, "十判据 + 两套口径分档")
+    screen_args = argparse.Namespace(
+        as_of=as_of, db=args.db, json_output=True, detail_csv=None
+    )
+    try:
+        code, _ = _invoke_stage(commands.cmd_screen, screen_args)
+    except DataMissingError as err:
+        _mark_failure(progress, outcome, STAGE_SCREEN, "data_missing", str(err), 3)
+        return False
+    except GateFailure as err:
+        _mark_failure(progress, outcome, STAGE_SCREEN, "gate_failure", str(err), 2)
+        return False
+    if code != 0:
+        _mark_failure(
+            progress,
+            outcome,
+            STAGE_SCREEN,
+            "gate_failure",
+            f"筛选自检未过，退出码 {code}",
+            code if code in (1, 2, 3) else 2,
+        )
+        return False
+
+    screen_path = out_dir / product_names(as_of_compact)["screen_json"]
+    try:
+        outcome.screen_payload = json.loads(screen_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as err:
+        _mark_failure(
+            progress,
+            outcome,
+            STAGE_SCREEN,
+            "gate_failure",
+            f"筛选摘要读不动：{err}",
+            2,
+        )
+        return False
+
+    main_block = outcome.screen_payload.get("main") or {}
+    east_block = outcome.screen_payload.get("east") or {}
+    pool = outcome.screen_payload.get("pool")
+    message = (
+        f"pool={pool} main A={main_block.get('A')} B={main_block.get('B')} "
+        f"C={main_block.get('C')} D={main_block.get('D')} sum={main_block.get('sum')}；"
+        f"east sum={east_block.get('sum')}"
+    )
+    progress.end(STAGE_SCREEN, "OK", message)
+    outcome.messages[STAGE_SCREEN] = message
+    _log(args, f"[run] {STAGE_SCREEN}  OK  {message}")
+    return True
+
+
+def _stage_traders(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of: date,
+    as_of_text: str,
+    as_of_compact: str,
+    out_dir: Path,
+) -> bool:
+    """阶段 4：三位交易员的决策与三份 `trader_<id>_<d>.json`。
+
+    功能：
+        逐个跑 `trader_run.build_payload` 并把载荷落成 `trader_<id>_<d>.json`
+        （契约 L413 与 `data-model.md:19`）。**每个交易员各自 `db.connect`**：
+        SQLite 连接不可跨线程共享，故这里串行复用三条连接，而不是共用一个。
+        契约写的是「×3 并行」，本实现取串行——三者都是只读、单次约 10 秒级，
+        串行总耗时在窗口内，且避免并发写进度文件与同库连接的竞争。该取舍写进回执。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（只取 `db`）。
+        as_of: 跑批日。
+        as_of_text: 跑批日文本。
+        as_of_compact: 紧凑形式，用于产物文件名。
+        out_dir: 当日产物目录。
+
+    返回：True 表示三家都通过。
+
+    异常：无。
+
+    副作用：写三份 JSON 与进度；只读库。
+    """
+    progress.begin(STAGE_TRADERS, f"三位交易员决策（{' '.join(TRADER_IDS)}）")
+    db_path = Path(args.db) if args.db else config.DB_PATH
+    payloads: dict[str, dict[str, Any]] = {}
+    for trader_id in TRADER_IDS:
+        conn = db.connect(db_path)
+        port: HubDataPort | None = None
+        try:
+            trader_run.require_tables(conn, db_path)
+            account = trader_run.load_account(conn, trader_id)
+            port = HubDataPort(db_path)
+            payload = trader_run.build_payload(conn, port, account, as_of, as_of_text)
+        except DataMissingError as err:
+            _mark_failure(progress, outcome, STAGE_TRADERS, "data_missing", str(err), 3)
+            return False
+        except GateFailure as err:
+            _mark_failure(
+                progress, outcome, STAGE_TRADERS, "gate_failure", f"{trader_id}：{err}", 2
+            )
+            return False
+        finally:
+            if port is not None:
+                port.close()
+            conn.close()
+        payloads[trader_id] = payload
+        target = out_dir / f"trader_{trader_id}_{as_of_compact}.json"
+        target.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+    outcome.trader_payloads = payloads
+    message = f"{' '.join(TRADER_IDS)} 三份载荷已落盘，四等式平"
+    progress.end(STAGE_TRADERS, "OK", message)
+    outcome.messages[STAGE_TRADERS] = message
+    _log(args, f"[run] {STAGE_TRADERS}  OK  {message}")
+    return True
+
+
+def _stage_gates(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of: date,
+    as_of_compact: str,
+    out_dir: Path,
+) -> bool:
+    """阶段 5：全轮校验（八项中的六项，报告两项记 DEFERRED）。
+
+    功能：
+        转调 `run_gates(include_report_items=False)`。判据是「无 FAIL」——
+        DEFERRED 不挡下游（它只是「本轮还没算」，不是「算错」）。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（只取 `db`）。
+        as_of: 跑批日。
+        as_of_compact: 紧凑形式。
+        out_dir: 当日产物目录。
+
+    返回：True 表示无失败项。
+
+    异常：无。
+
+    副作用：只读；重跑一次右交全池扫描；写进度。
+    """
+    progress.begin(STAGE_GATES, "四式/分档/漏斗/十判据/止损/禁买期")
+    result, error = _call_gates(
+        outcome, as_of, as_of_compact, out_dir, args, include_report_items=False
+    )
+    if error is not None:
+        _mark_failure(progress, outcome, STAGE_GATES, "gate_failure", error, 2)
+        return False
+    if result is None:
+        # 上面已把所有失败收成 error；走到这里说明 `_call_gates` 违反了它自己的约定
+        _mark_failure(
+            progress, outcome, STAGE_GATES, "gate_failure", "门禁结论缺失（内部错误）", 2
+        )
+        return False
+    outcome.gates = result
+    if result.blocks_downstream:
+        _mark_failure(progress, outcome, STAGE_GATES, "gate_failure", result.summary_line(), 2)
+        return False
+    message = result.summary_line()
+    progress.end(STAGE_GATES, "OK", message)
+    outcome.messages[STAGE_GATES] = message
+    _log(args, f"[run] {STAGE_GATES}  OK  {message}")
+    return True
+
+
+def _stage_report(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of: date,
+    as_of_text: str,
+    as_of_compact: str,
+    out_dir: Path,
+) -> bool:
+    """阶段 6：报告（等价命令 8 `report`，**不含发信**）。
+
+    功能：
+        转调 `cmd_report` 并把 `send_mail` 固定为 False——发信由阶段 7 单独判定，
+        两个阶段各自对应契约里的一行判据，混在一起会让「报告不过」与「邮件没发」
+        共用退出码 2 而无法区分是哪一环。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（只取 `db`）。
+        as_of: 跑批日。
+        as_of_text: 跑批日文本（仅日志用）。
+        as_of_compact: 紧凑形式。
+        out_dir: 当日产物目录。
+
+    返回：True 表示报告全过。
+
+    异常：无。
+
+    副作用：写四份产物与两个镜像；写进度。
+    """
+    progress.begin(STAGE_REPORT, "装模型 → 渲染微信版与简报 → 三项自检")
+    report_args = argparse.Namespace(
+        as_of=as_of, send_mail=False, db=args.db, json_output=True
+    )
+    try:
+        code, _ = _invoke_stage(commands.cmd_report, report_args)
+    except DataMissingError as err:
+        _mark_failure(progress, outcome, STAGE_REPORT, "data_missing", str(err), 3)
+        return False
+    except GateFailure as err:
+        _mark_failure(progress, outcome, STAGE_REPORT, "gate_failure", str(err), 2)
+        return False
+    if code != 0:
+        _mark_failure(
+            progress,
+            outcome,
+            STAGE_REPORT,
+            "gate_failure",
+            f"报告自检未过，退出码 {code}",
+            code if code in (1, 2, 3) else 2,
+        )
+        return False
+    names = product_names(as_of_compact)
+    message = f"{len(REPORT_PRODUCT_KEYS)} 份产物已落盘，self-check 三项 OK"
+    progress.end(STAGE_REPORT, "OK", message)
+    outcome.messages[STAGE_REPORT] = message
+    _log(args, f"[run] {STAGE_REPORT}  OK  {message}（{names['brief']} 等）")
+    return True
+
+
+def _stage_gates_recheck(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of: date,
+    as_of_compact: str,
+    out_dir: Path,
+) -> bool:
+    """阶段 6 之后：把阶段 5 记 DEFERRED 的两项（附件指纹、两处副本）真算完。
+
+    功能：
+        契约把这两项列在阶段 5，却要读阶段 6 才生成的简报与微信版。本实现在此处
+        补算，不过则整轮判失败、`error.stage` 仍记「全轮校验」（保持契约的阶段归属）。
+        补算复用同一个 `run_gates`，不另写一套判据。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数。
+        as_of: 跑批日。
+        as_of_compact: 紧凑形式。
+        out_dir: 当日产物目录。
+
+    返回：True 表示补算后八项全过。
+
+    异常：无。
+
+    副作用：只读产物；重跑一次右交全池扫描（`run_gates` 的第 3 项）；写进度。
+    """
+    result, error = _call_gates(
+        outcome, as_of, as_of_compact, out_dir, args, include_report_items=True
+    )
+    if error is not None:
+        _mark_failure(progress, outcome, STAGE_GATES, "gate_failure", error, 2)
+        return False
+    if result is None:
+        # 同 `_stage_gates`：走到这里说明 `_call_gates` 违反了它自己的约定
+        _mark_failure(
+            progress, outcome, STAGE_GATES, "gate_failure", "门禁结论缺失（内部错误）", 2
+        )
+        return False
+    outcome.gates = result
+    if not result.is_ok:
+        _mark_failure(
+            progress,
+            outcome,
+            STAGE_GATES,
+            "gate_failure",
+            f"报告产出后复核未过：{result.summary_line()}",
+            2,
+        )
+        return False
+    message = result.summary_line()
+    progress.amend(STAGE_GATES, "OK", message)
+    outcome.messages[STAGE_GATES] = message
+    return True
+
+
+def _call_gates(
+    outcome: _Outcome,
+    as_of: date,
+    as_of_compact: str,
+    out_dir: Path,
+    args: argparse.Namespace,
+    *,
+    include_report_items: bool,
+) -> tuple[GateResult | None, str | None]:
+    """调 `run_gates`，把「连接/端口」的准备与其失败收成二元组。
+
+    功能：
+        阶段 5 与补算两处都要开端口跑漏斗扫描，逻辑完全相同，故抽成一个函数。
+        端口在这里开与关，`run_gates` 只接收它。
+
+    参数：
+        outcome: 结果载体（取三份载荷与筛选摘要）。
+        as_of: 跑批日。
+        as_of_compact: 紧凑形式。
+        out_dir: 当日产物目录。
+        args: 命令行参数（取 `db`）。
+        include_report_items: 是否补算报告两项。
+
+    返回：
+        `(门禁结论, 失败消息)`；失败时结论为 None、消息非空。
+
+    异常：无。
+
+    副作用：开一个只读端口（内部 SQLite 只读连接）。
+    """
+    db_path = Path(args.db) if args.db else config.DB_PATH
+    detail_path = out_dir / product_names(as_of_compact)["detail_csv"]
+    port: HubDataPort | None = None
+    try:
+        port = HubDataPort(db_path)
+        result = run_gates(
+            as_of,
+            as_of_compact,
+            out_dir,
+            outcome.trader_payloads,
+            outcome.screen_payload,
+            detail_path,
+            port,
+            include_report_items=include_report_items,
+        )
+    except (DataMissingError, GateFailure) as err:
+        return None, str(err)
+    finally:
+        if port is not None:
+            port.close()
+    return result, None
+
+
+def _stage_mail(progress: RunProgress, outcome: _Outcome, args: argparse.Namespace) -> None:
+    """阶段 7：邮件。
+
+    功能：
+        没给 `--send-mail` 时记 `SKIP`（契约：不是失败）。给了就真发，并读回
+        `mail.log` 判是否实发——**不读 `run_report` 的返回值**：阶段 6 已经是
+        `send_mail=False` 跑完的，发信要单独再走一次 `deliver_mail`。
+
+        传参口径与 `run_report` 一致：`out_dir`、简报 md5、`as_of_text`。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数。
+
+    返回：无（失败通过 `outcome` 体现）。
+
+    异常：无（发信异常由 `deliver_mail` 内部转成状态文本）。
+
+    副作用：`--send-mail` 时连 SMTP 并追加写 `mail.log`；写进度。
+    """
+    if not args.send_mail:
+        message = "未给 --send-mail，跳过发信"
+        progress.skip(STAGE_MAIL, message)
+        outcome.messages[STAGE_MAIL] = message
+        _log(args, f"[run] {STAGE_MAIL}  SKIP（{message}）")
+        return
+
+    progress.begin(STAGE_MAIL, "经 SMTP 实发复盘邮件")
+    as_of: date = args.as_of
+    as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
+    as_of_compact = as_of.strftime(config.DATE_FORMAT_COMPACT)
+    out_dir = config.OUTPUTS_DIR / as_of_compact
+    names = product_names(as_of_compact)
+    html_path = out_dir / names["mail_html"]
+    brief_path = out_dir / names["brief"]
+    try:
+        html_text = html_path.read_text(encoding="utf-8")
+        payload = deliver_mail(True, html_text, out_dir, md5_of(brief_path), as_of_text)
+    except OSError as err:
+        _mark_failure(progress, outcome, STAGE_MAIL, "gate_failure", f"邮件读不动：{err}", 2)
+        return
+    sent = bool(payload and payload.get("sent"))
+    if not sent:
+        log_text = str((payload or {}).get("log") or "")
+        _mark_failure(
+            progress,
+            outcome,
+            STAGE_MAIL,
+            "gate_failure",
+            f"要求发信但未实发，详见 {log_text or 'mail.log'}",
+            2,
+        )
+        return
+    message = "邮件实发成功，mail.log 已记录"
+    progress.end(STAGE_MAIL, "OK", message)
+    outcome.messages[STAGE_MAIL] = message
+    _log(args, f"[run] {STAGE_MAIL}  OK  {message}")
+
+
+def _finish_failure(
+    progress: RunProgress,
+    outcome: _Outcome,
+    out_dir: Path,
+    elapsed: float,
+) -> int:
+    """失败收尾：写进度 FAILED + `FAILED.json` + stderr 摘要。
+
+    功能：
+        契约 L463 要求任何阶段失败都写 `FAILED.json`。**字段契约缺失**（`data-model.md:23`
+        只说「门禁失败时生成」，没说字段），故本实现给出最小可用结构并已在回执登记。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        out_dir: 当日产物目录。
+        elapsed: 总耗时（秒）。
+
+    返回：失败阶段的退出码。
+
+    异常：无。
+
+    副作用：写 `FAILED.json` 与进度文件；向 stderr 打印。
+    """
+    stage = outcome.failed_stage or ""
+    progress.finish_failure(
+        stage, outcome.failed_code, outcome.failed_message, outcome.failed_exit_code
+    )
+    failed_path = out_dir / FAILED_FILE_NAME
+    failed_body = {
+        "as_of": progress.state["as_of"],
+        "tz": progress.state["tz"],
+        "stage": stage,
+        "code": outcome.failed_code,
+        "message": outcome.failed_message,
+        "exit_code": outcome.failed_exit_code,
+        "failed_at": progress.state["finished_at"],
+        "stages": [
+            {"name": item["name"], "status": item["status"], "message": item["message"]}
+            for item in progress.state["stages"]
+        ],
+    }
+    failed_path.write_text(
+        json.dumps(failed_body, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    print(f"[run] {stage}  FAIL  {outcome.failed_message}", file=sys.stderr)
+    print(f"[run] FAILED.json → {_display_path(failed_path)}", file=sys.stderr)
+    print(f"[run] total elapsed {elapsed}s → 退出码 {outcome.failed_exit_code}", file=sys.stderr)
+    return outcome.failed_exit_code
+
+
+def _finish_success(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    flag_path: Path,
+    elapsed: float,
+) -> int:
+    """成功收尾：写进度 SUCCESS + skip flag + stdout 摘要。
+
+    功能：
+        skip flag 的写入条件按契约：全部阶段 `OK`/`SKIP`，且给了 `--send-mail` 时
+        邮件实发。**写失败不改退出码**（契约 L417），只记 stderr。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（判是否要求发信）。
+        flag_path: skip flag 目标路径。
+        elapsed: 总耗时（秒）。
+
+    返回：0。
+
+    异常：无。
+
+    副作用：写进度文件、skip flag；向标准输出打印。
+    """
+    progress.finish_success(0)
+    mail_ok = (not args.send_mail) or outcome.messages.get(STAGE_MAIL, "").startswith("邮件实发成功")
+    if mail_ok:
+        try:
+            flag_path.parent.mkdir(parents=True, exist_ok=True)
+            flag_path.write_text(
+                f"{progress.state['as_of']} {progress.state['finished_at']}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            _log(args, "[run] skip flag written")
+        except OSError as err:
+            # 契约 L417：写失败不改退出码，只记 stderr
+            print(f"[run] skip flag 写失败（不影响退出码）：{err}", file=sys.stderr)
+    else:
+        print("[run] skip flag 未写：邮件未实发", file=sys.stderr)
+    _log(args, f"[run] total elapsed {elapsed}s")
+    return 0
+
+
+def _acquire_lock(lock_path: Path) -> Any:
+    """用 `O_CREAT|O_EXCL` 独占创建锁文件。
+
+    功能：
+        契约 L462 要求 `O_CREAT|O_EXCL`，已存在即拒绝。`O_EXCL` 的语义是「文件存在
+        就失败」，这对判定「是否已有进程在跑」够用，且跨进程原子（Windows 与 Linux
+        都支持）。锁内容写 PID 与时间，供后来者报「谁持有」。
+
+    参数：
+        lock_path: 锁文件路径（父目录必须已存在）。
+
+    返回：
+        打开的文件句柄；取不到锁时返回 None。
+
+    异常：无（`FileExistsError` 是预期分支，转成 None）。
+
+    副作用：成功时在磁盘上创建锁文件并写入 PID 与时间。
+    """
+    try:
+        handle = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return None
+    locked_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+    os.write(handle, f"pid={os.getpid()} at={locked_at}\n".encode())
+    return os.fdopen(handle, "w", encoding="utf-8")
+
+
+def _read_lock_owner(lock_path: Path) -> str:
+    """读出锁文件里记录的持锁者信息。
+
+    功能：
+        取锁失败时向用户报「谁持锁、从什么时候起」，光说「锁被占用」没法排查。
+
+    参数：
+        lock_path: 锁文件路径。
+
+    返回：
+        锁内容（去尾换行）；读不出来时返回「内容不可读」。
+
+    异常：无（读失败按不可读处理——此时真正的结论已经定了，不该再抛）。
+
+    副作用：只读。
+    """
+    try:
+        return lock_path.read_text(encoding="utf-8").strip() or "内容为空"
+    except OSError:
+        return "内容不可读"
+
+
+def _stale_lock_note(lock_path: Path) -> str | None:
+    """判断当前锁是不是「陈锁」，是则给出一行提示，否则返回 None。
+
+    功能：
+        进程被强杀时 `O_EXCL` 建的锁文件会留下来，之后每次 `run` 都被挡在门外，
+        而持锁 PID 早已不存在。契约只写了「已存在则拒绝并报 PID/时间」，没写
+        陈锁怎么办；`:517` 给 UI 侧定的口径是「只提示、不删锁」，本函数照它办。
+
+        判定两条，命中任一即陈锁：
+        ① **PID 已不存在**（`OpenProcess` 拿不到句柄且错误码是无效参数）；
+        ② **该 PID 的进程创建时间晚于锁文件写入时间** —— PID 被系统复用了，
+           持锁的其实是另一个进程，用它当「还在跑」会永久挡住当日 `run`。
+
+        **不自动删锁**：两个进程同跑会互相覆盖进度文件，比停下来更坏。
+
+    参数：
+        lock_path: 锁文件路径。
+
+    返回：
+        陈锁提示文本（含锁路径与手动删除指引）；锁仍有效或信息不足时返回 None。
+
+    异常：无（判定失败一律按「不确定」处理，不误报陈锁）。
+
+    副作用：只读锁文件与系统进程表；不删文件、不发信号。
+    """
+    owner = _parse_lock_owner(lock_path)
+    if owner is None:
+        # 内容不成形（pid= / at= 都解析不出）：不敢断言是陈锁，维持原提示
+        return None
+    pid, locked_at = owner
+    if _pid_alive(pid):
+        created = _process_create_time(pid)
+        if created is None or created <= locked_at:
+            # 进程在且创建时间不晚于持锁时间 → 锁真的还有效
+            return None
+        reason = (
+            f"持锁 PID {pid} 对应的进程创建于 {created.isoformat(sep=' ')}，"
+            f"晚于锁文件记录的 {locked_at.isoformat(sep=' ')}，说明 PID 已被复用"
+        )
+    else:
+        reason = f"持锁 PID {pid} 已不存在"
+    return (
+        f"{reason}，属陈锁，可手动删除 {lock_path} 后重跑"
+        "（本程序不自动删锁：两个进程同跑会互相覆盖进度文件）"
+    )
+
+
+def _parse_lock_owner(lock_path: Path) -> tuple[int, datetime] | None:
+    """从锁文件内容解析出持锁 PID 与持锁时间。
+
+    功能：
+        锁文件由 `_acquire_lock` 写成一行 `pid=<PID> at=<YYYY-MM-DDTHH:MM:SS>`。
+        这里只认这个形态；任何一项解析不出就整体放弃（返回 None），
+        避免拿半个信息去误判陈锁。
+
+    参数：
+        lock_path: 锁文件路径。
+
+    返回：
+        `(pid, locked_at)`；解析失败返回 None。
+
+    异常：无（读失败、格式不符都按失败处理）。
+
+    副作用：只读锁文件。
+    """
+    try:
+        text = lock_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    pid: int | None = None
+    locked_at: datetime | None = None
+    for token in text.split():
+        key, _, value = token.partition("=")
+        if key == "pid" and value.isdigit():
+            pid = int(value)
+        elif key == "at" and value:
+            try:
+                locked_at = datetime.strptime(value, "%Y-%m-%dT%H:%M:%S")
+            except ValueError:
+                return None
+    if pid is None or locked_at is None:
+        return None
+    return pid, locked_at
+
+
+def _pid_alive(pid: int) -> bool:
+    """判断某个 PID 当前是否有活体进程。
+
+    功能：
+        Windows 上 `os.kill(pid, 0)` 不通用（等价于 `TerminateProcess`，会真杀
+        进程），故走 `ctypes` 调 `OpenProcess`。拿到句柄说明进程存在，立刻关闭句柄；
+        拿不到时看错误码——`ERROR_INVALID_PARAMETER`（87）表示 PID 不存在，
+        其余错误码（如权限不足 5）按「存在但不能操作」处理，不当成死亡。
+
+    参数：
+        pid: 待查 PID。
+
+    返回：
+        进程存在（含「存在但查不到详情」）为 True；确定不存在为 False。
+
+    异常：无（平台不支持时按「不确定」返回 True，宁可不动锁）。
+
+    副作用：打开并立即关闭一个进程句柄；不发信号、不终止进程。
+    """
+    if pid <= 0:
+        return False
+    if os.name != "nt":  # pragma: no cover - 本机恒 Windows，留作可移植兜底
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            return True
+        return True
+
+    process_query_limited_information = 0x1000
+    error_invalid_parameter = 87
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if handle:
+        kernel32.CloseHandle(handle)
+        return True
+    return ctypes.get_last_error() != error_invalid_parameter
+
+
+def _process_create_time(pid: int) -> datetime | None:
+    """取某个进程的创建时间（本地时区）。
+
+    功能：
+        用于识别 PID 复用：锁文件写的是「持锁那一刻」，若同号 PID 的进程创建时间
+        比锁文件还晚，说明原持锁进程早就死了、这个号被新进程占用。
+
+        走 `GetProcessTimes`：四个 FILETIME 值都是 100ns 单位、自 1601-01-01 UTC
+        起算，这里取第一个（创建时间）转成 UTC 再落本地时区，与 `time.strftime`
+        写进锁文件的时间可比。
+
+    参数：
+        pid: 待查 PID。
+
+    返回：
+        创建时间；拿不到句柄或调用失败时返回 None。
+
+    异常：无。
+
+    副作用：打开并关闭一个进程句柄。
+    """
+    if os.name != "nt":  # pragma: no cover - 本机恒 Windows
+        return None
+    process_query_limited_information = 0x1000
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if not handle:
+        return None
+    try:
+        # 四个 FILETIME 各是 8 字节：创建 / 退出 / 内核 / 用户
+        raw = (ctypes.c_uint64 * 4)()
+        if not kernel32.GetProcessTimes(
+            handle,
+            ctypes.byref(raw, 0),
+            ctypes.byref(raw, 8),
+            ctypes.byref(raw, 16),
+            ctypes.byref(raw, 24),
+        ):
+            return None
+        created_ticks = int(raw[0])
+    finally:
+        kernel32.CloseHandle(handle)
+    if created_ticks <= 0:
+        return None
+    # 1601-01-01 UTC 到 1970-01-01 UTC 相差 11644473600 秒（再乘 1e7 得 100ns 单位）
+    epoch_offset_sec = 11644473600
+    created_utc = datetime.fromtimestamp(
+        created_ticks / 10_000_000 - epoch_offset_sec, tz=UTC
+    )
+    return created_utc.astimezone().replace(tzinfo=None)
+
+
+__all__ = ["LOCK_FILE_NAME", "TRADER_IDS", "run_pipeline"]

@@ -16,6 +16,7 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
+
 from stockgroup.traders.base import TraderBase
 
 # (总资产元, 期望上限元)

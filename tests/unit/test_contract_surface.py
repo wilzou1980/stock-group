@@ -30,7 +30,11 @@ CONTRACT_MODULES: tuple[str, ...] = (
     "stockgroup.data.store",
     "stockgroup.data.contracts",
     "stockgroup.data.check",
-    "stockgroup.data.ingest",
+    # 2026-12-12 订正：原写 `stockgroup.data.ingest`，但那文件从未存在于任何提交
+    # （`git ls-tree HEAD stockgroup/data/ingest.py` 为空）；ingest 功能实际落在
+    # `store.ingest_since()` 与 `ingest_hub.py`。改列真实存在的 ingest_hub，
+    # 保持本条「契约面模块可导入」的验证力，不为错误清单补壳。
+    "stockgroup.data.ingest_hub",
     "stockgroup.account.models",
     "stockgroup.account.ledger",
     "stockgroup.account.ratchet",

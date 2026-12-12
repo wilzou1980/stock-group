@@ -1,0 +1,93 @@
+/* ============================================================================
+   stockgroup 看板 · 视图层兼容补丁
+   ----------------------------------------------------------------------------
+   背景与边界：
+     1. 用户 2026-12-11 拍板「只做电脑桌面 Web 端，不做移动/平板窄屏适配」，
+        app.css 已据此移除 <1024 的窄屏媒体查询（见设计方案 v3.1 §4.2）。
+        因此本文件**不写任何 max-width 媒体查询**，只处理桌面布局下的问题。
+     2. app.css 是 UI 设计师的交付物（docs/设计/prototypes/app.css），
+        按 C-01 我只读不改；成品页面多出来的排版需求放这里。
+     3. 颜色/字号/间距一律用 tokens.css 已有变量，不新造。
+
+   每条规则都对应一次实测，注释写清依据。
+   ========================================================================== */
+
+/* ---------------------------------------------------------------------------
+   1. 三列数据行
+   依据：app.css 的 .statusrow 基础是四列
+         `grid-template-columns: 180px 120px minmax(0,1fr) 96px`，
+         第四列是「耗时」。本页有两处只放三格的真数据表：
+           · 行情覆盖：kind / 行数 / 覆盖区间
+           · leftlong 分批：批 / 金额上限 / 约束
+         直接把三格塞进四列栅格，第三格会占 minmax(0,1fr)、第四列 96px 空悬，
+         列宽与内容对不上。用修饰类显式声明三列，不动设计稿的四列规则。
+   ------------------------------------------------------------------------- */
+.statusrow--coverage {
+  grid-template-columns: minmax(120px, 180px) 120px minmax(0, 1fr);
+}
+
+.statusrow--triple {
+  grid-template-columns: 180px 150px minmax(0, 1fr);
+}
+
+/* ---------------------------------------------------------------------------
+   2. 长串断行
+   依据：页面会显示文件路径与模块路径（data/outputs/20261211/run_progress.json、
+         stockgroup.pipeline.runner），这些无空格长串在窄容器里不换行。
+         只给这类容器开断行，表格数字列仍保持 nowrap。
+   ------------------------------------------------------------------------- */
+.page .num,
+.main .num,
+.runtime-note,
+.empty-state,
+.empty,
+.section__note,
+.pagefoot {
+  overflow-wrap: anywhere;
+}
+
+/* 金额与计数值不允许从中间折行 —— 折行后的金额比溢出更难读 */
+.statusrow__num,
+.account__v,
+table.data .is-num {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------------
+   3. 两端对齐的行允许折行
+   依据：.account__row 是 justify-content:space-between，
+         「— 缺持仓市值，不合并估算」这类说明会把行放宽；
+         .result-phase__head 同理（标题 + 状态徽标）。
+   ------------------------------------------------------------------------- */
+.account__row,
+.result-phase__head,
+.section__head,
+.rail__brand {
+  flex-wrap: wrap;
+}
+
+/* 折行后行间距不至于粘在一起 */
+.account__row,
+.result-phase__head {
+  row-gap: var(--space-1);
+}
+
+/* ---------------------------------------------------------------------------
+   4. .badge--idle（补 app.css 的缺口）
+   依据：原型 00-首页.html 第 40 / 66 / 96 行与第 393 行的 JS 都在用
+         class="badge badge--idle"，但 app.css 只定义到 badge--d / full / lite /
+         none / live / exit-* / pending / running / ok / fail / skip，**没有
+         badge--idle**。缺这条定义时徽标退化成透明底 + 继承色，与相邻的
+         badge--none（中性灰）视觉上分不开，读不出「还没开始」这个语义。
+   配色依据（不是我自创）：docs/设计/contrast_check.py:113 已把
+         「空闲徽标 idle → neutral-700 前景 / neutral-100 背景，4.5:1，12px 粗体」
+         列为必须通过的一行，实测 8.96:1。这里就按那一行落成 CSS。
+   与 badge--none 的区别：none 是「无数据/不适用」（更淡，neutral-600 前景），
+         idle 是「待启动」（更沉，neutral-700 前景 + 实线边），两者语义不同。
+   ------------------------------------------------------------------------- */
+.badge--idle {
+  background: var(--neutral-100);
+  color: var(--neutral-700);
+  border-color: var(--neutral-300);
+}

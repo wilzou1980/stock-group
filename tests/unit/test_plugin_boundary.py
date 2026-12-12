@@ -19,9 +19,9 @@ import re
 from pathlib import Path
 
 import pytest
-from stockgroup.traders.base import TraderBase
 
 from stockgroup.traders import leftlong, right, rightlong
+from stockgroup.traders.base import TraderBase
 
 # 插件允许定义的名字（除 Python 自动补齐的元属性）
 ALLOWED_PLUGIN_MEMBERS: frozenset[str] = frozenset({"scan_candidates", "should_exit"})

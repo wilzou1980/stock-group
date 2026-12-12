@@ -33,8 +33,14 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 # 运行期产物目录（库文件、outputs、tmp），不进 git；.gitignore 里写成 /data/ 只匹配根目录
 DATA_DIR: Path = PROJECT_ROOT / "data"
 
-# 缺省 SQLite 库文件路径
+# 缺省 SQLite 库文件路径（行情层库：bar / account / trade / holding / ratchet / stopcount / caliber）
 DB_PATH: Path = DATA_DIR / "stockgroup.db"
+
+# 派生层库文件路径（用户 2026-12-12 拍板「拆两个库，各判各的」）。
+# 行情层表与派生层表分层落库，避免 12-03 那类「两层混写导致缺哪一层无法定位」的事故重演，
+# 也让两个库各自的体积判据互不挤占：行情层实测 409 MB、派生层实测 320 MB，均 < 500 MB。
+# 全部表结构与行情层库一致（同一个 `init` 建 33 表），故派生层库也要先跑 `init`。
+HUB_DB_PATH: Path = DATA_DIR / "stockgroup_hub.db"
 
 # 每日产物根目录：data/outputs/<YYYYMMDD>/
 OUTPUTS_DIR: Path = DATA_DIR / "outputs"

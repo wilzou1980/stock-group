@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import sqlite3
@@ -39,15 +40,22 @@ from pathlib import Path
 from typing import Any
 
 from stockgroup import config
-from stockgroup.cli.parser import SUBCOMMAND_PURPOSE
 from stockgroup.cli.schema import (
     _current_schema_version,
     _display_path,
     _expected_table_columns,
     _verify_schema,
 )
-from stockgroup.data import csvio, db, fetch, store
+from stockgroup.data import check, csvio, db, fetch, ingest_hub, store
+from stockgroup.data.port_impl import HubDataPort
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
+from stockgroup.screener.tier import (
+    detail_columns,
+    rows_to_csv_lines,
+    screen,
+    self_check,
+    to_payload,
+)
 
 # 本机固定时区偏移，用于 `--json` 的 ISO 8601 时间戳（契约 D.4 要求带 `+08:00`）。
 # 不读系统时区、不用 `time.strftime("%z")`：后者在 Windows 下常返回空串，
@@ -313,31 +321,224 @@ def _db_size_mb(db_path: Path) -> float:
 
 
 def cmd_ingest_hub(args: argparse.Namespace) -> int:
-    """`ingest-hub`：批量灌入派生层历史（本批未实现）。
+    """`ingest-hub`：把 `data_hub/` 区间内的全部数据集灌进派生层 25 张表。
 
-    功能：占位，参数解析已就位。
+    功能：
+        转调 `data/ingest_hub.py::ingest_range`，把「怎么读、怎么转、怎么算缺口」
+        全留在那个模块，本函数只做三件事：区间合法性校验、库初始化校验、
+        拼两行标准输出并翻退出码。
+
+        输出两行（`contracts/cli-contracts.md:124-149` 命令 4）：
+        第一行按 `JUDGE_DATASETS` 的关键顺序列出 11 类数据集的入档份数；
+        第二行给出 11 类全齐的交易日数、4 张核心表全齐的交易日数、缺口条数。
+        所有数字都由 `HubIngestStat` 现算，本函数不写死任何锚点值。
+
     参数：
-        args: 含 `date_from`、`date_to`、`db` 的命名空间。
-    返回：退出码（本批不会正常返回）。
+        args: 含 `date_from`（date）、`date_to`（date）、`db`（str 或 None）的命名空间。
+
+    返回：
+        进程退出码：0 成功。
+
     异常：
-        `NotImplementedError`: 始终抛出。
-    副作用：无。
+        `UsageError`: `--from` 晚于 `--to`（参数写反，属用法错误，退出码 1）。
+        `DataMissingError`: 派生层根目录不存在、区间内一个交易日都没有，
+            或目标库尚未初始化（缺 `ingest_gap` 表），退出码 3。
+        `ContractError`: 某份 meta 的 `as_of` 与文件名不符，退出码 2。
+
+    副作用：
+        单事务写 24 张目标表与 `ingest_gap`；产生 `-wal`/`-shm` 旁文件；
+        向标准输出打印两行汇总。
     """
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["ingest-hub"])
+    if args.date_from > args.date_to:
+        # --from/--to 写反是常见手误，空区间会一路走到「找不到任何日期份」，
+        # 报成数据缺失（退 3）而不是用法错误（退 1），排查方向完全错
+        raise UsageError(
+            f"ingest-hub 的 --from {args.date_from.isoformat()} 晚于 "
+            f"--to {args.date_to.isoformat()}，请检查参数顺序"
+        )
+
+    source_root = config.DATA_HUB_DIR
+    if not source_root.is_dir():
+        raise DataMissingError(f"派生层源目录不存在：{source_root}")
+
+    db_path = Path(args.db) if args.db else config.DB_PATH
+    conn = db.connect(db_path)
+    started = time.monotonic()
+    try:
+        # ingest_gap 由迁移 014 建，不是 ingest-hub 建的：未初始化就直连会崩在
+        # "no such table: ingest_gap" 上，用户看到 traceback 且与用法错误同码
+        _require_hub_tables(conn, db_path)
+        stat = ingest_hub.ingest_range(conn, args.date_from, args.date_to)
+    finally:
+        conn.close()
+    elapsed = time.monotonic() - started
+
+    counts = " ".join(
+        f"{short}={stat.counts.get(short, 0)}" for short in ingest_hub.JUDGE_DATASETS
+    )
+    print(f"[ingest-hub] {counts}")
+    print(
+        f"[ingest-hub] days_all_tables={stat.days_all_tables} "
+        f"days_core_only={stat.days_core_only} gaps_written={stat.gaps_judged}"
+    )
+    print(
+        f"[ingest-hub] scanned={stat.files} ingested={stat.ingested} "
+        f"rows={sum(stat.rows.values())} gaps_total={stat.gaps_total} "
+        f"elapsed={elapsed:.2f}s db={_db_size_mb(db_path):.1f}MB",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def _require_hub_tables(conn: sqlite3.Connection, db_path: Path) -> None:
+    """确认目标库里已有派生层写入所需的表，缺表就按「数据缺失」退出。
+
+    功能：
+        派生层 25 张表与 `ingest_gap` 都由 `init` 的迁移脚本建，不是 `ingest-hub`
+        建的。未初始化就灌库会崩在 `no such table: universe` 上——那是 traceback，
+        且与用法错误共用退出码 1，脚本无法分辨。故在写入前先探一次表是否齐全，
+        缺表抛 `DataMissingError`（退出码 3，与「源目录缺失」同类语义）。
+
+        **不建表、不删库**：建表是 `init` 的职责，这里静默补建会让「init 漏跑」
+        这个真问题消失；删库更不行，那个文件可能还装着别的东西。
+
+    参数：
+        conn: 已连接的库连接。
+        db_path: 库文件路径，仅用于错误消息里指名是哪个库。
+
+    返回：无。
+
+    异常：
+        `DataMissingError`: 任一必需表不存在。
+
+    副作用：无，只读 `sqlite_master`。
+    """
+    tables = (
+        "universe",
+        "tradable_pool",
+        "snapshot",
+        "moneyflow",
+        "price_index",
+        "valuation",
+        "valuation_percentile",
+        "valuation_watchlist",
+        "financial_indicator",
+        "f10",
+        "f10_board",
+        "event_lhb",
+        "event_block",
+        "event_audit",
+        "event_bank",
+        "event_connect",
+        "policy",
+        "financial_statement_balance",
+        "financial_statement_balance_fin",
+        "financial_statement_cashflow",
+        "financial_statement_income",
+        "financial_derived",
+        "financial_working_capital",
+        "ingest_gap",
+    )
+    present = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    missing = [name for name in tables if name not in present]
+    if missing:
+        raise DataMissingError(
+            f"目标库尚未初始化（缺表 {missing}）：{db_path}；"
+            f"请先执行 python -m stockgroup init --db {db_path}"
+        )
 
 
 def cmd_check(args: argparse.Namespace) -> int:
-    """`check`：跑十项数据门禁（本批未实现）。
+    """`check`：跑十项数据门禁，输出单行摘要。
 
-    功能：占位，参数解析与日期校验已就位。
+    功能：
+        转调 `data/check.py::run_check`，本函数只做三件事：源目录存在性校验、
+        按 `--json` 选输出形态、把「FAIL≠0 或 mismatch≠0」翻成退出码 2。
+
+        判据只有 `FAIL == 0` 且 `mismatch == 0`（`cli-contracts.md` 命令 5「验收」）。
+        `gaps` 是当日事实、**不设上限、不参与判定**——把它当阈值会让「数据本来
+        就有缺口」的日子整轮报警，而缺口多少与数据对不对是两件事。
+
+        文本模式的输出与旧脚本 `check_daily.py` 逐行同构（ok / BAD / note 三段加
+        摘要行），这样「新实现 vs 旧脚本」的验收可以逐行 diff；`--json` 时按
+        契约 D.1 只往标准输出打一行 JSON，人读三段改写标准错误。
+
     参数：
-        args: 含 `as_of`、`db` 的命名空间。
-    返回：退出码（本批不会正常返回）。
+        args: 含 `as_of`（已归一化的 date）、`json_output`（bool）的命名空间。
+            `--db` 由通用选项提供，但 `check` 校验的是外部派生层而非库内数据，
+            故不读取它。
+
+    返回：
+        进程退出码：门禁通过 0；`FAIL≠0` 或 `mismatch≠0` 为 2。
+
     异常：
-        `NotImplementedError`: 始终抛出。
-    副作用：无。
+        `DataMissingError`: 派生层根目录不存在（退出码 3）——那是「数据没到」，
+            与「数据在但不对」的 2 必须可区分，否则流水线不知道该重跑抓数还是报警。
+
+    副作用：
+        只读派生层 CSV / meta / gaps；向标准输出（或标准错误）写文本。
     """
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["check"])
+    source_root = config.DATA_HUB_DIR
+    if not source_root.is_dir():
+        raise DataMissingError(f"派生层源目录不存在：{source_root}")
+
+    result = check.run_check(args.as_of)
+    exit_code = 0 if result.is_ok else 2
+
+    if args.json_output:
+        payload: dict[str, Any] = {
+            "ok": result.is_ok,
+            "exit_code": exit_code,
+            "as_of": result.as_of.isoformat(),
+            "rows": result.rows,
+            "mismatch": result.mismatch,
+            "gaps": result.gaps,
+            "fail": result.fail,
+            "details": [
+                {
+                    "kind": finding.kind,
+                    "dataset": finding.dataset,
+                    "code": finding.code,
+                    "field": finding.field,
+                    "expected": finding.expected,
+                    "actual": finding.actual,
+                    "missing_reason": finding.missing_reason,
+                    "message": finding.message,
+                }
+                for finding in result.details
+            ],
+        }
+        if not result.is_ok:
+            payload["code"] = "gate_failure"
+            payload["message"] = (
+                f"门禁未过：FAIL={result.fail} mismatch={result.mismatch}，"
+                f"判据要求两者都为 0"
+            )
+        # 契约 D.1：--json 时标准输出只有这一行，人读明细一律改写标准错误
+        for line in result.passed:
+            print(f"  ok   {line}", file=sys.stderr)
+        for line in result.failures:
+            print(f"  BAD  {line}", file=sys.stderr)
+        for line in result.notes:
+            print(f"  note {line}", file=sys.stderr)
+        print(json.dumps(payload, ensure_ascii=False))
+        return exit_code
+
+    # 文本模式：三段明细 + 摘要行全部写标准输出，与 check_daily.py:483-488 同构。
+    # 三段**必须各自无条件 print 一次**（即使该段为空也打一个空行）——旧脚本就是这么写的，
+    # 空段少打一个空行会让「新实现 vs 旧脚本」的逐行 diff 出现 1 行差异，
+    # 验收时无法用 diff 直接证明等价。这是格式对齐，不是多余空行。
+    print("\n".join(f"  ok   {line}" for line in result.passed))
+    print("\n".join(f"  BAD  {line}" for line in result.failures))
+    print("\n".join(f"  note {line}" for line in result.notes))
+    print()
+    print(result.summary_line())
+    return exit_code
 
 
 def cmd_trader(args: argparse.Namespace) -> int:
@@ -355,73 +556,292 @@ def cmd_trader(args: argparse.Namespace) -> int:
 
 
 def cmd_screen(args: argparse.Namespace) -> int:
-    """`screen`：股票筛选与十判据分档（本批未实现）。
+    """`screen`：股票筛选与十判据分档。
 
-    功能：占位，参数解析与日期校验已就位。
+    功能：
+        取数 → 调 `screener.tier.screen()` → 打印契约 §8.2 的五行走标准输出 →
+        写「全量明细 csv」与「screen json」两份产物 → 按自检结论给退出码。
+
+        严格分层：本函数**不含任何判据算式**，十判据与分档全在
+        `screener/fundamental.py` / `money_tech.py` / `tier.py` 里；这里只做
+        取数装配、落盘与输出（`cli-contracts.md` 命令 7 的「实现入口」一节）。
+
+        stdout 五行里 `sum` 后面的 `OK` / `MISMATCH` 是 `self_check()` 的返回
+        值决定的，**不是手写字面量**——契约 §8.2 明确要求它是程序自检的产物。
+
     参数：
-        args: 含 `as_of`、`db` 的命名空间。
-    返回：退出码（本批不会正常返回）。
+        args: 含 `as_of`（`date`，已由 `parse_date()` 归一化两种日期格式）、
+            `db`（可选库路径字符串）、`json_output`（是否 `--json`）、
+            `detail_csv`（可选副本路径，默认 None）。
+
+    返回：
+        进程退出码：自检全过为 `0`；任一条 S-1~S-11 不成立为 `2`
+        （契约附录 B：`2` 是「数据在但不对」的门禁失败码）。
+
     异常：
-        `NotImplementedError`: 始终抛出。
-    副作用：无。
+        `DataMissingError`: 库文件不存在、派生层根目录不存在（退出码 3）。
+        `GateFailure`: 库在但 `bar` 表缺、或 `rows` 只数与 `pool` 不等（退出码 2）。
+        `UsageError`: `--detail-csv` 指向只读区 `D:\\AI文档\\BOT`（退出码 1）。
+
+    副作用：
+        建 `data/outputs/<YYYYMMDD>/` 目录；写该目录下两份产物，给了
+        `--detail-csv` 时再写一份副本；向标准输出打印五行（`--json` 时改为
+        一行 JSON 加标准错误里的五行）；只读 `data_hub` 与行情库，不写它们。
     """
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["screen"])
+    db_path = Path(args.db) if args.db else config.DB_PATH
+    if not db_path.exists():
+        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+    if not config.DATA_HUB_DIR.is_dir():
+        raise DataMissingError(f"派生层源目录不存在：{config.DATA_HUB_DIR}")
+
+    # 产物目录按紧凑日期命名（契约：`data/outputs/<d>/`，<d> 为 YYYYMMDD）。
+    # 只读区红线在 mkdir 之前判——建出一半目录再报错会留下半成品
+    day_text = args.as_of.strftime(config.DATE_FORMAT_COMPACT)
+    out_dir = config.OUTPUTS_DIR / day_text
+    detail_path = Path(args.detail_csv) if args.detail_csv else None
+    _reject_readonly_out(out_dir)
+    if detail_path is not None:
+        _reject_readonly_out(detail_path.parent)
+
+    port: HubDataPort | None = None
+    try:
+        port = HubDataPort(db_path)
+        # S-13 要打印的两个池数：全池（含 ST 与退市整理）与 tradable==1 过滤后
+        pool_raw = len(port.pool(args.as_of.strftime(config.DATE_FORMAT_DASHED)))
+        # 全池为空说明当日池文件根本没到（`HubDataPort.pool()` 无当日份返回空列表），
+        # 属契约附录 B 的「数据缺失」而不是「数据在但不对」：必须退 3 让流水线去重跑
+        # 抓数。若放任它继续，四档全 0 会让 sum==pool==0 自检通过、退 0，
+        # 「没数据」被伪装成「筛完了」，下游报告会拿着 0 只票当成功结果
+        if pool_raw == 0:
+            raise DataMissingError(
+                f"派生层当日无标的池：{args.as_of.isoformat()}，请先补当日数据"
+            )
+        result = screen(args.as_of, port)
+    finally:
+        if port is not None:
+            port.close()
+
+    ok, problems = self_check(result)
+    # 五行里的判定字面量由自检结果给出，两行各自可独立是 OK/MISMATCH
+    main_ok = result.main.total == result.pool
+    east_ok = result.east.total == result.pool
+    main_tail = "OK" if main_ok else "MISMATCH"
+    east_tail = "OK" if east_ok else "MISMATCH"
+
+    # 明细行只算一次，两份副本共用（设计 §9.1：不重算）
+    csv_lines = rows_to_csv_lines(result)
+    csv_path = out_dir / f"全量明细_{day_text}.csv"
+    json_path = out_dir / f"screen_{day_text}.json"
+    _write_detail_csv(csv_path, csv_lines)
+    if detail_path is not None:
+        _write_detail_csv(detail_path, csv_lines)
+
+    # payload 先填 detail_csv 再落盘：--json 与 screen_<d>.json 同源（S-9）
+    payload: dict[str, Any] = to_payload(result)
+    payload["detail_csv"] = _display_path(detail_path) if detail_path is not None else None
+    _write_screen_json(json_path, payload)
+
+    # 装配 stdout 五行（契约 §8.2 的 S-1 具体形态，逐字对齐）
+    lines = [
+        f"[screen] as_of={result.as_of} pool={result.pool}",
+        (
+            f"[screen] main  : A={result.main.tier_a}  B={result.main.tier_b}  "
+            f"C={result.main.tier_c}  D={result.main.tier_d}  "
+            f"sum={result.main.total} {main_tail}"
+        ),
+        (
+            f"[screen] east  : A={result.east.tier_a}  B={result.east.tier_b}  "
+            f"C={result.east.tier_c}  D={result.east.tier_d}  "
+            f"sum={result.east.total} {east_tail}"
+        ),
+        (
+            f"[screen] m1_mode: full={result.m1_mode_full} lite={result.m1_mode_lite} "
+            f"none={result.m1_mode_none}  "
+            f"(suspended={result.m1_mode_none_suspended} / "
+            f"no_source={result.m1_mode_none_no_source})"
+        ),
+        f"[screen] board_other: {result.board_other}",
+    ]
+    # S-13 的两个池数：全池与可交易池必须不等，等式成立即说明过滤没生效
+    pool_line = (
+        f"[screen] pool_raw={pool_raw} (tradable={result.pool}) "
+        f"{'OK' if pool_raw != result.pool else 'MISMATCH'}"
+    )
+
+    exit_code = 0 if ok else 2
+    if args.json_output:
+        # 契约 D.1：--json 时标准输出只有一行，人读明细一律改写标准错误
+        for line in lines:
+            print(line, file=sys.stderr)
+        print(pool_line, file=sys.stderr)
+        for problem in problems:
+            print(f"  BAD  {problem}", file=sys.stderr)
+        payload["ok"] = ok
+        payload["exit_code"] = exit_code
+        if not ok:
+            payload["code"] = "gate_failure"
+            payload["message"] = f"筛选自检未过：{len(problems)} 条不成立，判据要求全过"
+            payload["details"] = problems
+        print(json.dumps(payload, ensure_ascii=False))
+        return exit_code
+
+    for line in lines:
+        print(line)
+    print(pool_line)
+    for problem in problems:
+        print(f"  BAD  {problem}")
+    return exit_code
+
+
+def _write_detail_csv(path: Path, lines: list[list[str]]) -> None:
+    """把逐只明细写成 UTF-8 无 BOM 的 CSV。
+
+    功能：
+        契约 §九 要求 `全量明细_<d>.csv` 恒写、`--detail-csv` 是它的副本。
+        编码取 `utf-8`（**不是 `utf-8-sig`**）：对外交付口径是「无 BOM」，
+        而读取侧 `csvio.read_csv()` 用 `utf-8-sig` 读，两种都能读 BOM 文件、
+        但写 BOM 会让下游按字节比 md5 时对不上。
+
+        换行用 `newline=''` + csv 默认 `\\r\\n`：这**不是**仓库源码那类「整篇
+        CRLF」问题——CSV 是数据产物、不进 git，RFC 4180 就要求 CRLF。
+
+    参数：
+        path: 目标 CSV 路径；父目录由本函数创建。
+        lines: `rows_to_csv_lines()` 的结果，不含表头，每行一个字符串列表。
+
+    返回：无。
+
+    异常：
+        `OSError`: 目录建不出来或文件写不进（磁盘满、权限不足）。
+
+    副作用：
+        建父目录；覆盖写该文件。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(detail_columns())
+        writer.writerows(lines)
+
+
+def _write_screen_json(path: Path, payload: dict[str, Any]) -> None:
+    """把筛选摘要写成 `screen_<d>.json`。
+
+    功能：
+        `sort_keys=True` 是 S-8「连跑两次逐字段一致」的前提——键序不稳定会让
+        两次产物的字节不同，幂等比对就失效。`ensure_ascii=False` 让中文板块名
+        直接可读（`沪主板` 而非 `\\u6caa...`）。
+
+    参数：
+        path: 目标 JSON 路径；父目录由本函数创建。
+        payload: `to_payload()` 的返回值（`detail_csv` 已由调用方填好）。
+
+    返回：无。
+
+    异常：
+        `OSError`: 目录建不出来或文件写不进。
+
+    副作用：
+        建父目录；覆盖写该文件。
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+    path.write_text(text + "\n", encoding="utf-8", newline="\n")
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    """`report`：生成四份产物（本批未实现）。
+    """`report`：生成四份产物并做三项自检。
 
-    功能：占位，参数解析与日期校验已就位。
+    功能：转调 `cli/report_run.py::run_report`；函数体不放本文件，只因本文件已超
+        `plan.md` Q-23 的单文件 600 行上限（`commands.py` 1159 行，报告逻辑另有
+        525 + 263 + 194 行，拆成 `report_run` / `report_io` / `report_mail` 三篇）。
     参数：
-        args: 含 `as_of`、`send_mail`、`db` 的命名空间。
-    返回：退出码（本批不会正常返回）。
+        args: 含 `as_of`（date）、`send_mail`（bool）、`db`、`json_output`。
+    返回：进程退出码，0 全过；三项自检或发信任一不过为 2。
     异常：
-        `NotImplementedError`: 始终抛出。
-    副作用：无。
+        `DataMissingError`: 库、筛选摘要、全量明细不在（`cli.main()` 翻成 3）。
+        `GateFailure`: 缺表、账户行缺失、四等式不平、微信版出现禁写内容（翻成 2）。
+    副作用：写 `data/outputs/<YYYYMMDD>/` 下四份产物与两个 `_最新` 镜像。
     """
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["report"])
+    from stockgroup.cli.report_run import run_report
+    return run_report(args)
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    """`run`：一条命令跑完整个流水线（本批未实现）。
+    """`run`：一条命令跑完整个流水线。
 
-    功能：占位，参数解析与日期校验已就位。
+    功能：
+        转调 `pipeline/runner.py::run_pipeline`。七个阶段的编排、进度文件、
+        `.lock` 取锁与 skip flag 全部在那篇里；函数体不放本文件，因为本文件
+        行数已远超 `docs/规范/代码编写规范_20261204.md:495` 给 Python 单文件的
+        600 行建议值（该值为软指标，超限须在回执写明行数与理由）。
+
+        阶段业务**不在这里重写**：`run_pipeline` 转调本模块已有的 `cmd_collect` /
+        `cmd_check` / `cmd_screen` / `cmd_report`（以 `--json` 形态取机器可读结果），
+        交易员决策转调 `cli/trader_run.py`，全轮校验转调 `pipeline/gates.py`。
+        这样「`run` 与逐条命令跑出来一致」是结构上只有一份实现。
+
     参数：
-        args: 含 `as_of`、`send_mail`、`force`、`db` 的命名空间。
-    返回：退出码（本批不会正常返回）。
+        args: 含 `as_of`（date）、`send_mail`（bool）、`force`（bool）、`db`、
+            `json_output`（bool）。
+
+    返回：
+        进程退出码：0 全过；1 当日已完成且未给 `--force`；2 取锁失败、阶段门禁失败
+        或要求发信而未实发；3 数据缺失（派生层未就绪、库没建）。
+
     异常：
-        `NotImplementedError`: 始终抛出。
-    副作用：无。
+        `DataMissingError`: 库文件不存在或派生层当日份缺失（`cli.main()` 翻成 3）。
+        `GateFailure`: 门禁失败（`cli.main()` 翻成 2）。阶段内的失败由
+            `run_pipeline` 就地转成 `FAILED.json` 与退出码，不再向此处抛。
+
+    副作用：建 `data/outputs/<YYYYMMDD>/`；写进度文件、`FAILED.json`、`bar` 表、
+        四份产物与两个镜像、skip flag；`--send-mail` 时连 SMTP。
     """
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["run"])
+    from stockgroup.pipeline.runner import run_pipeline
+
+    return run_pipeline(args)
 
 
 def cmd_caliber_diff(args: argparse.Namespace) -> int:
-    """`caliber-diff`：比对两个交易日的口径（本批未实现）。
+    """`caliber-diff`：逐项比对两个交易日的口径并判定可比性。
 
-    功能：占位，参数解析与日期校验已就位。
+    功能：转调 `cli/caliber_diff.py::run_caliber_diff`。五类归类、分区自检、
+        产物读取与本命令的输出全部在那篇里；函数体不放本文件，因为本文件行数
+        已远超 `docs/规范/代码编写规范_20261204.md:495` 给 Python 单文件的
+        600 行建议值（该值为软指标，超限须在回执写明行数与理由）。
     参数：
-        args: 含 `date_left`、`date_right`、`db` 的命名空间。
-    返回：退出码（本批不会正常返回）。
+        args: 含 `date_left`（date）、`date_right`（date）、`db`、`json_output`。
+    返回：进程退出码，0 口径一致；2 不可比或自检不成立；3 数据缺失。
     异常：
-        `NotImplementedError`: 始终抛出。
-    副作用：无。
+        `DataMissingError`: 库、`caliber` 表或当日产物不在（`cli.main()` 翻成 3）。
+        `GateFailure`: 归类自检不成立、产物结构不符（翻成 2）。
+    副作用：只读库与 `data/outputs/` 产物，打印结果；不写任何表。
     """
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["caliber-diff"])
+    from stockgroup.cli.caliber_diff import run_caliber_diff
+    return run_caliber_diff(args)
 
 
 def cmd_bench(args: argparse.Namespace) -> int:
-    """`bench`：性能基准与数据水位（本批未实现）。
+    """`bench`：性能与迁移边界自证，八项判据逐项现算再判线。
 
-    功能：占位，参数解析已就位。
+    功能：转调 `cli/bench.py::run_bench`。八条判据（B-1 库体积 / B-2 灌库耗时 /
+        B-3 日期范围 / B-4 稀疏段 / B-5 同码 kind 校验 / B-6 最新日行数 /
+        B-7 查询耗时 / B-8 分位表天数）全部从目标库现算，实现里不含任何具体
+        日期、行数与码数常量；`SKIP` 是与 `FAIL` 并列的独立态，B-8 在未跑
+        007+ 迁移的库上如实记 `SKIP` 而不判 `FAIL`。函数体不放本文件，因为
+        本文件行数已远超 `docs/规范/代码编写规范_20261204.md:495` 给 Python
+        单文件的 600 行建议值（该值为软指标，超限须在回执写明理由）。
     参数：
-        args: 含 `db` 的命名空间。
-    返回：退出码（本批不会正常返回）。
+        args: 含 `db`（可选库路径）、`json_output`（是否 `--json`）、
+            `with_ingest`（是否在临时库真测灌库耗时）。
+    返回：进程退出码，0 全部 PASS 或 SKIP；2 任一 FAIL；3 库或 `bar` 表缺失。
     异常：
-        `NotImplementedError`: 始终抛出。
-    副作用：无。
+        `DataMissingError`: 库文件或 `bar` 表不在（`cli.main()` 翻成 3）。
+    副作用：只读目标库；仅 `--with-ingest` 时在 `tmp/` 下建临时库并跑完删除。
     """
-    raise NotImplementedError(SUBCOMMAND_PURPOSE["bench"])
+    from stockgroup.cli.bench import run_bench
+
+    return run_bench(args)
 
 
 def cmd_collect(args: argparse.Namespace) -> int:

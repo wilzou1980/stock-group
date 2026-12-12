@@ -1,9 +1,14 @@
-"""金额换算模块：元 ↔ 整数分的唯一换算层。
+"""金额换算模块：元/万元/亿元 ↔ 整数分的唯一换算层。
 
 功能：
-    只负责元与整数分之间的换算，不做任何业务判定；不处理比率类字段（如 PE、PB、
+    只负责金额与整数分之间的换算，不做任何业务判定；不处理比率类字段（如 PE、PB、
     换手率），那些字段保留原始 REAL 精度，详见 data-model.md §5.1「精度分界」一节。
     全仓库禁止出现第二处 `int(x * 100)` 之类的换算，一律经本模块。
+
+    三个入口对应 data-model.md §2.9.11 的三档源单位：
+    ①`yuan_to_cents()` —— 元 ×100（财务报表、derived、working_capital、事件价）
+    ②`wan_to_cents()` —— 万元 ×1e6（snapshot.amount、moneyflow 全列、lhb、block.amount）
+    ③`yi_to_cents()` —— 亿元 ×1e10（snapshot 市值两列、indicators 全金额列）
 
 为什么不能直接用 float 乘：
     `int(2.675 * 100)` 得 267 而非 268，`int(1.005 * 100)` 得 100 而非 101——
@@ -15,7 +20,7 @@
 异常：无（模块级只定义常量与函数）。
 副作用：无。
 
-依据：data-model.md §5.1 第 449~505 行；规范 v1.1 §1.6 与 §3.2-11。
+依据：data-model.md §5.1 第 449~505 行、§2.9.11 单位换算表；规范 v1.1 §1.6 与 §3.2-11。
 """
 
 from __future__ import annotations
@@ -30,6 +35,17 @@ _ONE_CENT: Decimal = Decimal(1)
 
 # 元的两位小数表示，用于反向换算的 quantize 模板
 _YUAN_TWO_DP: Decimal = Decimal("0.01")
+
+# 一整分的表示，用于把放大后的金额量化成整数分
+_ONE_CENT_UNIT: Decimal = Decimal(1)
+
+# 一万元的分数表示：1 万元 = 10,000 元 = 1,000,000 分。
+# 用于 snapshot.amount、moneyflow 的全部资金列、event_lhb 四列、event_block.amount
+CENTS_PER_WAN: int = 1_000_000
+
+# 一亿元的分数表示：1 亿元 = 100,000,000 元 = 10,000,000,000 分。
+# 用于 snapshot.float_mv/total_mv 与 financial_indicator 的全部金额列
+CENTS_PER_YI: int = 10_000_000_000
 
 
 def yuan_to_cents(value: str | float | Decimal) -> int:
@@ -91,3 +107,85 @@ def cents_to_yuan(amount_cents: int) -> Decimal:
     if not isinstance(amount_cents, int):
         raise TypeError(f"分金额必须是 int，收到 {type(amount_cents).__name__}")
     return (Decimal(amount_cents) / CENTS_PER_YUAN).quantize(_YUAN_TWO_DP)
+
+
+def _scaled_to_cents(value: str | float | Decimal, factor: int, unit_label: str) -> int:
+    """把以某单位为计价的金额换算为整数分的内部实现。
+
+    功能：
+        `wan_to_cents()` 与 `yi_to_cents()` 的唯一实现，两者只有乘数不同。
+        换算走 `Decimal(str(value))` 再乘 `factor`，最后按 `ROUND_HALF_UP`
+        量化到整数分——与 `yuan_to_cents()` 同一条路径，避免出现两套舍入口径。
+
+        为什么先把源值转成 `Decimal(str(value))`：`snapshot.amount` 这类源值
+        带 1~2 位小数（如 `'12345.67'`），先转字符串再进 `Decimal` 才能保住
+        十进制原值；直接 `Decimal(float)` 会把二进制误差一并带进来。
+
+    参数：
+        value: 以 `unit_label` 为单位的源金额，可为 CSV 原始字符串、float 或 Decimal。
+        factor: 该单位的一单位等于多少分（万元 `1_000_000`、亿元 `10_000_000_000`）。
+        unit_label: 单位中文名，仅用于拼接异常消息（如 `'万元'`）。
+
+    返回：
+        整数分；负值（资金净流出）返回负整数分，符号保留。
+
+    异常：
+        ValueError: 入参无法解析为十进制数时抛出（空串、`None`、`'abc'` 均属此类）。
+        ArithmeticError: 入参是 NaN / Infinity 等无法量化为有限整数时抛出。
+
+    副作用：无（纯函数）。
+    """
+    try:
+        amount = Decimal(str(value))
+    except InvalidOperation as err:
+        raise ValueError(f"{unit_label}金额无法解析为数字：{value!r}") from err
+    if not amount.is_finite():
+        raise ArithmeticError(f"{unit_label}金额必须是有限数，收到 {value!r}")
+    return int((amount * factor).quantize(_ONE_CENT_UNIT, rounding=ROUND_HALF_UP))
+
+
+def wan_to_cents(value: str | float | Decimal) -> int:
+    """把以万元为单位的金额换算为整数分。
+
+    功能：
+        1 万元 = 10,000 元 = 1,000,000 分，故乘 `CENTS_PER_WAN`。
+        适用于 `snapshot.amount`、`moneyflow` 的全部资金列、`event_lhb` 的四个
+        金额列、`event_block.amount`（依据 data-model.md §2.9.11 的单位表）。
+
+    参数：
+        value: 万元金额，可为 CSV 原始字符串、float 或 Decimal。
+
+    返回：
+        整数分；负的净流出返回负数。
+
+    异常：
+        ValueError: 入参无法解析为十进制数时抛出。
+        ArithmeticError: 入参非有限数时抛出。
+
+    副作用：无（纯函数）。
+    """
+    return _scaled_to_cents(value, CENTS_PER_WAN, "万元")
+
+
+def yi_to_cents(value: str | float | Decimal) -> int:
+    """把以亿元为单位的金额换算为整数分。
+
+    功能：
+        1 亿元 = 100,000,000 元 = 10,000,000,000 分，故乘 `CENTS_PER_YI`。
+        适用于 `snapshot.float_mv` / `total_mv` 与 `financial_indicator` 的全部
+        金额列（依据 data-model.md §2.9.11 的单位表）。实测最大 `total_mv`
+        3.179e15 分，仍在 SQLite INT64 上限 9.223e18 之内。
+
+    参数：
+        value: 亿元金额，可为 CSV 原始字符串、float 或 Decimal。
+
+    返回：
+        整数分；负值返回负数。
+
+    异常：
+        ValueError: 入参无法解析为十进制数时抛出。
+        ArithmeticError: 入参非有限数时抛出。
+
+    副作用：无（纯函数）。
+    """
+    return _scaled_to_cents(value, CENTS_PER_YI, "亿元")

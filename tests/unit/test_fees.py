@@ -17,9 +17,9 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
-from stockgroup.traders.base import TraderBase
 
 from stockgroup import config
+from stockgroup.traders.base import TraderBase
 
 
 def _to_cents(value: object) -> int:

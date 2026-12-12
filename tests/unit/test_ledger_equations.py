@@ -15,6 +15,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
+
 from stockgroup.errors import GateFailure
 from stockgroup.traders.base import TraderBase
 

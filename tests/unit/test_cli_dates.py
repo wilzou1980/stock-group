@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
+
 from stockgroup.cli import parse_date
 from stockgroup.errors import UsageError
 

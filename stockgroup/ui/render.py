@@ -1,0 +1,903 @@
+"""页面渲染：把只读快照渲染成三页 HTML（服务端拼接，无模板引擎）。
+
+功能：提供 render_page(snapshot, route) 与 render_run_status(...)，
+      输出整页 HTML 与 /api 的 JSON 文本。
+参数：见各函数。
+返回：见各函数（均为 str）。
+异常：render_page 对未知 route 抛 KeyError。
+副作用：无（纯函数，不读盘、不写盘）。
+
+设计约束：
+  · 样式全部走 /static 下的既有设计资产（tokens.css / prototypes/app.css），
+    页内不内联任何十六进制颜色，满足需求 C-03。
+  · 所有数字来自 snapshot，拿不到就渲染空态；本模块不出现任何写死的业务数值。
+  · 三个页面的骨架照抄原型 v3.0 的 `.app > .rail + .main` 布局与区块编号。
+
+依据：`docs/设计/UI设计方案_20261205.md`；
+      `docs/设计/prototypes/00-首页.html` / `01-交易情况.html` / `02-异常与待办.html`。
+"""
+
+from __future__ import annotations
+
+import html
+import json
+from collections.abc import Sequence
+from typing import Any
+
+# 导航三项：顺序与原型一致，第四项「各 Bot 工作情况页」用户尚未要求落地，故只放三项
+NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
+    ("01", "/", "首页"),
+    ("02", "/trading", "交易情况"),
+    ("03", "/issues", "异常与待办"),
+)
+
+
+def esc(value: Any) -> str:
+    """HTML 转义，所有插入页面的外部文本都过这一层。
+
+    功能：把任意值转成转义后的字符串；None 显式渲染成空态占位「—」。
+    参数：
+        value: 任意要上页面的值。
+    返回：
+        转义后的 str；None 返回破折号占位符。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    if value is None:
+        return "—"
+    return html.escape(str(value), quote=True)
+
+
+def money(cents: int | None) -> str:
+    """整数分换算成带千分位的两位小数元金额。
+
+    功能：全程整数运算，不经 float，避免金额显示出现 199999.99 这类误差。
+    参数：
+        cents: 整数分金额，None 表示无数据。
+    返回：
+        形如 "200,000.00" 的字符串；None 返回「—」。
+    异常：
+        TypeError: 入参既非 int 也非 None 时抛出。
+    副作用：无（纯函数）。
+    """
+    if cents is None:
+        return "—"
+    if not isinstance(cents, int):
+        raise TypeError(f"分金额必须是 int，收到 {type(cents).__name__}")
+    sign = "-" if cents < 0 else ""
+    whole, frac = divmod(abs(cents), 100)
+    return f"{sign}{whole:,}.{frac:02d}"
+
+
+def _thousands(n: int | None) -> str:
+    """整数加千分位。
+
+    功能：只数、行数等大整数显示用。
+    参数：
+        n: 整数，None 表示无数据。
+    返回：
+        形如 "2,907,003" 的字符串；None 返回「—」。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return "—" if n is None else f"{n:,}"
+
+
+def _badge(kind: str, text: str) -> str:
+    """渲染一枚徽标。
+
+    功能：统一徽标结构，kind 对应 app.css 里的 .badge--<kind>。
+    参数：
+        kind: 徽标语义，如 "full"/"lite"/"none"/"live"/"fail"。
+        text: 徽标文字（会转义）。
+    返回：
+        徽标 HTML 片段。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return f'<span class="badge badge--{kind}">{esc(text)}</span>'
+
+
+def _empty(strong: str, body: str) -> str:
+    """渲染轻量空态块（.empty）。
+
+    功能：用于「此处本应有数据、但确实没有」的位置，带粗体结论与一行说明。
+    参数：
+        strong: 粗体结论短语。
+        body: 说明文字（允许已含 HTML 片段，调用方需自行转义外部值）。
+    返回：
+        .empty 块 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return (
+        '<div class="empty">'
+        f"<strong>{esc(strong)}</strong>\n{body}"
+        "</div>"
+    )
+
+
+def _empty_state(title: str, body: str, sql: str) -> str:
+    """渲染完整空态块（.empty-state）。
+
+    功能：用于区块级「数据未接入」占位，含标题、说明与可复现的取数条件。
+    参数：
+        title: 空态标题。
+        body: 说明文字。
+        sql: 说明「本该查什么却查到空」的一行条件，作可追溯证据。
+    返回：
+        .empty-state 块 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return (
+        '<div class="empty-state">'
+        f'<div class="empty-state__title">{esc(title)}</div>'
+        f'<p class="empty-state__body">{body}</p>'
+        f'<p class="empty-state__sql">{esc(sql)}</p>'
+        "</div>"
+    )
+
+
+def _section_head(num: str, title: str, note: str) -> str:
+    """渲染区块标题行。
+
+    功能：统一「编号 + 标题 + 右侧说明」三段结构。
+    参数：
+        num: 区块编号，如 "01"。
+        title: 区块标题。
+        note: 右侧一行说明。
+    返回：
+        区块标题 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return (
+        '<div class="section__head">'
+        f'<h2 class="section__title"><span class="section__num">{esc(num)}</span>{esc(title)}</h2>'
+        f'<span class="section__note">{esc(note)}</span>'
+        "</div>"
+    )
+
+
+def _rail(current: str) -> str:
+    """渲染左侧导航。
+
+    功能：三项导航，当前页恰好一个 aria-current="page"。
+    参数：
+        current: 当前路由，如 "/"、"/trading"、"/issues"。
+    返回：
+        nav.rail 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    links = []
+    for idx, href, label in NAV_ITEMS:
+        aria = ' aria-current="page"' if href == current else ""
+        links.append(
+            f'<a class="rail__link" href="{esc(href)}"{aria}>'
+            f'<span class="rail__idx">{esc(idx)}</span>{esc(label)}</a>'
+        )
+    return (
+        '<nav class="rail" aria-label="主导航">'
+        '<div class="rail__brand">'
+        '<span class="rail__mark">stockgroup</span>'
+        '<span class="rail__sub">A 股程序化流水线</span>'
+        "</div>"
+        f'<div class="rail__nav">{"".join(links)}</div>'
+        '<div class="rail__foot">本机看板 · 只读<br>127.0.0.1</div>'
+        "</nav>"
+    )
+
+
+def _shell(route: str, title: str, topbar_meta: str, body: str) -> str:
+    """套上整页骨架（跳过链接 + 导航 + 顶栏 + 正文）。
+
+    功能：三页共用的外层结构，保证无障碍入口与导航一致。
+    参数：
+        route: 当前路由，供导航高亮。
+        title: 页面标题（同时用于 <title> 与顶栏）。
+        topbar_meta: 顶栏右侧徽标区 HTML。
+        body: 正文 HTML。
+    返回：
+        整页 HTML 字符串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return (
+        "<!doctype html>\n"
+        '<html lang="zh-CN">\n<head>\n<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        f"<title>{esc(title)} · stockgroup</title>\n"
+        '<link rel="stylesheet" href="/static/tokens.css">\n'
+        '<link rel="stylesheet" href="/static/prototypes/app.css">\n'
+        '<link rel="stylesheet" href="/static/page-fixes.css">\n'
+        "</head>\n<body>\n"
+        '<a class="skip-link" href="#main">跳到主要内容</a>\n'
+        '<div class="app">\n'
+        f"{_rail(route)}\n"
+        '<div class="main">\n'
+        '<header class="topbar">'
+        f'<span class="topbar__title">{esc(title)}</span>'
+        f'<div class="topbar__meta">{topbar_meta}</div>'
+        "</header>\n"
+        '<main class="page" id="main">\n'
+        f"{body}\n"
+        "</main>\n</div>\n</div>\n</body>\n</html>\n"
+    )
+
+
+def _lag_notice(snap: dict[str, Any], meta: dict[str, Any]) -> str:
+    """渲染「采集层最新日」与「库中数据日」不一致的提示。
+
+    功能：两者同日时返回空串；不同日时给出提示，写明两边各自是哪天、
+          差几天、以及为什么看板仍以库中数据日为准。
+          依据：2026-12-11 实测 meta.last_day=2026-12-11，而 bar 表最新
+          交易日只有 2026-12-09（差 2 天）——采集层已交付 12-11 的行情快照，
+          尚未灌进库。这不是错误，是两层交付节奏不同，必须让人看见，不能藏。
+    参数：
+        snap: collect_snapshot() 的快照字典。
+        meta: trade_data/meta.json 解析后的字典。
+    返回：
+        notice HTML 或空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    last_day = meta.get("last_day")
+    if not isinstance(last_day, str) or not last_day:
+        return ""
+    if snap["as_of_source"] != "bar" or last_day == snap["as_of"]:
+        return ""
+    return (
+        '<div class="notice notice--warn" role="status">'
+        '<span class="notice__tag">日期不一致</span>'
+        "<span>采集层 <span class=\"num\">meta.last_day</span> 已是 "
+        f'<span class="num">{esc(last_day)}</span>，而库中 <span class="num">bar</span> '
+        f'最新交易日是 <span class="num">{esc(snap["as_of"])}</span>，'
+        "两者不同步。本看板所有行情数字一律以库中数据日为准，"
+        "不拿采集层日期顶替，也不做跨日拼接。</span></div>"
+    )
+
+
+def _footline(items: Sequence[str]) -> str:
+    """渲染页脚两段说明。
+
+    功能：把「数据来源」与「口径依据」分行呈现。
+    参数：
+        items: 一到两段说明文字（可含已转义 HTML）。
+    返回：
+        footer.pagefoot HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    spans = "".join(f"<span>{t}</span>" for t in items)
+    return f'<footer class="pagefoot">{spans}</footer>'
+
+
+def _as_of_note(snap: dict[str, Any]) -> str:
+    """渲染「数据日从哪来」的口径说明，供页脚使用。
+
+    功能：把数据日的来源如实写出来。用户 2026-12-12 拍板看板默认显示 12-09，
+          即 bar 最新交易日；因此数据日不再是服务器时钟，必须让人看得出它哪天到哪天。
+          读不到 bar 时说明回退到服务器当日的原因，不静默换成今天。
+    参数：
+        snap: collect_snapshot() 的快照字典。
+    返回：
+        页脚第二段文字（已转义）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    if snap["as_of_source"] == "bar":
+        return (
+            f'数据日 <span class="num">{esc(snap["as_of"])}</span>'
+            '＝ <span class="num">bar</span> 表最新交易日（个股日 K，非服务器当日）。'
+            '所有数字可追溯到 SQLite 或磁盘产物；拿不到即空态。'
+        )
+    return (
+        f'数据日 <span class="num">{esc(snap["as_of"])}</span> 为回退值：'
+        f'{esc(snap["as_of_error"] or "读不到 bar 最新交易日")}。'
+        "所有数字可追溯到 SQLite 或磁盘产物；拿不到即空态。"
+    )
+
+
+# ============ 首页 ============
+
+
+def _page_index(snap: dict[str, Any]) -> str:
+    """渲染首页（启动复盘 + 运营实况）。
+
+    功能：主操作区按后端状态如实呈现；后端未实现时按钮禁用并写明原因。
+          其余区块只呈现能从库里/磁盘读到的真实事实。
+    参数：
+        snap: collect_snapshot() 的快照字典。
+    返回：
+        首页正文 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    prog = snap["progress"]
+    state = prog["state"]
+    row_counts = snap["row_counts"]
+    counts = row_counts["counts"] if row_counts["ok"] else {}
+
+    # 交易四表是否全空：决定「数据未接入」结论，不靠猜
+    trade_empty = row_counts["ok"] and all(
+        counts.get(t, 0) == 0 for t in ("trade", "holding", "ratchet", "stopcount")
+    )
+
+    # 运行状态徽标：直接映射进度文件，不推断。
+    # 「未运行」用 idle（待启动），不是 none（无数据/不适用）——两者语义不同，
+    # idle 定义补在 stockgroup/ui/static/page-fixes.css（app.css 原本缺这一类）。
+    badge_map = {
+        "NOT_STARTED": ("idle", "未运行"),
+        "RUNNING": ("live", "运行中"),
+        "SUCCESS": ("full", "已完成"),
+        "FAILED": ("fail", "已失败"),
+        "STALLED": ("lite", "疑似中断"),
+        "MALFORMED": ("fail", "进度文件异常"),
+    }
+    kind, label = badge_map.get(state, ("none", state))
+
+    # 启动按钮：后端未实现（cmd_run 仍 NotImplementedError）时禁用它，
+    # 且把原因写在旁边——不允许出现「点了没反应」的假可点
+    disabled_reason = (
+        "后端未实现：<span class=\"num\">stockgroup.pipeline.runner</span> 的 cmd_run "
+        "仍是 NotImplementedError，进度文件不会产生。按钮保持禁用，不会伪造运行。"
+    )
+
+    hero = (
+        '<section class="run-hero" aria-labelledby="run-title">'
+        '<div class="run-hero__text">'
+        '<h2 class="run-hero__title" id="run-title">启动今日复盘</h2>'
+        '<p class="run-hero__dek">'
+        "一次跑完整条流水线：采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件。"
+        "运行中按钮禁用，同一时刻只允许一个复盘。"
+        "</p>"
+        '<p class="runtime-note">'
+        f'{_badge(kind, label)}'
+        f"<span>{disabled_reason}</span>"
+        "</p>"
+        "</div>"
+        '<button type="button" class="btn btn--primary btn--launch" disabled '
+        'aria-describedby="runDisableNote">启动复盘</button>'
+        "</section>"
+    )
+
+    # 进度区块：如实反映「未运行就是未运行」
+    if state == "NOT_STARTED":
+        progress_block = _empty(
+            "复盘尚未运行",
+            f"跑批日进度文件 <span class=\"num\">data/outputs/{esc(snap['run_date_compact'])}/"
+            "run_progress.json</span> 不存在。<br>"
+            "按契约，文件不存在即「未运行」，不显示为失败，也不凭数据库猜测进度。",
+        )
+    else:
+        progress_block = _render_progress_detail(prog)
+
+    # 数据实况：只写能追溯的事实
+    facts: list[str] = []
+    if snap["bar"]["ok"]:
+        for kind_name, info in snap["bar"]["kinds"].items():
+            facts.append(
+                f'<div class="statusrow statusrow--coverage" role="row">'
+                f'<span class="statusrow__name" role="cell">{esc(kind_name)}</span>'
+                f'<span class="statusrow__num" role="cell">{_thousands(info["rows"])} 行</span>'
+                f'<span role="cell">{esc(info["min"])} ~ {esc(info["max"])}</span>'
+                "</div>"
+            )
+        facts.insert(
+            0,
+            '<div class="statusrow statusrow--coverage statusrow--head" role="row">'
+            '<span role="columnheader">行情 kind</span>'
+            '<span role="columnheader" style="text-align:right">行数</span>'
+            '<span role="columnheader">覆盖区间</span>'
+            "</div>",
+        )
+        bar_block = f'<div class="statuslist" role="table" aria-label="行情覆盖">{"".join(facts)}</div>'
+    else:
+        bar_block = _empty("行情表读不到", esc(snap["bar"]["error"]))
+
+    meta = snap["trade_meta"]
+    if meta["ok"] and meta["meta"]:
+        m = meta["meta"]
+        meta_block = (
+            '<div class="metrics">'
+            '<div class="metric"><div class="metric__label">标的只数</div>'
+            f'<div class="metric__value">{_thousands(m.get("stocks"))}</div>'
+            '<div class="metric__foot">meta.stocks</div></div>'
+            '<div class="metric"><div class="metric__label">最新数据日</div>'
+            f'<div class="metric__value num">{esc(m.get("last_day"))}</div>'
+            '<div class="metric__foot">meta.last_day</div></div>'
+            '<div class="metric"><div class="metric__label">采集失败数</div>'
+            f'<div class="metric__value">{_thousands(m.get("fail"))}</div>'
+            '<div class="metric__foot">meta.fail</div></div>'
+            '<div class="metric"><div class="metric__label">最近生成</div>'
+            f'<div class="metric__value num" style="font-size:var(--text-md)">'
+            f'{esc(m.get("generated_at"))}</div>'
+            '<div class="metric__foot">meta.generated_at</div></div>'
+            "</div>" + _lag_notice(snap, m)
+        )
+    else:
+        meta_block = _empty("行情层元数据读不到", esc(meta["error"]))
+
+    result_head = (
+        '<div class="result-phase__head">'
+        '<h2 class="result-phase__title" id="result-title">持仓情况与资金曲线</h2>'
+        f'{_badge("idle", "复盘尚未完成 · 完成后显示")}'
+        "</div>"
+    )
+    if trade_empty:
+        result_block = _empty_state(
+            "数据未接入 · 持仓为空",
+            "<span class=\"num\">trade</span> / <span class=\"num\">holding</span> / "
+            "<span class=\"num\">ratchet</span> / <span class=\"num\">stopcount</span> "
+            "四张表当前实际零行，按空态呈现，不画示例持仓。",
+            "trade/holding/ratchet/stopcount → 0 行",
+        )
+        curve_block = (
+            '<div class="curve-empty">'
+            '<div class="curve-empty__title">数据未接入 · 曲线为空</div>'
+            '<p class="curve-empty__body">'
+            "资金曲线需要逐日净值序列，<span class=\"num\">account</span> 表只有期初本金、没有净值历史，"
+            "故此处空态，不画任何点。"
+            "</p>"
+            "</div>"
+        )
+    else:
+        result_block = _render_holdings(counts)
+        curve_block = _empty("资金曲线待接入", "已有持仓数据，但净值序列尚未落库。")
+
+    body = (
+        '<div class="pagehead">'
+        '<span class="pagehead__kicker">复盘总览 · 默认落地页</span>'
+        '<div class="pagehead__row"><h1 class="pagehead__title">一天的事，从这一个按钮开始</h1></div>'
+        '<p class="pagehead__dek">'
+        "启动一次完整复盘。全过程在弹窗里逐步呈现，跑完首页展示持仓与资金曲线。"
+        "</p>"
+        "</div>"
+        f"{hero}"
+        f'<section class="section" aria-labelledby="runstate">{_section_head("A", "复盘进度", f"跑批日 {snap["run_date"]}")}{progress_block}</section>'
+        f'<section class="section" aria-labelledby="datastate">{_section_head("B", "行情覆盖（真实读库）", "bar 表 GROUP BY kind")}{bar_block}</section>'
+        f'<section class="section" aria-labelledby="metastate">{_section_head("C", "行情层交付（只读外部目录）", "trade_data/meta.json")}{meta_block}</section>'
+        f'<section class="result-phase" aria-labelledby="result-title">{result_head}{result_block}'
+        f'<div class="section__head" style="margin-top:var(--space-10)">'
+        '<h3 class="section__title" style="font-size:var(--text-lg)">资金曲线</h3>'
+        '<span class="section__note">分母恒 200,000 · 含最大回撤 / 胜率</span></div>'
+        f"{curve_block}</section>"
+        + _footline(
+            (
+                "本机看板 · 只绑 <span class=\"num\">127.0.0.1</span> · 唯一写入口 "
+                + "<span class=\"num\">python -m stockgroup run &lt;当日&gt;</span>",
+                _as_of_note(snap),
+            )
+        )
+    )
+    meta_html = f'{_badge(kind, label)}<span class="num">数据日 {esc(snap["as_of"])}</span>'
+    return _shell("/", "首页", meta_html, body)
+
+
+def _render_progress_detail(prog: dict[str, Any]) -> str:
+    """渲染进度文件已存在时的阶段列表。
+
+    功能：按契约字段逐个呈现阶段名、状态、耗时与错误原文。
+    参数：
+        prog: read_run_progress() 的返回。
+    返回：
+        进度区块 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    raw = prog["progress"] or {}
+    rows = []
+    rows.append(
+        '<div class="statusrow statusrow--head" role="row">'
+        '<span role="columnheader">阶段</span>'
+        '<span role="columnheader">状态</span>'
+        '<span role="columnheader">说明</span>'
+        '<span role="columnheader" style="text-align:right">耗时</span>'
+        "</div>"
+    )
+    status_kind = {"PENDING": "pending", "RUNNING": "running", "OK": "ok", "FAIL": "fail", "SKIP": "skip"}
+    status_text = {"PENDING": "待运行", "RUNNING": "进行中", "OK": "完成", "FAIL": "失败", "SKIP": "已跳过"}
+    for stage in raw.get("stages") or []:
+        st = str(stage.get("status", "PENDING"))
+        elapsed = stage.get("elapsed_sec")
+        rows.append(
+            '<div class="statusrow" role="row">'
+            f'<span class="statusrow__name" role="cell">{esc(stage.get("name"))}</span>'
+            f'<span role="cell">{_badge(status_kind.get(st, "none"), status_text.get(st, st))}</span>'
+            f'<span role="cell">{esc(stage.get("message") or "")}</span>'
+            f'<span class="statusrow__num" role="cell">'
+            f'{"—" if elapsed is None else f"{elapsed:.1f}s"}</span>'
+            "</div>"
+        )
+    err = raw.get("error")
+    if isinstance(err, dict):
+        rows.append(
+            '<div class="run-error" role="alert">'
+            f'<div class="run-error__title">{esc(err.get("stage"))} · {esc(err.get("code"))}</div>'
+            f"<pre>{esc(err.get('message'))}</pre></div>"
+        )
+    if prog["stalled"]:
+        rows.append(
+            '<div class="notice notice--warn" role="alert">'
+            '<span class="notice__tag">疑似中断</span>'
+            "<span>进度文件标记为进行中，但 <span class=\"num\">updated_at</span> 距今已超过 30 分钟。"
+            "只读展示该状态，不修改文件、不删 <span class=\"num\">.lock</span>、不自动重跑。</span></div>"
+        )
+    return f'<div class="statuslist" role="table" aria-label="复盘流程阶段">{"".join(rows)}</div>'
+
+
+def _render_holdings(counts: dict[str, int]) -> str:
+    """渲染持仓区（仅当确有持仓数据时走到这里）。
+
+    功能：保留渲染入口；当前库四表零行，正常运行期不会执行到本函数。
+    参数：
+        counts: 各表行数。
+    返回：
+        持仓区块 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return _empty(
+        f"holding 表 {counts.get('holding', 0)} 行，明细渲染待接入",
+        "持仓明细字段（含费成本、离场线）需要 account/store 侧提供读取接口后再接。",
+    )
+
+
+# ============ 交易情况页 ============
+
+
+def _page_trading(snap: dict[str, Any]) -> str:
+    """渲染交易情况页。
+
+    功能：按原型 13 个区块的信息架构，只把有真实来源的区块填上数字，
+          其余一律空态并写明「为什么空」。
+    参数：
+        snap: collect_snapshot() 的快照字典。
+    返回：
+        交易情况页正文 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    counts = snap["row_counts"]["counts"] if snap["row_counts"]["ok"] else {}
+
+    # 02 分账户明细：本金与现金来自 account 表真实行，总资产需要持仓市值，故不合并算总资产
+    if snap["account"]["ok"] and snap["account"]["rows"]:
+        cards = []
+        for row in snap["account"]["rows"]:
+            cards.append(
+                '<article class="account">'
+                '<div class="account__head">'
+                f'<h3 class="account__name">{esc(row["trader"])}</h3>'
+                f'<span class="account__strat num">{esc(row["id"])}</span>'
+                "</div>"
+                f'<div class="account__total">{money(row["cash_cents"])}</div>'
+                '<div class="account__rows">'
+                '<div class="account__row"><span class="account__k">期初本金</span>'
+                f'<span class="account__v num">{money(row["principal_cents"])}</span></div>'
+                '<div class="account__row"><span class="account__k">现金余额</span>'
+                f'<span class="account__v num">{money(row["cash_cents"])}</span></div>'
+                '<div class="account__row"><span class="account__k">持仓市值</span>'
+                '<span class="account__v">— <span style="color:var(--fg-subtle);'
+                'font-size:var(--text-xs)">holding 零行</span></span></div>'
+                '<div class="account__row"><span class="account__k">总资产</span>'
+                '<span class="account__v">— <span style="color:var(--fg-subtle);'
+                'font-size:var(--text-xs)">缺持仓市值，不合并估算</span></span></div>'
+                "</div>"
+                "</article>"
+            )
+        accounts_block = f'<div class="accounts">{"".join(cards)}</div>'
+        accounts_note = "本金与现金取自 account 表；总资产因缺持仓市值故留空，不估算。"
+    else:
+        accounts_block = _empty(
+            "account 表读不到或无数据",
+            esc(snap["account"]["error"] or "account 表 0 行"),
+        )
+        accounts_note = "无可用账户数据"
+
+    blank_sql = (
+        f"trade {counts.get('trade', 0)} 行 / holding {counts.get('holding', 0)} 行 / "
+        f"ratchet {counts.get('ratchet', 0)} 行 / stopcount {counts.get('stopcount', 0)} 行"
+    )
+
+    sections = [
+        f'<section class="section" aria-labelledby="s1">{_section_head("01", "当日结论", "需要 report / trade 落库后才有来源")}'
+        + _empty(
+            "当日结论暂无来源",
+            "该区块需要 <span class=\"num\">report</span> 模块产出与 <span class=\"num\">trade</span> "
+            "成交记录，两者当前均未实现/零行。不展示任何示例金额。",
+        )
+        + "</section>",
+        f'<section class="section" aria-labelledby="s2">{_section_head("02", "分账户明细", accounts_note)}{accounts_block}</section>',
+        f'<section class="section" aria-labelledby="s3">{_section_head("03", "当日操作", "成交判定：买当日最低≤挂单价 / 卖当日最高≥挂单价")}'
+        + _empty("当日无成交记录", f"<span class=\"num\">trade</span> 表当前 {counts.get('trade', 0)} 行。")
+        + "</section>",
+        f'<section class="section" aria-labelledby="s4">{_section_head("04", "次日挂单计划", "挂单由交易员上报，Chief 事后核对")}'
+        + _empty_state(
+            "挂单计划暂无来源",
+            "挂单需要交易员决策结果落库；<span class=\"num\">trade</span> 零行，"
+            "<span class=\"num\">stockgroup.traders</span> 决策产物也未落库。",
+            "trade WHERE op_type 为挂单 → 0 行",
+        )
+        + "</section>",
+        f'<section class="section" aria-labelledby="s5">{_section_head("05", "选股结果 · 口径选择", "切换会改变下方全部数字")}'
+        + _empty_state(
+            "选股口径暂无来源",
+            "<span class=\"num\">stockgroup.screener.tier</span> 尚未实现，"
+            "<span class=\"num\">tier_main / tier_east / tier_local</span> 三档数字均无从计算。",
+            "screener.tier → NotImplementedError",
+        )
+        + "</section>",
+        f'<section class="section" aria-labelledby="s6">{_section_head("06", "筛选取舍漏斗", "每一层剔除数量必须闭合到 A+B+C+D")}'
+        + _empty("漏斗暂无来源", "同 05：分档模块未实现，无法给出各层剔除数量。")
+        + "</section>",
+        f'<section class="section" aria-labelledby="s7">{_section_head("07", "A 档清单（可买）", "按资金流强度降序")}'
+        + _empty("A 档清单暂无来源", "分档未实现，无标的可列。")
+        + "</section>",
+        f'<section class="section" aria-labelledby="s8">{_section_head("08", "pct_watchlist 观察名单", "上限 40 为硬阈值")}'
+        + _empty_state(
+            "观察名单暂无来源",
+            "<span class=\"num\">pct_watchlist</span> 依赖估值三套表与分位数据，当前库里未建对应表。",
+            "pct_watchlist → 表不存在",
+        )
+        + "</section>",
+        f'<section class="section" aria-labelledby="s9">{_section_head("09", "当前持仓 · 离场线分组", "左长可计划内分批")}'
+        + _empty_state(
+            "暂无持仓",
+            "止损价、乙 5% 线、颈线、吊灯线都需要 <span class=\"num\">holding</span> / "
+            "<span class=\"num\">ratchet</span> / <span class=\"num\">stopcount</span> 有数据才能计算。",
+            blank_sql,
+        )
+        + "</section>",
+        f'<section class="section" aria-labelledby="s10">{_section_head("10", "禁买期（丙）", "四类离场全记 op_type=\'止损\'，全进 5 交易日禁买期")}'
+        + _empty("禁买期暂无来源", "禁买期由成交记录推导，trade 表零行，无生效中的禁买标的。")
+        + "</section>",
+        f'<section class="section" aria-labelledby="s11">{_section_head("11", "交易流水 · 清仓原因", "op_type 三值 ≠ 离场原因")}'
+        + _empty_state(
+            "暂无成交流水",
+            "<span class=\"num\">trade</span> 表当前零行，没有可列出的买卖记录。",
+            "trade → 0 行",
+        )
+        + "</section>",
+        f'<section class="section" aria-labelledby="s12">{_section_head("12", "计划内分批（仅 leftlong）", "右长 / 右交维持一次性买入")}'
+        + '<div class="statuslist" role="table" aria-label="leftlong 分批规则">'
+        '<div class="statusrow statusrow--triple statusrow--head" role="row">'
+        '<span role="columnheader">批</span>'
+        '<span role="columnheader" style="text-align:right">金额上限</span>'
+        '<span role="columnheader">约束</span></div>'
+        '<div class="statusrow statusrow--triple" role="row">'
+        '<span class="statusrow__name" role="cell">第 1 批（首批）</span>'
+        '<span class="statusrow__num" role="cell">预算 40%</span>'
+        '<span role="cell">不受「每批 ≤ 预算 1/3」限制（条件④只约束第 2 批起）</span></div>'
+        '<div class="statusrow statusrow--triple" role="row">'
+        '<span class="statusrow__name" role="cell">第 2 批及以后</span>'
+        '<span class="statusrow__num" role="cell">≤ 前批实际成交 80%</span>'
+        '<span role="cell">批间距 ≥5 交易日；合计 ≤ 总资产 1/3；批数无硬上限（自然收敛）</span></div>'
+        "</div></section>",
+        f'<section class="section" aria-labelledby="s13">{_section_head("13", "空态：四张表现在都是空的", "这是当前真实状态，不是错误页")}'
+        + _empty_state(
+            "暂无持仓与成交记录",
+            "trade / holding / ratchet / stopcount 四张表当前零写入代码，"
+            "跑完整流水线后仍为空。上方各表是数据接入后的设计稿，不是真实库读取结果。",
+            blank_sql,
+        )
+        + "</section>",
+    ]
+
+    body = (
+        '<div class="pagehead">'
+        f'<span class="pagehead__kicker">数据日 {esc(snap["as_of"])} · 跑批日 {esc(snap["run_date"])}</span>'
+        '<div class="pagehead__row"><h1 class="pagehead__title">当天交易 · 明日计划 · 选股</h1></div>'
+        '<p class="pagehead__dek">'
+        "当天发生什么、明天怎么挂、可选的标的有哪些。每个数字可由明细独立重算；没有来源的区块一律空态。"
+        "</p>"
+        "</div>" + "".join(sections)
+        + _footline(
+            (
+                f"数据源：trade {counts.get('trade', '—')} 行 · holding {counts.get('holding', '—')} 行 · "
+                + f"ratchet {counts.get('ratchet', '—')} 行 · stopcount {counts.get('stopcount', '—')} 行",
+                "离场语义：手册 7.4 / 7.3.8",
+            )
+        )
+    )
+    trade_open = counts.get("trade", 0) > 0
+    kind = "full" if trade_open else "none"
+    label = "有成交数据" if trade_open else "四表零行"
+    meta_html = f'{_badge(kind, label)}<span class="num">数据日 {esc(snap["as_of"])}</span>'
+    return _shell("/trading", "交易情况", meta_html, body)
+
+
+# ============ 异常与待办页 ============
+
+
+def _page_issues(snap: dict[str, Any]) -> str:
+    """渲染异常与待办页。
+
+    功能：先阻断项，再数据状态，再口径沿革与断点，再待办。
+          口径沿革是本页唯一能读真库的区块（caliber 10 行真实存在）。
+    参数：
+        snap: collect_snapshot() 的快照字典。
+    返回：
+        异常与待办页正文 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    # 04 口径沿革：caliber 真实数据，断点判定 = 同一 item 连续两次 value 变化
+    cal = snap["caliber"]
+    if cal["ok"] and cal["rows"]:
+        rows = sorted(cal["rows"], key=lambda r: r["effective_date"], reverse=True)
+        prev_value_by_item: dict[str, str] = {}
+        # 先按日期升序遍历求「上一次的值」，再倒序渲染，断点判定才成立
+        break_keys: set[tuple[str, str]] = set()
+        for row in sorted(rows, key=lambda r: r["effective_date"]):
+            item, value = str(row["item"]), str(row["value"])
+            prev = prev_value_by_item.get(item)
+            if prev is not None and prev != value:
+                break_keys.add((str(row["effective_date"]), item))
+            prev_value_by_item[item] = value
+
+        tl_items = []
+        for row in rows:
+            key = (str(row["effective_date"]), str(row["item"]))
+            is_break = key in break_keys
+            cls = "tl tl--break" if is_break else "tl"
+            tag = f'{_badge("lite", "断点")}' if is_break else ""
+            affected = row["affected_count"]
+            aff = (
+                f' · 影响 <span class="num">{_thousands(affected)}</span> 只'
+                if affected is not None
+                else ""
+            )
+            tl_items.append(
+                f'<div class="{cls}">'
+                f'<div class="tl__date">{esc(row["effective_date"])} {tag}</div>'
+                '<div class="tl__body">'
+                f'<span class="num">{esc(row["item"])}</span> = '
+                f'<strong>{esc(row["value"])}</strong>{aff}'
+                f'{(" · " + esc(row["reason"])) if row["reason"] else ""}'
+                "</div></div>"
+            )
+        caliber_block = f'<div class="timeline">{"".join(tl_items)}</div>'
+        caliber_note = f"caliber 表实读 {len(rows)} 行"
+    else:
+        caliber_block = _empty(
+            "口径沿革读不到",
+            esc(cal["error"] or "caliber 表 0 行"),
+        )
+        caliber_note = "caliber 表无数据"
+
+    # 05 gaps：只报有没有这些文件，不猜内容
+    gaps = snap["gaps"]
+    if gaps["ok"] and gaps["dates"]:
+        dates = gaps["dates"]
+        span = f"{dates[0]} ~ {dates[-1]}" if len(dates) > 1 else dates[0]
+        gap_block = (
+            f'<p>数据整理层在 <code>data_hub/</code> 留下 <span class="num">{len(dates)}</span> '
+            f'份缺口记录文件，日期跨度 <span class="num">{esc(span)}</span>。</p>'
+            '<p class="num" style="font-size:var(--text-xs);line-height:1.7">'
+            + esc("、".join(dates))
+            + "</p>"
+            '<p style="font-size:var(--text-xs);color:var(--ink-3);margin-top:var(--space-3)">'
+            "本区块只列出文件清单，不解析其中缺口明细，也不补零；缺口语义以文件内容为准。</p>"
+        )
+        gaps_note = f'gaps_*.json 共 {len(dates)} 份'
+    elif gaps["ok"]:
+        gap_block = _empty("当前无缺口文件", "data_hub 目录下没有 gaps_*.json。")
+        gaps_note = "gaps_*.json 0 份"
+    else:
+        gap_block = _empty("gaps 目录读不到", esc(gaps["error"]))
+        gaps_note = "外部目录不可读"
+
+    # 01 阻断项：如实说明后端的阻塞状态，而不是装作没有
+    blockers = []
+    if not snap["bar"]["ok"]:
+        blockers.append("bar 表读不到")
+    if snap["progress"]["state"] == "MALFORMED":
+        blockers.append("当日进度文件不可解析")
+    block_block = (
+        _empty("本节无运行期阻断项", "没有 FAIL 态的门禁记录可报。")
+        if not blockers
+        else '<div class="notice notice--error" role="alert"><span class="notice__tag">阻断</span>'
+        f"<span>{esc('；'.join(blockers))}</span></div>"
+    )
+
+    # 02 八项断言：cmd_check 未实现，如实说明
+    assert_block = _empty_state(
+        "八项断言暂无来源",
+        "<span class=\"num\">stockgroup.data.check</span> 尚未实现（cmd_check 仍是 "
+        "NotImplementedError），断言结果无从产生。不预填空表。",
+        "check <当日> → NotImplementedError",
+    )
+
+    # 03 m1_mode 三段：分档未实现
+    mode_block = _empty_state(
+        "m1_mode 三段暂无来源",
+        "三段划分由数据门禁在分档时写出，门禁未实现，三档只数均无从计算。"
+        "注意契约要求：跨段数字不可拼接比较。",
+        "moneyflow.m1_mode → 无产出",
+    )
+
+    body = (
+        '<div class="pagehead">'
+        f'<span class="pagehead__kicker">数据日 {esc(snap["as_of"])} · 跑批日 {esc(snap["run_date"])}</span>'
+        '<div class="pagehead__row"><h1 class="pagehead__title">数据能不能信 · 还欠什么动作</h1></div>'
+        '<p class="pagehead__dek">'
+        "先看阻断项与数据断言，再看口径沿革与断点，最后看缺口。"
+        "严重度顺序：阻断 → 数据状态 → 口径断点 → 缺口。"
+        "</p>"
+        "</div>"
+        f'<section class="section" aria-labelledby="block">{_section_head("01", "阻断项", "不处理就不出报告")}{block_block}</section>'
+        f'<section class="section" aria-labelledby="assert">{_section_head("02", "数据层八项断言", "任一 FAIL 即停，不生成报告")}{assert_block}</section>'
+        f'<section class="section" aria-labelledby="mode">{_section_head("03", "m1_mode 三段划分", "跨段数字不可拼接比较")}{mode_block}</section>'
+        f'<section class="section" aria-labelledby="tl">{_section_head("04", "口径沿革与断点", caliber_note + " · 红点＝断点两侧禁止互比")}{caliber_block}</section>'
+        f'<section class="section" aria-labelledby="gap">{_section_head("05", "数据缺口（gaps）", gaps_note)}{gap_block}</section>'
+        + _footline(
+            (
+                "口径数据源：caliber 表（真实读库）· 缺口语义：gaps 只记录不设上限",
+                "跨日比较：口径换血后的数字禁止环比",
+            )
+        )
+    )
+    has_break = "tl--break" in caliber_block
+    meta_html = (
+        f'{_badge("lite", "存在口径断点") if has_break else _badge("none", "无断点")}'
+        f'<span class="num">数据日 {esc(snap["as_of"])}</span>'
+    )
+    return _shell("/issues", "异常与待办", meta_html, body)
+
+
+# ============ 对外入口 ============
+
+
+_PAGE_BUILDERS = {
+    "/": _page_index,
+    "/trading": _page_trading,
+    "/issues": _page_issues,
+}
+
+
+def render_page(snapshot: dict[str, Any], route: str) -> str:
+    """按路由渲染整页 HTML。
+
+    功能：三页共用一套快照，分派到各自的构建函数。
+    参数：
+        snapshot: collect_snapshot() 的返回。
+        route: "/" 或 "/trading" 或 "/issues"。
+    返回：
+        整页 HTML 字符串。
+    异常：
+        KeyError: route 不在三页之内时抛出，由 HTTP 层转 404。
+    副作用：无（纯函数）。
+    """
+    builder = _PAGE_BUILDERS[route]
+    return builder(snapshot)
+
+
+def render_run_status(snapshot: dict[str, Any]) -> str:
+    """/api/run-status 的响应体（JSON 文本）。
+
+    功能：把进度快照序列化成前端轮询用的 JSON，字段名与契约一致。
+    参数：
+        snapshot: collect_snapshot() 的返回。
+    返回：
+        JSON 字符串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    prog = snapshot["progress"]
+    payload = {
+        "as_of": snapshot["as_of"],
+        "as_of_compact": snapshot["as_of_compact"],
+        "as_of_source": snapshot["as_of_source"],
+        "as_of_error": snapshot["as_of_error"],
+        "run_date": snapshot["run_date"],
+        "run_date_compact": snapshot["run_date_compact"],
+        "overall_status": prog["state"],
+        "lock_held": prog["lock_held"],
+        "stalled": prog["stalled"],
+        "stages": snapshot["stages"],
+        "progress": prog["progress"],
+        "error": prog["error"],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2)

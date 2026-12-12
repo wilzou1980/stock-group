@@ -195,6 +195,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     screen_parser = subparsers.add_parser("screen", help=SUBCOMMAND_PURPOSE["screen"])
     screen_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    # 契约 §九：默认写 data/outputs/<d>/，--detail-csv 额外落一份到指定路径
+    screen_parser.add_argument(
+        "--detail-csv",
+        dest="detail_csv",
+        metavar="PATH",
+        default=None,
+        help="额外把逐只明细写到该路径（默认已写 data/outputs/<日期>/ 下的全量明细）",
+    )
     _add_common_options(screen_parser)
     screen_parser.set_defaults(handler=commands.cmd_screen)
 
@@ -218,6 +226,23 @@ def build_parser() -> argparse.ArgumentParser:
     diff_parser.set_defaults(handler=commands.cmd_caliber_diff)
 
     bench_parser = subparsers.add_parser("bench", help=SUBCOMMAND_PURPOSE["bench"])
+    # 契约 §命令 11 前提 3：灌库耗时默认 SKIP，只有显式给本开关才在临时库真测
+    bench_parser.add_argument(
+        "--with-ingest",
+        dest="with_ingest",
+        action="store_true",
+        help="在临时库上真测全量灌库耗时（绝不在生产库上重灌）",
+    )
+    # 契约 §命令 11「双库前提」：B-1b 与 B-8 查派生层库，缺省取 config.HUB_DB_PATH。
+    # 单独挂而不并进 _add_common_options：其他命令当前不判派生层库，共用会让
+    # --help 里冒出对它们无意义的选项
+    bench_parser.add_argument(
+        "--hub-db",
+        dest="hub_db",
+        metavar="PATH",
+        default=None,
+        help="派生层库路径，缺省 data/stockgroup_hub.db（B-1b 与 B-8 查它）",
+    )
     _add_common_options(bench_parser)
     bench_parser.set_defaults(handler=commands.cmd_bench)
 
