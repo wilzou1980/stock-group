@@ -50,6 +50,7 @@ import ctypes
 import io
 import json
 import os
+import sqlite3
 import sys
 import time
 from datetime import UTC, date, datetime
@@ -93,6 +94,9 @@ COLLECT_WORKERS: int = 16
 
 # 报告阶段写出的四份产物键，供「报告」阶段拼 message
 REPORT_PRODUCT_KEYS: tuple[str, ...] = ("brief", "wechat", "mail_html", "detail_csv")
+
+# `--commit` 要报行数变化的四张表，顺序与契约 §9.0.2 列的一致
+COMMIT_TABLE_NAMES: tuple[str, ...] = ("trade", "holding", "ratchet", "stopcount")
 
 
 def run_pipeline(args: argparse.Namespace) -> int:
@@ -213,6 +217,8 @@ class _Outcome:
     screen_payload: dict[str, Any]
     # 全轮校验结论；未跑到该阶段时为空
     gates: GateResult | None = None
+    # `--commit` 的落库结果；未给该开关时为 None（`--json` 里据此输出 enabled=false）
+    commit: dict[str, Any] | None = None
 
     def __init__(self) -> None:
         """初始化空结果。
@@ -227,6 +233,7 @@ class _Outcome:
         self.trader_payloads = {}
         self.screen_payload = {}
         self.gates = None
+        self.commit = None
         self.failed_stage = None
         self.failed_code = ""
         self.failed_message = ""
@@ -414,7 +421,29 @@ def _result_payload(
         payload["code"] = outcome.failed_code
         payload["message"] = outcome.failed_message
         payload["error"] = dict(progress.state.get("error") or {})
+    payload["commit"] = _commit_result(outcome)
     return payload
+
+
+def _commit_result(outcome: _Outcome) -> dict[str, Any]:
+    """给出 `--json` 里的 `commit` 块（契约 §9.0.2 可观测项 ②）。
+
+    功能：
+        关时给 `{"enabled": false}`——键必须在、值要能自明「本轮没落库」；
+        开时给四表增量、三账户现金合计与 `insert`/`skip` 计数。
+
+    参数：
+        outcome: 结果载体（取阶段 4 写下的 `commit`）。
+
+    返回：可直接 `json.dumps` 的字典。
+
+    异常：无。
+
+    副作用：无（只读内存状态，且复制一层避免外部改到载体）。
+    """
+    if outcome.commit is None:
+        return {"enabled": False}
+    return dict(outcome.commit)
 
 
 def _mark_failure(
@@ -694,6 +723,341 @@ def _stage_screen(
     return True
 
 
+def _count_rows(conn: Any) -> dict[str, int]:
+    """读 `--commit` 关心的四张表的当前行数。
+
+    功能：
+        作为落库前后的比对基准：差值才是「本轮写了多少行」，绝对值会被历史数据干扰。
+        四张表名取自 `COMMIT_TABLE_NAMES`，与契约 §9.0.2 列的四个名字同源。
+
+    参数：
+        conn: 已打开的连接。
+
+    返回：表名到行数的字典。
+
+    异常：
+        `sqlite3.OperationalError`: 表不存在（迁移没跑）时抛出，不吞。
+
+    副作用：只读。
+    """
+    return {
+        name: int(conn.execute(f"SELECT count(*) FROM {name}").fetchone()[0])
+        for name in COMMIT_TABLE_NAMES
+    }
+
+
+def _account_cash(conn: Any, account_id: str) -> int:
+    """读某账户的现金（分）。
+
+    功能：
+        现金是落库的第五处持久状态，必须与四表一起比对变化量。
+        账户行缺失按 0 处理会掩盖问题，故直接抛错。
+
+    参数：
+        conn: 已打开的连接。
+        account_id: 账户标识。
+
+    返回：`cash_cents` 整数（分）。
+
+    异常：
+        `GateFailure`: 该账户没有 `account` 行。
+
+    副作用：只读。
+    """
+    row = conn.execute(
+        "SELECT cash_cents FROM account WHERE id = ?", (account_id,)
+    ).fetchone()
+    if row is None:
+        raise GateFailure(f"account 表缺账户行：{account_id}")
+    return int(row[0])
+
+
+def _commit_one_trader(
+    conn: Any,
+    account: Any,
+    payload: dict[str, Any],
+    as_of: date,
+    as_of_text: str,
+) -> dict[str, Any]:
+    """把一位交易员的已定价卖出决策落库，并给出四表与现金的变化量。
+
+    功能：
+        直接转调 `cli/trader_run.py::_commit_sells`——落库判据、事务、幂等与
+        `trader --commit` 完全同一份实现，本模块不重复实现任何落库逻辑（分层铁律）。
+        变化量在落库前后各取一次快照相减，回执里的数字是**本轮增量**而不是表总行数。
+
+    参数：
+        conn: 该交易员独占的连接（事务要用它，调用方须在 `finally` 之前调用）。
+        account: 该交易员的账户。
+        payload: `build_payload` 的产物，取其中的 `orders`。
+        as_of: 交易日（`date`）。
+        as_of_text: 交易日 `'YYYY-MM-DD'`。
+
+    返回：
+        `{"tables": {表名: 行数增量}, "cash_cents": 现金增量,
+        "receipts": {"insert": N, "skip": N}}`。
+
+    异常：
+        `GateFailure`: 持仓行缺失、卖出股数超持仓、现金重放为负、账户行缺失。
+        `sqlite3.IntegrityError`: 列约束或外键被违反（整笔已回滚）。
+
+    副作用：写四表与 `account.cash_cents`；事务提交或整体回滚。
+    """
+    before_tables = _count_rows(conn)
+    before_cash = _account_cash(conn, str(account.account_id))
+    receipts = trader_run._commit_sells(
+        conn, account, payload["orders"], as_of, as_of_text
+    )
+    after_tables = _count_rows(conn)
+    after_cash = _account_cash(conn, str(account.account_id))
+    return {
+        "tables": {
+            name: after_tables[name] - before_tables[name] for name in COMMIT_TABLE_NAMES
+        },
+        "cash_cents": after_cash - before_cash,
+        "receipts": {
+            "insert": sum(1 for item in receipts if item.get("action") == "insert"),
+            "skip": sum(1 for item in receipts if item.get("action") == "skip"),
+        },
+    }
+
+
+def _blank_commit_totals() -> dict[str, Any]:
+    """给出 `--commit` 汇总的零值骨架。
+
+    功能：
+        三位交易员的落库增量要相加，故先备一份全零的累加器；
+        `tables` 的键集固定取 `COMMIT_TABLE_NAMES`，避免某位没写该表时缺键。
+
+    参数：无。
+
+    返回：
+        `{"tables": {表名: 0}, "cash_cents": 0, "receipts": {"insert": 0, "skip": 0}}`。
+
+    异常：无。
+
+    副作用：无。
+    """
+    return {
+        "tables": dict.fromkeys(COMMIT_TABLE_NAMES, 0),
+        "cash_cents": 0,
+        "receipts": {"insert": 0, "skip": 0},
+    }
+
+
+def _merge_commit_totals(totals: dict[str, Any], part: dict[str, Any]) -> None:
+    """把一位交易员的落库增量并进汇总累加器（原地修改）。
+
+    功能：
+        四表行数、现金、`insert`/`skip` 计数逐项相加；不覆盖，只累加。
+
+    参数：
+        totals: `_blank_commit_totals()` 产出的累加器。
+        part: `_commit_one_trader()` 的返回值。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：修改 `totals` 的三处计数。
+    """
+    for name in COMMIT_TABLE_NAMES:
+        totals["tables"][name] += int(part["tables"][name])
+    totals["cash_cents"] += int(part["cash_cents"])
+    totals["receipts"]["insert"] += int(part["receipts"]["insert"])
+    totals["receipts"]["skip"] += int(part["receipts"]["skip"])
+
+
+def _write_trader_payload(
+    out_dir: Path, trader_id: str, as_of_compact: str, payload: dict[str, Any]
+) -> None:
+    """把一位交易员的载荷写成 `trader_<id>_<d>.json`（`data-model.md:19`）。
+
+    功能：
+        UTF-8、`indent=2`、LF 换行，与其余产物文件的写法保持一致。
+
+    参数：
+        out_dir: 当日产物目录。
+        trader_id: 交易员标识。
+        as_of_compact: 紧凑日期，用于文件名。
+        payload: `build_payload` 的产物。
+
+    返回：无。
+
+    异常：
+        `OSError`: 目录不存在或写不进（不吞：产物写不成整轮就是假的）。
+
+    副作用：写一个文件。
+    """
+    target = out_dir / f"trader_{trader_id}_{as_of_compact}.json"
+    target.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def _run_one_trader(
+    db_path: Path,
+    trader_id: str,
+    as_of: date,
+    as_of_text: str,
+    commit_enabled: bool,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """跑一位交易员：出载荷，`--commit` 为真时顺手落库。
+
+    功能：
+        每位交易员独占一条连接（SQLite 连接不可跨线程共享），跑完即关。
+        落库调用必须留在 `finally` 之前——事务要用这条连接，连接一关就写不进去。
+
+    参数：
+        db_path: 库文件路径。
+        trader_id: 交易员标识。
+        as_of: 跑批日。
+        as_of_text: 跑批日文本。
+        commit_enabled: 是否落库。
+
+    返回：
+        `(载荷, 落库增量或 None)`；`commit_enabled` 为假时第二项恒为 None。
+
+    异常：
+        `DataMissingError`: 库或必需表缺失。
+        `GateFailure`: 账户行缺失、四等式不平、落库时持仓行缺失等。
+        `sqlite3.IntegrityError`: 落库撞列约束或外键。
+
+    副作用：`--commit` 时写四表与 `account.cash_cents`；否则只读。
+    """
+    conn = db.connect(db_path)
+    port: HubDataPort | None = None
+    try:
+        trader_run.require_tables(conn, db_path)
+        account = trader_run.load_account(conn, trader_id)
+        port = HubDataPort(db_path)
+        payload = trader_run.build_payload(conn, port, account, as_of, as_of_text)
+        part = (
+            _commit_one_trader(conn, account, payload, as_of, as_of_text)
+            if commit_enabled
+            else None
+        )
+    finally:
+        if port is not None:
+            port.close()
+        conn.close()
+    return payload, part
+
+
+def _traders_message(totals: dict[str, Any], commit_enabled: bool) -> str:
+    """拼阶段 4 的结果摘要。
+
+    功能：
+        基础文案恒为「三份载荷已落盘，四等式平」；`--commit` 时追加四表增量
+        与三账户现金合计，落在 `run_progress.json` 的 `stages[].message`
+        （即 `--json` 的 `stages[].detail`，契约 §9.0.2 可观测项 ①）。
+
+    参数：
+        totals: `--commit` 汇总累加器；关闭时内容不被读取。
+        commit_enabled: 是否给了 `--commit`。
+
+    返回：结果摘要文本。
+
+    异常：无。
+
+    副作用：无。
+    """
+    message = f"{' '.join(TRADER_IDS)} 三份载荷已落盘，四等式平"
+    if not commit_enabled:
+        return message
+    detail = " ".join(
+        f"{name}={totals['tables'][name]:+d}" for name in COMMIT_TABLE_NAMES
+    )
+    return f"{message}；commit {detail} cash={totals['cash_cents']:+d}"
+
+
+def _do_one_trader(
+    progress: RunProgress,
+    outcome: _Outcome,
+    db_path: Path,
+    trader_id: str,
+    as_of: date,
+    as_of_text: str,
+    as_of_compact: str,
+    out_dir: Path,
+    commit_enabled: bool,
+    totals: dict[str, Any],
+) -> bool:
+    """跑一位交易员并落盘载荷；`--commit` 时把落库增量并进 `totals`。
+
+    功能：
+        把「跑决策 → 落 JSON → 累加落库增量」与三类异常的转失败处理收在一处，
+        让 `_stage_traders` 的主循环只剩调用与判定。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        db_path: 库文件路径。
+        trader_id: 交易员标识。
+        as_of: 跑批日。
+        as_of_text: 跑批日文本。
+        as_of_compact: 紧凑日期（产物文件名用）。
+        out_dir: 当日产物目录。
+        commit_enabled: 是否落库。
+        totals: 落库增量累加器（原地累加）。
+
+    返回：True 表示该位通过；False 表示已由本函数把失败写进 `outcome`。
+
+    异常：无（`DataMissingError`/`GateFailure`/`IntegrityError` 均在此转成失败阶段）。
+
+    副作用：写一份交易员 JSON 与进度；`--commit` 时可能有落库写入。
+    """
+    try:
+        payload, part = _run_one_trader(
+            db_path, trader_id, as_of, as_of_text, commit_enabled
+        )
+    except DataMissingError as err:
+        _mark_failure(progress, outcome, STAGE_TRADERS, "data_missing", str(err), 3)
+        return False
+    except (GateFailure, sqlite3.IntegrityError) as err:
+        _mark_failure(
+            progress, outcome, STAGE_TRADERS, "gate_failure", f"{trader_id}：{err}", 2
+        )
+        return False
+    _write_trader_payload(out_dir, trader_id, as_of_compact, payload)
+    outcome.trader_payloads[trader_id] = payload
+    if part is not None:
+        _merge_commit_totals(totals, part)
+    return True
+
+
+def _commit_snapshot(totals: dict[str, Any]) -> dict[str, Any]:
+    """把累加器拍成一份与累加器脱钩的结果块。
+
+    功能：
+        给 `outcome.commit` 用。逐层复制 `tables` 与 `receipts`，使结果块不再持有
+        累加器里的嵌套字典——否则后续累加会顺手改掉已经上报的数字，那就不再是
+        「那一刻的快照」。
+
+        老实说：当前调用点每跑完一位交易员就重拍一次，最后一次必然是最新值，
+        所以浅拷贝在本实现里**看不出差别**（变异成浅拷贝，两条用例仍全绿，实测如此）。
+        这里仍取逐层复制，是因为它把「快照」这件事写成了不依赖调用顺序的性质，
+        以后若有人把重拍挪出循环，也不会悄悄退化成共享可变状态。
+
+    参数：
+        totals: `_blank_commit_totals()` 产出的累加器。
+
+    返回：`{"enabled": true, "tables": {...}, "cash_cents": int, "receipts": {...}}`。
+
+    异常：无。
+
+    副作用：无（不修改入参）。
+    """
+    return {
+        "enabled": True,
+        "tables": dict(totals["tables"]),
+        "cash_cents": int(totals["cash_cents"]),
+        "receipts": dict(totals["receipts"]),
+    }
+
+
 def _stage_traders(
     progress: RunProgress,
     outcome: _Outcome,
@@ -706,16 +1070,15 @@ def _stage_traders(
     """阶段 4：三位交易员的决策与三份 `trader_<id>_<d>.json`。
 
     功能：
-        逐个跑 `trader_run.build_payload` 并把载荷落成 `trader_<id>_<d>.json`
-        （契约 L413 与 `data-model.md:19`）。**每个交易员各自 `db.connect`**：
-        SQLite 连接不可跨线程共享，故这里串行复用三条连接，而不是共用一个。
-        契约写的是「×3 并行」，本实现取串行——三者都是只读、单次约 10 秒级，
-        串行总耗时在窗口内，且避免并发写进度文件与同库连接的竞争。该取舍写进回执。
+        逐位转调 `_do_one_trader`（跑决策、落盘、`--commit` 时落库），并把三位
+        的落库增量汇总进 `outcome.commit`。契约写「×3 并行」，本实现取串行：
+        三者单次约 10 秒级、总耗时在窗口内，且避免并发写进度文件与同库连接的
+        竞争（取舍已写进回执）。
 
     参数：
         progress: 进度对象。
         outcome: 结果载体。
-        args: 命令行参数（只取 `db`）。
+        args: 命令行参数（取 `db` 与 `commit`）。
         as_of: 跑批日。
         as_of_text: 跑批日文本。
         as_of_compact: 紧凑形式，用于产物文件名。
@@ -723,43 +1086,36 @@ def _stage_traders(
 
     返回：True 表示三家都通过。
 
-    异常：无。
+    异常：无（各交易员的异常在 `_do_one_trader` 里转成失败阶段）。
 
-    副作用：写三份 JSON 与进度；只读库。
+    副作用：写三份 JSON 与进度；`--commit` 时写四表与现金。
     """
     progress.begin(STAGE_TRADERS, f"三位交易员决策（{' '.join(TRADER_IDS)}）")
     db_path = Path(args.db) if args.db else config.DB_PATH
-    payloads: dict[str, dict[str, Any]] = {}
+    # 契约 §9.0.2：缺省 false 时凡与 commit 相关的分支一个都不进
+    commit_enabled = bool(getattr(args, "commit", False))
+    totals = _blank_commit_totals()
+    if commit_enabled:
+        # 先置一份零值：中途失败时 `--json` 也要能如实说「开了、已落 N 行」
+        outcome.commit = _commit_snapshot(totals)
     for trader_id in TRADER_IDS:
-        conn = db.connect(db_path)
-        port: HubDataPort | None = None
-        try:
-            trader_run.require_tables(conn, db_path)
-            account = trader_run.load_account(conn, trader_id)
-            port = HubDataPort(db_path)
-            payload = trader_run.build_payload(conn, port, account, as_of, as_of_text)
-        except DataMissingError as err:
-            _mark_failure(progress, outcome, STAGE_TRADERS, "data_missing", str(err), 3)
-            return False
-        except GateFailure as err:
-            _mark_failure(
-                progress, outcome, STAGE_TRADERS, "gate_failure", f"{trader_id}：{err}", 2
-            )
-            return False
-        finally:
-            if port is not None:
-                port.close()
-            conn.close()
-        payloads[trader_id] = payload
-        target = out_dir / f"trader_{trader_id}_{as_of_compact}.json"
-        target.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-            newline="\n",
+        ok = _do_one_trader(
+            progress,
+            outcome,
+            db_path,
+            trader_id,
+            as_of,
+            as_of_text,
+            as_of_compact,
+            out_dir,
+            commit_enabled,
+            totals,
         )
-
-    outcome.trader_payloads = payloads
-    message = f"{' '.join(TRADER_IDS)} 三份载荷已落盘，四等式平"
+        if commit_enabled:
+            outcome.commit = _commit_snapshot(totals)
+        if not ok:
+            return False
+    message = _traders_message(totals, commit_enabled)
     progress.end(STAGE_TRADERS, "OK", message)
     outcome.messages[STAGE_TRADERS] = message
     _log(args, f"[run] {STAGE_TRADERS}  OK  {message}")

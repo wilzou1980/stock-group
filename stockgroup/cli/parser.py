@@ -265,6 +265,15 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
     run_parser.add_argument("--send-mail", dest="send_mail", action="store_true", help="实发邮件")
     run_parser.add_argument("--force", action="store_true", help="跳过当日已完成标记，不跳门禁")
+    # 契约 `cli-contracts.md` §9.0.2：缺省 false，不加时整轮行为与只读复盘逐字节一致，
+    # 一行都不写；加时才把交易员阶段产出的已定价卖出决策落库（转调 `trader_run._commit_sells`）
+    run_parser.add_argument(
+        "--commit",
+        dest="commit",
+        action="store_true",
+        default=False,
+        help="把当日已定价的卖出决策落库（写 trade/holding/ratchet/stopcount 与现金）；默认 false 防误操作",
+    )
     _add_common_options(run_parser)
     run_parser.set_defaults(handler=commands.cmd_run)
 

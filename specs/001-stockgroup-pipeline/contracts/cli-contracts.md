@@ -497,6 +497,18 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 
 **为什么不做「自动接管」**：判定「上一个进程真死了」与「进程正卡在长 IO 里」在操作系统层面无法可靠区分（PID 存活但无响应的情况常见于等网络）。宁可让用户手动删一次，也不要冒两个进程同时写进度文件的风险。
 
+#### 9.0.2 `--commit`：run 是否把卖出决策落库
+
+用法：`python -m stockgroup run <YYYY-MM-DD> [--send-mail] [--force] [--commit]`
+
+语义：缺省 `false`。不加时与实现前逐字节一致（不开额外连接、不取快照、不写任何表）。加 `--commit` 时，阶段 4「交易员决策」在产出三份载荷之后，把当日**已定价的卖出决策**落库；写入范围 / 判据（`price_cents is not None and deferred is False`）/ 事务 / 幂等与命令 6 `trader --commit` 完全相同，实现在 `stockgroup/cli/trader_run.py::_commit_sells`，`pipeline/runner.py` 只转调不重写（分层铁律）。
+
+与 `trader --commit` 的关系：同一份落库实现、同一条判据、同样的 `BEGIN IMMEDIATE`（契约 `ledger-write-contracts.md` §4.1）。区别只在入口——`trader --commit` 一账户一次；`run --commit` 一轮覆盖 rightlong/leftlong/right 三账户，每账户各自独立事务，一个账户失败不影响另两个已提交的部分（与 §2.3.4 P-6「逐笔独立事务」同口径）。幂等：重跑同日 + `--commit` 不产生第二行（七元组判重），回执如实报 skip 数。
+
+退出码：落库失败（`GateFailure` 持仓行缺失/超卖/账户行缺失，或 `sqlite3.IntegrityError`）→ 阶段 4 记 `FAIL`、`error.code = gate_failure`、退出码 `2`，下游一个都不跑。落库成功或全 skip → 阶段 4 仍 `OK`，退出码不变。
+
+可观测：① 阶段 4 的 message（落在 `run_progress.json` 的 `stages[].message`、`--json` 的 `stages[].detail`）在 `--commit` 时追加 `commit trade=<带符号增量> holding=<带符号增量> ratchet=<带符号增量> stopcount=<带符号增量> cash=<三账户现金合计带符号增量分>`（例：`commit trade=+1 holding=-1 ratchet=-1 stopcount=-3 cash=+6130091`；清仓会减 `holding` 行并删 `ratchet`/`stopcount` 行，故增量可为负）；② `--json` 顶层多 `commit` 对象 `{"enabled":true,"tables":{...},"cash_cents":{...},"receipts":{"insert":N,"skip":N}}`，关闭时 `{"enabled":false}`；③ 不加 `--commit` 时四表与 `account.cash_cents` 逐项不变（回归用例断言六项全等）。
+
 ### 9.1 进度文件契约（UI 唯一进度来源）
 
 **落点**：`data/outputs/<YYYYMMDD>/run_progress.json`（`<YYYYMMDD>` 为**紧凑**格式，与 `data-model.md:15` 的 `└── 20261204/` 一致，**不是** `2026-12-04`）。
