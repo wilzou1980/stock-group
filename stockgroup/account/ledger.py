@@ -27,6 +27,9 @@ from stockgroup.errors import GateFailure
 # 比率保留四位小数的刻度：与 golden_20261204.json 的收益率口径一致
 _RATIO_STEP: Decimal = Decimal("0.0001")
 
+# 成本取整刻度：整数分（1 分），与 `settle._CENT_STEP = Decimal(1)` 同刻度
+_CENT_STEP: Decimal = Decimal(1)
+
 # 分到元的换算刻度：整数分 ÷ 100 得到元
 _CENTS_PER_YUAN: int = 100
 
@@ -127,6 +130,113 @@ def daily_return_pct(profit_day_cents: int, prev_total_asset_cents: int) -> Deci
         return Decimal(0).quantize(_RATIO_STEP)
     ratio = Decimal(profit_day_cents) / Decimal(prev_total_asset_cents) * 100
     return ratio.quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
+
+
+def sell_cost_deduction(held_qty: int, held_cost_cents: int, sell_qty: int) -> int:
+    """算一次卖出应从持仓成本里扣掉多少分（契约 `ledger-write-contracts.md` §3.2）。
+
+    功能：
+        按持仓状态分两种情形，与 `account/settle.py` 落库时的实际做法**逐步一致**
+        （那里清仓走 `DELETE`、部分卖出走 `_partial_holding`）：
+
+        - **全仓卖出**（`sell_qty >= held_qty`）：扣掉**完整剩余成本**
+          `held_cost_cents`。落库时该行直接删除，剩余成本归零，故扣减必须全额；
+          若仍按均价乘股数算，末笔会因均价取整而留下几分钱残值，凭空多出盈亏。
+        - **部分卖出**：`扣减 = ROUND_HALF_UP(cost_px × sell_qty)`，其中
+          `cost_px = ROUND_HALF_UP(held_cost_cents / held_qty)` 取到**整数分**
+          （与 `settle._CENT_STEP = Decimal(1)` 同刻度）。契约择「先取整单价再乘股数」
+          而非按比例直算，是为避免两次取整。
+
+        实测（`seed_20261204`，leftlong）：全仓口径算得已实现 `-2425779`，
+        与 `golden_20261204.json` 全等；若改成对全仓也按均价乘股数，得 `-2425336`
+        或 `-2414136`，两者都不等——故这两种反例不是可选项。
+
+    参数：
+        held_qty: 卖出前持有股数（`> 0`）。
+        held_cost_cents: 卖出前持有成本总额（分）。
+        sell_qty: 本次卖出股数（`> 0`，且不超过 `held_qty`）。
+
+    返回：本次应扣减的成本（分），取值 `0 <= 扣减 <= held_cost_cents`。
+
+    异常：
+        ValueError: `held_qty <= 0` 或 `sell_qty <= 0`（流水本身有缺口，
+            继续算只会把错悄悄带进盈亏）。
+
+    副作用：无（纯计算）。
+    """
+    if held_qty <= 0:
+        raise ValueError(f"卖出的持有股数必须为正，收到 {held_qty}")
+    if sell_qty <= 0:
+        raise ValueError(f"卖出股数必须为正，收到 {sell_qty}")
+    if sell_qty >= held_qty:
+        return held_cost_cents
+    # 先取整到整数分单价，再乘股数：与 settle 的 _CENT_STEP = Decimal(1) 同刻度
+    cost_px = (Decimal(held_cost_cents) / Decimal(held_qty)).quantize(
+        _CENT_STEP, rounding=ROUND_HALF_UP
+    )
+    return int((cost_px * Decimal(sell_qty)).quantize(_CENT_STEP, rounding=ROUND_HALF_UP))
+
+
+def replay_realized_cents(
+    rows: list[dict[str, Any]], upto: str
+) -> tuple[dict[str, tuple[int, int]], int]:
+    """按成交流水重放，算已实现盈亏与截止日的剩余持仓（股数与成本）。
+
+    功能：
+        式②「总盈亏 = 已实现 + 浮盈」的两个分项原先根本不产出，本条补上。
+        重放规则（全部来自流水，不读 `holding` 表）：
+
+        - 买入：股数与成本总额分别累加；`cost_total_cents` 为 NULL 的**作废记录整行
+          不计**（seed 里右长两笔作废成交金额列即 NULL，计入会把账带偏）。
+        - 卖出：先按 `sell_cost_deduction` 扣成本，`已实现 += 净得 − 扣减`；
+          `net_proceeds_cents` 为 NULL 的作废记录同样整行不计。
+        - 卖到 0 股即出池（与 `trader_run.replay_holdings` 同一取舍）。
+
+        **股数与成本同出一处**：两者一起返回，调用方算市值时直接用这里的股数，
+        不必再调一次 `replay_holdings`——两处各算一遍就有分叉风险。
+        **只算不取价**：剩余成本与股数是纯流水量，不含行情，故本函数结果与
+        「有没有收盘价」无关；浮盈要取价，由调用方用市值减去剩余成本。
+
+    参数：
+        rows: 成交流水（行字典），须已按 `trade_date, id` 升序——重放对顺序敏感。
+        upto: 重放截止日 `'YYYY-MM-DD'`（含当日）。
+
+    返回：
+        `(剩余持仓, 已实现盈亏)`：前者是 `代码 -> (股数, 成本总额（分）)`，
+        只含股数仍为正的标的；后者是整数分，可正可负。
+
+    异常：
+        ValueError: 卖出股数超过当时持有（流水有缺口，见 `sell_cost_deduction`）。
+
+    副作用：无（纯内存计算，不读写数据库）。
+    """
+    held: dict[str, tuple[int, int]] = {}
+    realized = 0
+    for row in rows:
+        if str(row["trade_date"]) > upto:
+            break
+        code, qty = str(row["code"]), int(row["qty"])
+        is_buy = str(row["side"]) == "买入"
+        # 金额列 NULL 的是作废成交：既不动成本也不动现金，整行跳过
+        amount = row.get("cost_total_cents" if is_buy else "net_proceeds_cents")
+        if amount is None:
+            continue
+        old_qty, old_cost = held.get(code, (0, 0))
+        if is_buy:
+            held[code] = (old_qty + qty, old_cost + int(amount))
+            continue
+        if qty > old_qty:
+            raise ValueError(
+                f"卖出 {code} {qty} 股超过当时持有 {old_qty} 股，流水有缺口，拒绝出不平的账"
+            )
+        deduct = sell_cost_deduction(old_qty, old_cost, qty)
+        realized += int(amount) - deduct
+        remain = old_qty - qty
+        if remain > 0:
+            held[code] = (remain, old_cost - deduct)
+        else:
+            held.pop(code, None)
+    return held, realized
 
 
 def check_equations(payload: dict[str, Any]) -> None:

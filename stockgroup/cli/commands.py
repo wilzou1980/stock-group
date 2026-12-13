@@ -334,7 +334,8 @@ def cmd_ingest_hub(args: argparse.Namespace) -> int:
         所有数字都由 `HubIngestStat` 现算，本函数不写死任何锚点值。
 
     参数：
-        args: 含 `date_from`（date）、`date_to`（date）、`db`（str 或 None）的命名空间。
+        args: 含 `date_from`、`date_to`、`db`、`hub_db` 的命名空间；目标库取法
+            见 `_resolve_ingest_hub_db`（`--hub-db` > `--db` > 缺省派生层库）。
 
     返回：
         进程退出码：0 成功。
@@ -361,7 +362,8 @@ def cmd_ingest_hub(args: argparse.Namespace) -> int:
     if not source_root.is_dir():
         raise DataMissingError(f"派生层源目录不存在：{source_root}")
 
-    db_path = Path(args.db) if args.db else config.DB_PATH
+    # 目标库取法见 `_resolve_ingest_hub_db`：按 --hub-db > --db > 缺省派生层库
+    db_path = _resolve_ingest_hub_db(args)
     conn = db.connect(db_path)
     started = time.monotonic()
     try:
@@ -388,6 +390,40 @@ def cmd_ingest_hub(args: argparse.Namespace) -> int:
         file=sys.stderr,
     )
     return 0
+
+
+def _resolve_ingest_hub_db(args: argparse.Namespace) -> Path:
+    """取 `ingest-hub` 的目标库路径。
+
+    功能：
+        按优先级定目标库：`--hub-db` > `--db` > `config.HUB_DB_PATH`。
+
+        中间那一档是**向后兼容**，不是顺手多写一个分支：2026-12-12 之前本命令
+        只有 `--db`，历史回执与那次重建测试都用 `ingest-hub --db tmp/xxx.db`
+        把数据灌到指定库（`docs/架构/_回执_20261212_W183.md:108`）。若改成只认
+        `--hub-db`，这些既有调用会被静默改道去写生产派生层库，属事故。
+
+        两者都没给才落缺省派生层库，与契约 `cli-contracts.md:839`
+        「`--db` 与 `--hub-db` 都可单独指定」一致——本命令的 `--db` 语义历来是
+        「灌到哪个库」，所以只给 `--db` 时灌库目标就是那个库。
+
+    参数：
+        args: 含 `hub_db`、`db`（都可能为 None，也可能缺该属性）的命名空间。
+
+    返回：
+        目标库路径（可能尚未存在于磁盘）。
+
+    异常：无。
+
+    副作用：无，纯路径解析。
+    """
+    raw_hub = getattr(args, "hub_db", None)
+    if raw_hub:
+        return Path(raw_hub)
+    raw_db = getattr(args, "db", None)
+    if raw_db:
+        return Path(raw_db)
+    return config.HUB_DB_PATH
 
 
 def _require_hub_tables(conn: sqlite3.Connection, db_path: Path) -> None:
@@ -542,14 +578,17 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_trader(args: argparse.Namespace) -> int:
-    """`trader`：单个交易员跑一次决策（只读，不落库）。
+    """`trader`：单个交易员跑一次决策（`--commit` 时写五处持久状态，默认只读）。
 
     功能：转调 `cli/trader_run.py::run_trader`；函数体不放本文件，只因本文件已超
         `plan.md` Q-23 的单文件 600 行上限。
-    参数：args 含 `trader_id`、`as_of`（date）、`db`、`json_output`。
+    参数：args 含 `trader_id`、`as_of`（date）、`commit`（bool，缺省 False）、
+        `db`、`json_output`。
     返回：进程退出码，成功 0；异常由 `cli.main()` 按类型翻码。
-    异常：`DataMissingError`：库或必需表不在；`GateFailure`：账户行缺、等式不平。
-    副作用：读库与只读区 CSV，打印结果；不写任何表。
+    异常：`DataMissingError`：库或必需表不在；`GateFailure`：账户行缺、等式不平，
+        或落库时持仓行缺失 / 现金重放为负。
+    副作用：读库与只读区 CSV，打印结果；`--commit` 时写 `trade` / `holding` /
+        `ratchet` / `stopcount` 四表并回写 `account.cash_cents`，不加则一行都不写。
     """
     from stockgroup.cli.trader_run import run_trader
     return run_trader(args)

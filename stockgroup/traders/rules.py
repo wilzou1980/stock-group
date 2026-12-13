@@ -32,10 +32,11 @@ def neckline_cents(holding: Holding) -> int:
         `structure_cents=neckline_cents`），2026-12-07 起 `holding` 表有
         `neckline_cents` 列承接（见迁移 `005_给持仓加颈线价.sql`），这里直接读字段。
 
-        注意：**持仓的读写代码目前尚未实现**（全仓无 `FROM holding` 查询、
-        也无 `INSERT INTO holding`），所以"买入时把 `Candidate.structure_cents`
-        写进 `holding.neckline_cents`"这一步还没有落地；本函数只保证
-        「一旦库里有这个值，取价链路能读到它」。
+        注意：持仓的**买入**侧写库仍未实现（2026-12-12 只有卖出侧落库，
+        `account/settle.py::settle_sells`），所以"买入时把 `Candidate.structure_cents`
+        写进 `holding.neckline_cents`"这一步还没有落地（买入口径见
+        `contracts/ledger-write-contracts.md` §十一 P-4，须另立一单定义建仓触发）；
+        本函数只保证「一旦库里有这个值，取价链路能读到它」。
 
     参数：
         holding: 在手持仓。

@@ -61,6 +61,13 @@ ITEM_FAIL: str = "FAIL"
 # 依赖阶段 6 的产物，阶段 5 时点还无法算
 ITEM_DEFERRED: str = "DEFERRED"
 
+# P-1（用户 2026-12-13 拍板选 b）要求 rightlong 的两分项「记 SKIP 并打印原因，不许静默」，
+# 这段文案固定不变，提为常量免得每次拼明细都重写一遍
+_P1_RIGHTLONG_SKIP_NOTE: str = (
+    "rightlong 两分项记 SKIP（P-1：golden 自述该二项由 seed 现算、不构成独立证据源，"
+    "故不作判据；其式② 仍按自身载荷校验）"
+)
+
 # 八项的名称，顺序即打印顺序；前六项是 FR-155 要求，后两项是契约 L414 另列
 GATE_TEAM_EQUATIONS: str = "团队四式"
 # FR-156：A+B+C+D == 可交易池
@@ -293,6 +300,55 @@ def _item(name: str, status: str, detail: str) -> GateItem:
     return GateItem(name=name, status=status, detail=detail)
 
 
+def _check_account_equations(
+    trader_id: str, payload: dict[str, Any]
+) -> tuple[str, str | None]:
+    """对单个交易员载荷过一遍四等式，返回（式② 说明, 不平消息或 None）。
+
+    功能：
+        把「挑字段 → 交 `ledger.check_equations` → 记账式② 参与情况」从
+        `_gate_team_equations` 里拆出来，好让后者守住单函数 ≤60 行。
+
+        **缺键传 `None` 而不是补 0**：`None` 让 `check_equations` 保持它自己的
+        「缺则跳过」语义；补 0 等于凭空造一个「浮盈为零」的假前提，会把不平的账
+        判成平（这是本条的关键取舍，不许改）。
+
+    参数：
+        trader_id: 账户 id，仅用于拼接消息。
+        payload: 该账户的交易员载荷。
+
+    返回：
+        `(式② 说明, 不平消息)`。式② 说明形如「leftlong 式②已校验 -2425779 + 387854」
+        或「xxx 式②跳过（载荷缺 realized/unrealized）」；不平消息按 P-1/FR-158 的
+        要求带上两侧值与差额，平则给 `None`。
+
+    异常：无（不平消息由 `GateFailure` 收成返回值）。
+
+    副作用：无。
+    """
+    realized = payload.get("realized_cents")
+    unrealized = payload.get("unrealized_cents")
+    if realized is None or unrealized is None:
+        note = f"{trader_id} 式②跳过（载荷缺 realized/unrealized）"
+    else:
+        note = f"{trader_id} 式②已校验 {int(realized)} + {int(unrealized)}"
+    try:
+        ledger.check_equations(
+            {
+                "total_asset_cents": int(payload["total_asset_cents"]),
+                "cash_cents": int(payload["cash_cents"]),
+                "market_value_cents": int(payload["market_value_cents"]),
+                "profit_cum_cents": int(payload["profit_cum_cents"]),
+                "profit_cum_pct": payload.get("profit_cum_pct"),
+                "realized_cents": None if realized is None else int(realized),
+                "unrealized_cents": None if unrealized is None else int(unrealized),
+            }
+        )
+    except GateFailure as err:
+        return note, f"{trader_id}：{err}"
+    return note, None
+
+
 def _gate_team_equations(trader_payloads: dict[str, dict[str, Any]]) -> GateItem:
     """项 1：三份交易员载荷逐份过四等式，再校团队合计。
 
@@ -301,9 +357,15 @@ def _gate_team_equations(trader_payloads: dict[str, dict[str, Any]]) -> GateItem
         消息（含两侧值与差额）。再校三账户 `total_asset_cents` 之和与简报的团队合计
         一致——这里是独立相加，不读简报里写的合计数，避免自己比自己。
 
-        式②（总盈亏 = 已实现 + 浮盈）在本批载荷里没有 `realized_cents` /
-        `unrealized_cents`，`check_equations` 会自动跳过该式；明细里如实写出，
-        不假装校验过。
+        式②（总盈亏 = 已实现 + 浮盈）：2026-12-13 W202 起 `trader_run.build_payload`
+        已真正产出 `realized_cents` / `unrealized_cents`，故本函数把两键一并传给
+        `check_equations`，式②**随之真正参与校验**。缺键时传 `None` 而不是补 0——
+        `None` 会让 `check_equations` 保持它自己的「缺则跳过」语义，补 0 则等于
+        凭空造一个「浮盈为 0」的假前提，会把不平的账判成平。
+
+        `rightlong` 的两个分项按 P-1（用户 2026-12-13 拍板选 b）**不参与与 golden
+        的比对**，但它的式② 仍按自身载荷校验；明细里要把这条 SKIP 连同原因打出来，
+        不许静默（P-1 原文：「记 SKIP 并打印原因」）。
 
     参数：
         trader_payloads: 三个交易员的载荷。
@@ -321,35 +383,30 @@ def _gate_team_equations(trader_payloads: dict[str, dict[str, Any]]) -> GateItem
 
     problems: list[str] = []
     total_sum = 0
+    # 式② 的参与情况逐账户记录：全参 / 缺键跳过，都写进明细不留空白
+    eq2_notes: list[str] = []
     for trader_id in expected_ids:
         payload = trader_payloads[trader_id]
-        total = payload.get("total_asset_cents")
-        if total is None:
+        if payload.get("total_asset_cents") is None:
             problems.append(f"{trader_id} 缺 total_asset_cents")
             continue
-        total_sum += int(total)
-        try:
-            ledger.check_equations(
-                {
-                    "total_asset_cents": int(total),
-                    "cash_cents": int(payload["cash_cents"]),
-                    "market_value_cents": int(payload["market_value_cents"]),
-                    "profit_cum_cents": int(payload["profit_cum_cents"]),
-                    "profit_cum_pct": payload.get("profit_cum_pct"),
-                }
-            )
-        except GateFailure as err:
-            problems.append(f"{trader_id}：{err}")
+        total_sum += int(payload["total_asset_cents"])
+        note, problem = _check_account_equations(trader_id, payload)
+        eq2_notes.append(note)
+        if problem is not None:
+            problems.append(problem)
     if problems:
         return _item(GATE_TEAM_EQUATIONS, ITEM_FAIL, "；".join(problems))
     # 团队合计是三个账户之和，独立相加后与各账户本金之和比较，差额必须为 0
     principal_sum = sum(int(trader_payloads[tid]["principal_cents"]) for tid in expected_ids)
     profit_sum = total_sum - principal_sum
+    # P-1（用户 2026-12-13 拍板选 b）：rightlong 两分项不参与与 golden 的比对，
+    # 但必须打印 SKIP 原因，不许静默；其余账户式② 按自身载荷照常校验
     return _item(
         GATE_TEAM_EQUATIONS,
         ITEM_OK,
-        f"式①③④三账户全平，合计总资产 {total_sum} 分、累计盈亏 {profit_sum} 分"
-        f"（式②本批缺 realized/unrealized，按设计跳过）",
+        f"式①③④三账户全平，合计总资产 {total_sum} 分、累计盈亏 {profit_sum} 分；"
+        f"式②在 {'、'.join(eq2_notes)}；{_P1_RIGHTLONG_SKIP_NOTE}",
     )
 
 

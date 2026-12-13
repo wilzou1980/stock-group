@@ -12,14 +12,19 @@
     ㈣ 用 `HubDataPort` 跑该交易员的 `apply_stops`（次日挂单）与 `scan_candidates`；
     ㈤ 交给 `cli/trader_view.py` 渲染成 JSON 或中文文本。
 
-    **本批只读不写**：`trade` / `holding` 的落库是第三批的事，
-    本模块一条 `INSERT` / `UPDATE` 都没有（契约 `cli-contracts.md:197` 原文
-    「不写数据库，只读复盘」）。
+    **默认只读**：不加 `--commit` 时 `trade` / `holding` 的落库一条都不会发生，
+    本模块一条 `INSERT` / `UPDATE` 都不走（契约 `cli-contracts.md:197` 原文
+    「不写数据库，只读复盘」）。加 `--commit` 时才转调
+    `account/settle.py::settle_sells`，在一个 `BEGIN IMMEDIATE` 里写
+    `trade` / `holding` / `ratchet` / `stopcount` 四表并回写 `account.cash_cents`
+    （口径见 `contracts/ledger-write-contracts.md`）。
 
 参数：无（由 `run_trader(namespace)` 收一个 `argparse.Namespace`）。
 返回：`run_trader` 返回进程退出码。
-异常：`DataMissingError`（库文件不在）、`GateFailure`（缺表、账户行缺失、四等式不平）。
-副作用：打开一个 SQLite 连接与一个 `HubDataPort`；向标准输出打印；不写任何表。
+异常：`DataMissingError`（库文件不在）、`GateFailure`（缺表、账户行缺失、四等式不平、
+      落库时持仓行缺失或现金重放为负）。
+副作用：打开一个 SQLite 连接与一个 `HubDataPort`；向标准输出打印；
+      仅当 `--commit` 为真时写四表与 `account.cash_cents`，否则不写任何表。
 
 依据：`specs/001-stockgroup-pipeline/contracts/cli-contracts.md` 命令 6、
       `trader-contracts.md` §2.2~§2.6、`data-model.md` §2.2~§2.3。
@@ -35,11 +40,13 @@ from typing import Any
 from stockgroup import config
 from stockgroup.account import ledger
 from stockgroup.account.models import Account, Holding
+from stockgroup.account.settle import settle_sells
 from stockgroup.cli import trader_view
 from stockgroup.cli.schema import _display_path
 from stockgroup.data import db
 from stockgroup.data.port_impl import HubDataPort
 from stockgroup.errors import DataMissingError, GateFailure
+from stockgroup.pipeline.progress import now_utc_text
 from stockgroup.traders import get_trader_class
 
 # `trader` 要读的四张表；缺任一张都说明库没跑到该跑的阶段
@@ -50,13 +57,14 @@ def run_trader(args: argparse.Namespace) -> int:
     """`trader` 子命令的入口。
 
     功能：
-        读账户 → 套止损甲乙丙 → 出复盘四段 → 出次日挂单计划 → 打印。
+        读账户 → 套止损甲乙丙 → 出复盘四段 → 出次日挂单计划 → 打印；
+        `--commit` 为真时再把已定价的卖出决策落库。
         任一只股票缺数据不会中断整体：该只在该判据上跳过，
         缺口通过候选数、离场条数与 `last_cents=null` 如实暴露。
 
     参数：
         args: 含 `trader_id`（已在 `choices` 里限定）、`as_of`（已归一化的 `date`）、
-            `db`（可为 None）、`json_output`（bool）。
+            `commit`（bool，缺省 False）、`db`（可为 None）、`json_output`（bool）。
 
     返回：
         进程退出码：恒为 0（账户行缺失或四等式不平时抛异常，由
@@ -64,10 +72,13 @@ def run_trader(args: argparse.Namespace) -> int:
 
     异常：
         `DataMissingError`: 库文件不存在。
-        `GateFailure`: 缺必需的表、`account` 表里没有该账户行，或四等式不平。
+        `GateFailure`: 缺必需的表、`account` 表里没有该账户行、四等式不平，
+            或落库时持仓行缺失 / 卖出股数超过持仓 / 现金重放为负。
 
     副作用：
-        打开 SQLite 连接与 `HubDataPort`；打印文本或 JSON；不写任何表。
+        打开 SQLite 连接与 `HubDataPort`；打印文本或 JSON；
+        `--commit` 时写 `trade` / `holding` / `ratchet` / `stopcount` 四表
+        并回写 `account.cash_cents`，不加则一行都不写。
     """
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
@@ -82,6 +93,11 @@ def run_trader(args: argparse.Namespace) -> int:
         # 行情库与账户库是同一个文件：直接用同一路径建端口，避免两处口径漂移
         port = HubDataPort(db_path)
         payload = build_payload(conn, port, account, args.as_of, as_of_text)
+        # 落库段必须留在 finally 之前：事务要用这条连接，连接一关就写不进去了
+        if getattr(args, "commit", False):
+            payload["committed"] = _commit_sells(
+                conn, account, payload["orders"], args.as_of, as_of_text
+            )
     finally:
         if port is not None:
             port.close()
@@ -92,7 +108,58 @@ def run_trader(args: argparse.Namespace) -> int:
     else:
         for line in trader_view.render_text(payload):
             print(line)
+        # 落库回执只走标准输出、不进复盘四段：四段的文案与顺序是契约钉死的
+        for item in payload.get("committed", []):
+            print(item["line"])
     return 0
+
+
+def _commit_sells(
+    conn: Any,
+    account: Account,
+    orders: list[dict[str, Any]],
+    as_of: Any,
+    as_of_text: str,
+) -> list[dict[str, Any]]:
+    """把当日已定价的卖出决策落进四表并回写现金（`--commit` 的唯一入口）。
+
+    功能：
+        ① 取该账户的策略实例（只为调 `sell()` 取费率与净得，纯计算、不读实例状态）；
+        ② 从库里现读在手持仓（不信任调用方传入的旧快照）；
+        ③ 交给 `account/settle.py::settle_sells` 在一个 `BEGIN IMMEDIATE` 里写
+        `trade` / `holding` / `ratchet` / `stopcount` 四表并回写 `account.cash_cents`。
+
+        本函数**不**判断哪条决策该落库：判据（`price_cents` 非空且 `deferred` 为
+        `False`）只在 `account/settle.py::is_settleable` 有一处实现，这里只把
+        `payload["orders"]` 原样交过去。
+
+    参数：
+        conn: 已打开的连接（调用方在 `finally` 之前调用，事务要用它）。
+        account: 当前交易员的账户。
+        orders: `build_payload` 产出的次日挂单计划。
+        as_of: 交易日（`date`）。
+        as_of_text: 交易日 `'YYYY-MM-DD'`。
+
+    返回：落库回执列表，每项含 `table` / `action` / `key` / `line`。
+
+    异常：
+        `GateFailure`: 持仓行缺失、卖出股数超持仓、现金重放为负、账户行缺失。
+        `sqlite3.IntegrityError`: 列约束或外键被违反（整笔回滚后向上抛）。
+
+    副作用：写四表与 `account.cash_cents`；事务提交或整体回滚。
+    """
+    trader = get_trader_class(str(account.account_id))()
+    trader.conn = conn
+    return settle_sells(
+        conn,
+        account,
+        load_holdings(conn, account.account_id, as_of_text),
+        orders,
+        trader,
+        as_of,
+        as_of_text,
+        now_utc_text(),
+    )
 
 
 def require_tables(conn: Any, db_path: Path) -> None:
@@ -414,6 +481,48 @@ def prev_trading_day(conn: Any, as_of_text: str) -> str | None:
     return str(row[0])
 
 
+def _profit_breakdown(
+    port: HubDataPort,
+    trade_rows: list[dict[str, Any]],
+    held: dict[str, int],
+    as_of_text: str,
+) -> tuple[int, int]:
+    """算式②的两个分项：已实现盈亏与持仓浮盈（单位：分）。
+
+    功能：
+        补上 `build_payload` 原先不产出的 `realized_cents` / `unrealized_cents`
+        （契约 `ledger-write-contracts.md` L-8；缺口登记在同文件 §十三）。
+
+        - **已实现**：走 `ledger.replay_realized_cents`，与现金重放、
+          `settle` 落库扣减同一套口径，本函数不自创第二套算法。
+        - **浮盈**：`持仓市值 − 持仓含费成本`。市值用 `market_value_cents`
+          （与式①的市值项同源，保证式②与式①的市值口径不会漂移）；含费成本
+          取重放出来的剩余成本，**不读 `holding.cost_total_cents`**——回放历史日期时
+          该表只有「当前」一份，拿它会拿错。
+
+        两量都只依赖流水与收盘价，不读 `holding` 表的成本列，故历史日期同样可算。
+
+    参数：
+        port: 行情端口（取市值）。
+        trade_rows: 截至 `as_of` 的成交流水（已按成交日、主键升序）。
+        held: 截至 `as_of` 的持仓股数（`代码 -> 股数`）。
+        as_of_text: 交易日 `'YYYY-MM-DD'`。
+
+    返回：`(已实现盈亏, 持仓浮盈)`，均为整数分，可正可负。
+
+    异常：
+        ValueError: 流水里卖出多于持有（经 `ledger.replay_realized_cents` 上抛）。
+
+    副作用：只读行情（SQLite 查询）；不写库。
+    """
+    remain_held, realized = ledger.replay_realized_cents(trade_rows, as_of_text)
+    # 剩余成本合计恒等于「Σ买入成本 − Σ已扣成本」，故式②与式①的市值同源即可自洽；
+    # 市值沿用调用方已算好的那份（`held`），不再按重放股数另算一遍，避免两处漂移
+    market = market_value_cents(port, held, as_of_text)
+    unrealized = market - sum(cost for _qty, cost in remain_held.values())
+    return realized, unrealized
+
+
 def build_payload(
     conn: Any,
     port: HubDataPort,
@@ -472,8 +581,8 @@ def build_payload(
     profit_cum_pct = ledger.cumulative_return_pct(total_asset_cents)
     profit_day_pct = ledger.daily_return_pct(profit_day_cents, prev_total_cents)
 
-    # 式②的已实现/浮盈本批不拆（需逐笔配对，属第三批），故不传 realized/unrealized；
-    # 式①③④按实算值逐条校验，任一不平即 GateFailure，绝不出不平的账
+    # 式②的两个分项：放在 report() 之前算，让它能真正参与「总盈亏 = 已实现 + 浮盈」校验
+    realized_cents, unrealized_cents = _profit_breakdown(port, trade_rows, today_held, as_of_text)
     trader.report(
         {
             "total_asset_cents": total_asset_cents,
@@ -481,6 +590,8 @@ def build_payload(
             "market_value_cents": market_cents,
             "profit_cum_cents": profit_cum_cents,
             "profit_cum_pct": profit_cum_pct,
+            "realized_cents": realized_cents,
+            "unrealized_cents": unrealized_cents,
             "buys_cents": [
                 int(row["cost_total_cents"])
                 for row in trade_rows
@@ -509,6 +620,9 @@ def build_payload(
         "profit_day_pct": float(profit_day_pct),
         "cash_cents": cash_cents,
         "market_value_cents": market_cents,
+        # L-8 后 2 字段（契约 ledger-write-contracts.md）：供式②校验与下游对账
+        "realized_cents": realized_cents,
+        "unrealized_cents": unrealized_cents,
         "holdings": trader_view.holdings_payload(prices, holdings),
         "trades": trader_view.trades_payload(trade_rows, as_of_text),
         "orders": trader_view.orders_payload(decisions),

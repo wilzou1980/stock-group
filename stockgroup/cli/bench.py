@@ -91,6 +91,11 @@ _STATE_PASS = "PASS"
 _STATE_FAIL = "FAIL"
 _STATE_SKIP = "SKIP"
 
+# 控制台降级用的一对字符：U+2212 是数学减号（GBK 编不出），换成 ASCII 连字符。
+# 只在写往 stdout/stderr 的出口处替换，文件产物仍用 `report.text.MINUS_SIGN`
+_MATH_MINUS = "\u2212"
+_ASCII_MINUS = "-"
+
 
 @dataclass
 class CheckResult:
@@ -1149,19 +1154,47 @@ def _render_lines(checks: list[CheckResult]) -> list[str]:
         编号取 `_CRITERION_LABELS`——B-1 拆成 B-1a/B-1b 后按列表位置生成
         编号会与契约标签错位（第 2 项会被叫成 B-2，而契约里它是 B-1b）。
 
+        **出串时把 U+2212 降级成 ASCII `-`**：本机控制台是 GBK，写不出 U+2212，
+        原样打印会在 `print()` 处抛 `UnicodeEncodeError` 整条命令崩掉
+        （缺陷单 `缺陷单_20261212_bench编码.md` §二）。降级必须在这一层做，
+        而不是靠入口的 `errors="replace"`：替换符在 GBK 下是 `?`、在 UTF-8 下
+        U+2212 仍能编出来，两次输出就不同字节了，A-03 会挂。
+        报告层 `report/text.py` 的 `MINUS_SIGN` 不动——文件产物需要 U+2212 对齐。
+
     参数：
         checks: 九条判据结果。
 
     返回：
-        文本行列表。
+        文本行列表，其中的减号一律是 ASCII `-`。
 
     异常：无。
     副作用：无（纯函数）。
     """
     return [
-        f"[bench] {label} {check.name}: {check.state} — {check.message}"
+        _console_safe(
+            f"[bench] {label} {check.name}: {check.state} — {check.message}"
+        )
         for label, check in zip(_CRITERION_LABELS, checks, strict=True)
     ]
+
+
+def _console_safe(text: str) -> str:
+    """把一段文本里的 U+2212（数学减号）换成 ASCII `-`，供控制台输出。
+
+    功能：
+        GBK 编不出 U+2212，任何写往 stdout/stderr 的字符串在出口前都得过一遍。
+        只换这一个字符：别的字符 GBK 都能编，换多了会改动正常文案。
+
+    参数：
+        text: 待输出的文本。
+
+    返回：
+        减号已降级的文本。
+
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return text.replace(_MATH_MINUS, _ASCII_MINUS)
 
 
 def _payload(checks: list[CheckResult]) -> dict[str, Any]:
@@ -1260,14 +1293,18 @@ def _print_result(
     """
     if getattr(args, "json_output", False):
         for line in lines:
-            print(line, file=sys.stderr)
-        print(json.dumps(payload, ensure_ascii=False))
+            print(_console_safe(line), file=sys.stderr)
+        # 载荷里的 `checks[].detail.message` 与 lines 同源，同样带 U+2212，
+        # GBK 控制台写这一整串也会抛 UnicodeEncodeError——降级后再序列化
+        print(_console_safe(json.dumps(payload, ensure_ascii=False)))
         return
     for line in lines:
-        print(line)
+        print(_console_safe(line))
     summary = payload["summary"]
     print(
-        f"[bench] RESULT: {payload['ok'] and 'OK' or 'FAILED'} — "
-        f"PASS {summary['pass']} / SKIP {summary['skip']} / FAIL {summary['fail']}"
-        f" of {summary['total']}"
+        _console_safe(
+            f"[bench] RESULT: {payload['ok'] and 'OK' or 'FAILED'} — "
+            f"PASS {summary['pass']} / SKIP {summary['skip']} / FAIL {summary['fail']}"
+            f" of {summary['total']}"
+        )
     )

@@ -179,6 +179,16 @@ def build_parser() -> argparse.ArgumentParser:
     hub_parser = subparsers.add_parser("ingest-hub", help=SUBCOMMAND_PURPOSE["ingest-hub"])
     hub_parser.add_argument("--from", dest="date_from", type=parse_date, required=True, metavar="<YYYYMMDD>")
     hub_parser.add_argument("--to", dest="date_to", type=parse_date, required=True, metavar="<YYYYMMDD>")
+    # 契约 §命令 11「双库前提」：派生层数据落 data/stockgroup_hub.db（config.HUB_DB_PATH），
+    # 与行情层库分开存。单独挂而不并进 _add_common_options：其余命令的 --db 一律指行情层库，
+    # 只有本命令历史上拿 --db 当灌库目标，故那条兼容语义只留在本命令（见 cmd_ingest_hub）
+    hub_parser.add_argument(
+        "--hub-db",
+        dest="hub_db",
+        metavar="PATH",
+        default=None,
+        help="派生层库路径，缺省 data/stockgroup_hub.db；未给时退回 --db 指定的库",
+    )
     _add_common_options(hub_parser)
     hub_parser.set_defaults(handler=commands.cmd_ingest_hub)
 
@@ -190,6 +200,15 @@ def build_parser() -> argparse.ArgumentParser:
     trader_parser = subparsers.add_parser("trader", help=SUBCOMMAND_PURPOSE["trader"])
     trader_parser.add_argument("trader_id", metavar="<trader_id>", choices=list(config.ACCOUNT_IDS))
     trader_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    # 契约 `ledger-write-contracts.md` §八：缺省 false，不加时行为与只读复盘完全一致，
+    # 一行都不写；防误靠「缺省 false」+「只落已定价卖出决策」两条，不做交互二次确认
+    trader_parser.add_argument(
+        "--commit",
+        dest="commit",
+        action="store_true",
+        default=False,
+        help="把当日已定价的卖出决策落库（写 trade/holding/ratchet/stopcount 与现金）；默认 false 防误操作",
+    )
     _add_common_options(trader_parser)
     trader_parser.set_defaults(handler=commands.cmd_trader)
 
