@@ -50,6 +50,7 @@ SUBCOMMAND_PURPOSE: dict[str, str] = {
     "ingest-hub": "批量灌入派生层历史数据",
     "check": "跑十项数据门禁",
     "trader": "单个交易员跑一次决策",
+    "settle-buys": "把买入成交计划落库（写 trade/holding/ratchet/stopcount 与现金）",
     "screen": "股票筛选与十判据分档",
     "report": "生成四份产物",
     "run": "一条命令跑完整个流水线",
@@ -112,9 +113,9 @@ def build_parser() -> argparse.ArgumentParser:
     """组装完整命令行解析器。
 
     功能：
-        按契约顺序注册 11 个子命令（`init` / `account init` / `ingest` /
-        `ingest-hub` / `check` / `trader` / `screen` / `report` / `run` /
-        `caliber-diff` / `bench`），每个子命令用 `set_defaults(handler=...)`
+        按契约顺序注册 12 个子命令（`init` / `account init` / `ingest` /
+        `ingest-hub` / `check` / `trader` / `settle-buys` / `screen` / `report` /
+        `run` / `caliber-diff` / `bench`），每个子命令用 `set_defaults(handler=...)`
         绑定处理函数，由 `main()` 调用。
 
         处理函数在函数体内延迟导入：`commands.py` 反过来要用本模块的
@@ -211,6 +212,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common_options(trader_parser)
     trader_parser.set_defaults(handler=commands.cmd_trader)
+
+    # 契约 `ledger-write-contracts.md` §2.3.1（P-4 正文）：买入落库走独立子命令，
+    # 不塞进 `trader --commit`——买入计划的输入是 `--plan` 文件，读文件在 CLI 层做，
+    # 落库段（`account/settle_buys.py`）只收 `list[dict]`，分层铁律不破
+    settle_buys_parser = subparsers.add_parser(
+        "settle-buys", help=SUBCOMMAND_PURPOSE["settle-buys"]
+    )
+    settle_buys_parser.add_argument(
+        "trader_id", metavar="<trader_id>", choices=list(config.ACCOUNT_IDS)
+    )
+    settle_buys_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    settle_buys_parser.add_argument(
+        "--plan",
+        dest="plan",
+        metavar="PATH",
+        required=True,
+        default=None,
+        help="买入计划 JSON 文件（顶层是数组，元素为 plan_buy 的原样返回）",
+    )
+    # 与 `trader --commit` 同语义：缺省 false，不加只打印「打算写什么」，一行都不写
+    settle_buys_parser.add_argument(
+        "--commit",
+        dest="commit",
+        action="store_true",
+        default=False,
+        help="把买入计划落库（写 trade/holding/ratchet/stopcount 与现金）；默认 false 防误操作",
+    )
+    _add_common_options(settle_buys_parser)
+    settle_buys_parser.set_defaults(handler=commands.cmd_settle_buys)
 
     screen_parser = subparsers.add_parser("screen", help=SUBCOMMAND_PURPOSE["screen"])
     screen_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)

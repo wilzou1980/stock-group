@@ -21,8 +21,13 @@
 返回：无。
 
 异常：
-    `GateFailure`: 决策对应的持仓行不存在、卖出股数超过持仓、现金算成负数、
-        或账户行不存在——都是「数据在但不对」，由 `cli.main()` 翻成退出码 2。
+    `GateFailure`: 决策对应的持仓行不存在、卖出股数超过持仓、或账户行不存在
+        ——都是「数据在但不对」，由 `cli.main()` 翻成退出码 2。
+
+    **现金重放结果为负时不抛**：新建库常常只拷部分历史（种子库就是这样——
+    `leftlong` 快照现金 81175 分，但 `trade` 只从 2026-11-10 起，重放必然为负），
+    若把负现金判成失败，真实成交会被全部挡住。`account.cash_cents` 允许为负，
+    它是「`trade` 流水不完整」的信号，不是写入失败；`_sync_cash` 按原值回写。
 
 副作用：
     写入 `trade` / `holding` / `ratchet` / `stopcount` 四表并回写
@@ -102,7 +107,10 @@ def settle_sells(
         `update`）/ `key`（人读的一行）与 `line`（打印用的一行）。
 
     异常：
-        `GateFailure`: 持仓行缺失、卖出股数超过持仓、账户行缺失或现金算成负数。
+        `GateFailure`: 持仓行缺失、卖出股数超过持仓或账户行缺失。
+
+        **现金重放为负不抛**：该情形由 `_sync_cash` 按重放值原样回写，属
+        「`trade` 流水不完整」的信号，见模块 docstring 同一段的说明。
 
     副作用：写四表并回写现金；事务提交或整体回滚。
     """
@@ -549,7 +557,13 @@ def _sync_cash(conn: Any, account: Any, as_of_text: str, now_utc: str) -> None:
     返回：无。
 
     异常：
-        `GateFailure`: 账户行不存在，或重放得出现金为负（流水已坏）。
+        `GateFailure`: 账户行不存在。
+
+        **重放结果为负不是异常**：`ledger.cash_after_trades` 只在「本金为负」或
+        「某笔买入金额为负」时抛 `ValueError`，算出的现金本身为负它照常返回。
+        此时本函数按该负值原样回写 `account.cash_cents`，不抛——负现金是
+        「`trade` 流水不完整」的信号（初建库只拷部分历史时必然出现），
+        调用方 / UI 据此判断流水完整性，不要把它当写入失败。
 
     副作用：更新一行 `account`。
     """
@@ -571,8 +585,10 @@ def _sync_cash(conn: Any, account: Any, as_of_text: str, now_utc: str) -> None:
     try:
         cash_cents = ledger.cash_after_trades(int(account.principal_cents), buys, sells)
     except ValueError as err:
-        # 现金为负说明流水本身已坏，属「数据在但不对」，翻成门禁失败而不是裸 ValueError
-        raise GateFailure(f"{account.account_id} 按流水重放得现金为负：{err}") from err
+        # 只有「本金为负」或「某笔买入支出为负」才走到这里（`cash_after_trades` 不做
+        # 非负值检查）；那是调用方传错了方向，属「数据在但不对」，翻成门禁失败。
+        # 重放结果本身为负不会进来——那种情况下方照原值回写，不抛。
+        raise GateFailure(f"{account.account_id} 按流水重放的入参不合法：{err}") from err
     cursor = conn.execute(
         "UPDATE account SET cash_cents = ?, updated_at = ? WHERE id = ?",
         (int(cash_cents), now_utc, str(account.account_id)),

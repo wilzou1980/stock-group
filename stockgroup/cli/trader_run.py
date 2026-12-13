@@ -41,13 +41,17 @@ from stockgroup import config
 from stockgroup.account import ledger
 from stockgroup.account.models import Account, Holding
 from stockgroup.account.settle import settle_sells
+from stockgroup.account.settle_buys import settle_buys
 from stockgroup.cli import trader_view
 from stockgroup.cli.schema import _display_path
 from stockgroup.data import db
 from stockgroup.data.port_impl import HubDataPort
-from stockgroup.errors import DataMissingError, GateFailure
+from stockgroup.errors import DataMissingError, GateFailure, UsageError
 from stockgroup.pipeline.progress import now_utc_text
 from stockgroup.traders import get_trader_class
+
+# ATR14 只有一处实现：与 `traders/leftlong.py:32` 同样的用法，不复制第二份
+from stockgroup.traders.rightlong import _atr14
 
 # `trader` 要读的四张表；缺任一张都说明库没跑到该跑的阶段
 _REQUIRED_TABLES: tuple[str, ...] = ("bar", "account", "holding", "trade")
@@ -112,6 +116,212 @@ def run_trader(args: argparse.Namespace) -> int:
         for item in payload.get("committed", []):
             print(item["line"])
     return 0
+
+
+def load_plan_file(path: Path) -> list[dict[str, Any]]:
+    """读 `--plan` 指定的买入计划文件（读文件在 CLI 层做，契约 §2.3.1）。
+
+    功能：
+        顶层必须是**数组**（不是 `{"plans": [...]}`）；元素形态即 `plan_buy`
+        的两处 return。这里只管「文件能不能读、是不是 JSON 数组」，元素级的键
+        校验归 `account/settle_buys.py::validate_plan`（一份逻辑只有一个实现）。
+        读取失败一律按**用法错误**（退出码 1）报，不抛门禁失败——文件写错是
+        调用方输入问题，不是「数据在但不对」。
+
+    参数：
+        path: `--plan` 给出的文件路径。
+
+    返回：计划数组；文件是空数组时返回 `[]`（契约 §2.3.8 红线 1：不批量建仓）。
+
+    异常：
+        `UsageError`: 文件不存在、不是合法 UTF-8、不是合法 JSON、顶层不是数组。
+
+    副作用：只读一个文件。
+    """
+    if not path.exists():
+        raise UsageError(f"--plan 文件不存在：{_display_path(path)}")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        raise UsageError(f"--plan 文件读不了：{_display_path(path)}（{err}）") from err
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as err:
+        raise UsageError(f"--plan 文件不是合法 JSON：{_display_path(path)}（{err}）") from err
+    if not isinstance(data, list):
+        raise UsageError(
+            f"--plan 顶层必须是数组，实际是 {type(data).__name__}"
+            "（契约 §2.3.2：元素即 plan_buy 的原样返回）"
+        )
+    return data
+
+
+def buy_quotes(
+    port: HubDataPort, plans: list[dict[str, Any]], as_of_text: str
+) -> dict[str, tuple[int, int]]:
+    """取每只计划标的的「买入日收盘价 + ATR14」（`ratchet` 初值要用）。
+
+    功能：
+        `ratchet` 的峰值取**买入日收盘价**（不是买入价），吊灯线 = 峰值 − 3×ATR14；
+        两个量都来自 `bar` 表，由本函数一次取齐交给落库段，落库段自己不再读行情。
+
+        ATR14 复用 `traders/rightlong.py::_atr14`，不另写一份——`leftlong.py:32`
+        已是同样用法。bar 不足 15 根时 `_atr14` 返回 0，落库段据此把吊灯线落 `0`
+        （fail-closed，见 `account/settle_buys.py::_insert_ratchet`）。
+
+    参数：
+        port: 行情端口。
+        plans: 买入计划数组。
+        as_of_text: 结算日 `'YYYY-MM-DD'`。
+
+    返回：`code -> (收盘价, ATR14)`；当日无 K 线的标的落 `(0, 0)`，由落库段拒绝。
+
+    异常：无（无行情按 `(0, 0)` 返回，不猜价格）。
+
+    副作用：只读行情。
+    """
+    quotes: dict[str, tuple[int, int]] = {}
+    for plan in plans:
+        code = str(plan["code"])
+        if code in quotes:
+            continue
+        bars = port.bars(code, as_of_text, config.ATR_WINDOW + 1)
+        if not bars:
+            quotes[code] = (0, 0)
+            continue
+        quotes[code] = (int(bars[-1]["close_cents"]), _atr14(bars))
+    return quotes
+
+
+def settle_buys_run(args: argparse.Namespace) -> int:
+    """`settle-buys` 子命令的入口。
+
+    功能：
+        读 `--plan` → 校验库与账户 → 逐笔落库（`--commit` 为假时只出预览）→
+        打印回执。`--json` 时先跑一遍 `build_payload`，使输出的顶层字段与
+        `trader --json --commit` 同构（契约 §2.3.1），再追加 `committed` 数组；
+        文本模式只打回执——本命令是落库动作，不需要四段复盘占屏幕。
+
+        每笔买入一个 `BEGIN IMMEDIATE`（P-6 逐笔独立事务），允许部分建仓：
+        第 3 笔失败时前两笔已在库里，属真实成交，不回滚。
+
+    参数：
+        args: 含 `trader_id`（已在 `choices` 里限定）、`as_of`（已归一化的 `date`）、
+            `plan`（`--plan` 路径，必填）、`commit`（bool，缺省 False）、
+            `db`（可为 None）、`json_output`（bool）。
+
+    返回：进程退出码：恒为 0（失败抛异常，由 `cli.main()` 按类型翻码）。
+
+    异常：
+        `DataMissingError`: 库文件不存在。
+        `UsageError`: `--plan` 文件不存在或不是合法 JSON 数组。
+        `GateFailure`: 缺必需表、账户行缺失、计划缺键、持仓行状态不符、现金重放为负。
+        `sqlite3.IntegrityError`: 约束冲突由 SQLite 抛出，本模块不吞。
+
+    副作用：
+        打开 SQLite 连接与 `HubDataPort`；打印文本或 JSON；
+        `--commit` 为真时逐笔写 `trade` / `holding` / `ratchet` / `stopcount`
+        并回写 `account.cash_cents`，否则一行都不写。
+    """
+    db_path = Path(args.db) if args.db else config.DB_PATH
+    if not db_path.exists():
+        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+    plans = load_plan_file(Path(args.plan))
+    commit = bool(getattr(args, "commit", False))
+    payload, receipts = _settle_buys_in_db(db_path, plans, args, commit)
+    _print_settle_receipts(payload, receipts, commit)
+    return 0
+
+
+def _settle_buys_in_db(
+    db_path: Path,
+    plans: list[dict[str, Any]],
+    args: argparse.Namespace,
+    commit: bool,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """在一条连接内完成 `settle-buys` 的读写，返回 `(payload, 回执)`。
+
+    功能：
+        从 `settle_buys_run` 里拆出来，让入口函数回到 60 行以内（规范硬约束）。
+        `payload` 只有 `--json` 才非 None（与 `trader --json --commit` 同构要靠
+        `build_payload` 的顶层键）；回执恒有值。连接与行情端口都只在本函数内存活，
+        落库事务必须在其关闭前完成——连接一关就写不进去了。
+
+    参数：
+        db_path: 库文件路径（已确认存在）。
+        plans: `--plan` 读出的买入计划数组。
+        args: 已解析的命名空间（用 `trader_id` / `as_of` / `json_output`）。
+        commit: 是否真写库。
+
+    返回：`(payload 或 None, 回执列表)`。
+
+    异常：
+        `GateFailure`: 缺必需表、账户行缺失、计划缺键、持仓行状态不符、现金重放为负。
+        `sqlite3.IntegrityError`: 约束冲突由 SQLite 抛出，本函数不吞。
+
+    副作用：打开并关闭 SQLite 连接与 `HubDataPort`；`commit` 为真时写四表与现金。
+    """
+    conn = db.connect(db_path)
+    port: HubDataPort | None = None
+    payload: dict[str, Any] | None = None
+    try:
+        require_tables(conn, db_path)
+        account = load_account(conn, str(args.trader_id))
+        as_of_text = args.as_of.strftime(config.DATE_FORMAT_DASHED)
+        port = HubDataPort(db_path)
+        # JSON 模式才跑决策：与 `trader --json --commit` 同构要靠 build_payload 的顶层键
+        if args.json_output:
+            payload = build_payload(conn, port, account, args.as_of, as_of_text)
+        trader = get_trader_class(str(account.account_id))()
+        trader.conn = conn
+        # 只有真落库才需要价格：预览不读行情，也就不可能因为缺 K 线而报错
+        quotes = buy_quotes(port, plans, as_of_text) if commit else {}
+        receipts = settle_buys(
+            conn,
+            account,
+            plans,
+            str(trader.display_name),
+            as_of_text,
+            now_utc_text(),
+            quotes,
+            commit,
+        )
+    finally:
+        if port is not None:
+            port.close()
+        conn.close()
+    return payload, receipts
+
+
+def _print_settle_receipts(
+    payload: dict[str, Any] | None, receipts: list[dict[str, Any]], commit: bool
+) -> None:
+    """打印 `settle-buys` 的结果：JSON 模式出整包，文本模式只出回执。
+
+    功能：
+        `--json` 时把回执挂到 `payload["committed"]`（契约 §2.3.1 要求顶层与
+        `trader --json --commit` 同构后再追加 `committed`）；文本模式逐行打回执，
+        未加 `--commit` 时末尾补一句「以上为预览，未写库」——防误判库已变。
+
+    参数：
+        payload: `build_payload` 的结果；None 表示文本模式。
+        receipts: 落库回执列表。
+        commit: 是否真写库（只影响末尾那句预览提示）。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：写标准输出。
+    """
+    if payload is not None:
+        payload["committed"] = receipts
+        print(json.dumps(payload, ensure_ascii=False))
+        return
+    for item in receipts:
+        print(item["line"])
+    if not commit:
+        print("（未加 --commit，以上为预览，未写库）")
 
 
 def _commit_sells(

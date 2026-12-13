@@ -1,0 +1,48 @@
+{
+  "note": "W218 上周 5 个交易日账本基准，单位：分。逐项出自 D:\\AI文档\\BOT\\groups\\股票投资组\\ 三交易员复盘原件（只读区，仅作出处）。判据：临时库按生产 CLI 重放 == 本文件，报告日期 2026-12-13。",
+  "source_lines": {
+    "rightlong": "右侧长期持有交易员/output/右侧长期持有_复盘与挂单_20261207.md:12-17 起，每日同名文件；12-11 文件 :16",
+    "leftlong": "左侧长期持有交易员/output/左侧长期持有_复盘_20261207.md:17-23 起，每日同名文件；12-11 文件 :19-25",
+    "right": "右侧交易员/output/右侧交易员_复盘与挂单_20261207.md:13-17 起；12-10 :10；12-11 :3-4,:11"
+  },
+  "days": ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"],
+  "accounts": {
+    "rightlong": {
+      "2026-12-07": {"cash_cents": 7257458, "market_value_cents": 13286500, "total_asset_cents": 20543958, "profit_cum_cents": 543958, "profit_day_cents": 26631, "realized_cents": -128506},
+      "2026-12-08": {"cash_cents": 7257458, "market_value_cents": 13161400, "total_asset_cents": 20418858, "profit_cum_cents": 418858, "profit_day_cents": -125100, "realized_cents": -128506},
+      "2026-12-09": {"cash_cents": 7257458, "market_value_cents": 13125700, "total_asset_cents": 20383158, "profit_cum_cents": 383158, "profit_day_cents": -35700, "realized_cents": -128506},
+      "2026-12-10": {"cash_cents": 7257458, "market_value_cents": 13151000, "total_asset_cents": 20408458, "profit_cum_cents": 408458, "profit_day_cents": 25300, "realized_cents": -128506},
+      "2026-12-11": {"cash_cents": 7257458, "market_value_cents": 13197100, "total_asset_cents": 20454558, "profit_cum_cents": 454558, "profit_day_cents": 46100, "realized_cents": -128506}
+    },
+    "leftlong": {
+      "2026-12-07": {"cash_cents": 81175, "market_value_cents": 17950400, "total_asset_cents": 18031575, "profit_cum_cents": -1968425, "profit_day_cents": 69500, "realized_cents": -2425779},
+      "2026-12-08": {"cash_cents": 81175, "market_value_cents": 18616100, "total_asset_cents": 18697275, "profit_cum_cents": -1302725, "profit_day_cents": 665700, "realized_cents": -2425779},
+      "2026-12-09": {"cash_cents": 81175, "market_value_cents": 18391200, "total_asset_cents": 18472375, "profit_cum_cents": -1527625, "profit_day_cents": -224900, "realized_cents": -2425779},
+      "2026-12-10": {"cash_cents": 81175, "market_value_cents": 18476500, "total_asset_cents": 18557675, "profit_cum_cents": -1442325, "profit_day_cents": 85300, "realized_cents": -2425779},
+      "2026-12-11": {"cash_cents": 81175, "market_value_cents": 18145700, "total_asset_cents": 18226875, "profit_cum_cents": -1773125, "profit_day_cents": -330800, "realized_cents": -2425779}
+    },
+    "right": {
+      "2026-12-07": {"cash_cents": 20000000, "market_value_cents": 0, "total_asset_cents": 20000000, "profit_cum_cents": 0, "profit_day_cents": 0, "realized_cents": 0},
+      "2026-12-08": {"cash_cents": 20000000, "market_value_cents": 0, "total_asset_cents": 20000000, "profit_cum_cents": 0, "profit_day_cents": 0, "realized_cents": 0},
+      "2026-12-09": {"cash_cents": 20000000, "market_value_cents": 0, "total_asset_cents": 20000000, "profit_cum_cents": 0, "profit_day_cents": 0, "realized_cents": 0},
+      "2026-12-10": {"cash_cents": 20000000, "market_value_cents": 0, "total_asset_cents": 20000000, "profit_cum_cents": 0, "profit_day_cents": 0, "realized_cents": 0},
+      "2026-12-11": {"cash_cents": 20000000, "market_value_cents": 0, "total_asset_cents": 20000000, "profit_cum_cents": 0, "profit_day_cents": 0, "realized_cents": 0}
+    }
+  },
+  "closes_cents": {
+    "600941": {"2026-12-07": 10530, "2026-12-08": 10514, "2026-12-09": 10570, "2026-12-10": 10471, "2026-12-11": 10535},
+    "601398": {"2026-12-07": 905, "2026-12-08": 890, "2026-12-09": 881, "2026-12-10": 892, "2026-12-11": 893},
+    "600362": {"2026-12-07": 2894, "2026-12-08": 3010, "2026-12-09": 2980, "2026-12-10": 2990, "2026-12-11": 2950},
+    "002155": {"2026-12-07": 1747, "2026-12-08": 1861, "2026-12-09": 1827, "2026-12-10": 1835, "2026-12-11": 1756},
+    "603659": {"2026-12-07": 1745, "2026-12-08": 1752, "2026-12-09": 1739, "2026-12-10": 1750, "2026-12-11": 1759}
+  },
+  "new_trades_after_1204": [
+    {
+      "id": 200, "account_id": "rightlong", "code": "600036", "name": "招商银行",
+      "side": "卖出", "qty": 1500, "price_raw_cents": 4224,
+      "cost_total_cents": null, "net_proceeds_cents": 6330931,
+      "fee_cents": 1901, "tax_cents": 3168, "trade_date": "2026-12-07",
+      "op_type": "止损", "reason": "甲3/3清仓，净得63309.31元（右长复盘20261207:25,:27）"
+    }
+  ]
+}

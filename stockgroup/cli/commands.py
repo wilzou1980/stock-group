@@ -594,6 +594,25 @@ def cmd_trader(args: argparse.Namespace) -> int:
     return run_trader(args)
 
 
+def cmd_settle_buys(args: argparse.Namespace) -> int:
+    """`settle-buys`：把买入成交计划落库（`--commit` 时写四表并回写现金）。
+
+    功能：转调 `cli/trader_run.py::settle_buys_run`；函数体不放本文件，只因本文件
+        已超 `plan.md` Q-23 的单文件 600 行上限。
+    参数：args 含 `trader_id`、`as_of`（date）、`plan`（`--plan` 文件路径，必填）、
+        `commit`（bool，缺省 False）、`db`、`json_output`。
+    返回：进程退出码，成功 0；异常由 `cli.main()` 按类型翻码。
+    异常：`DataMissingError`：库不在；`UsageError`：`--plan` 文件不存在或不是
+        合法 JSON 数组；`GateFailure`：缺表、账户行缺、计划缺键、持仓行状态不符、
+        或现金重放为负。
+    副作用：读 `--plan` 文件与行情；打印回执；`--commit` 时逐笔写 `trade` /
+        `holding` / `ratchet` / `stopcount` 四表并回写 `account.cash_cents`，
+        不加则一行都不写。
+    """
+    from stockgroup.cli.trader_run import settle_buys_run
+    return settle_buys_run(args)
+
+
 def cmd_screen(args: argparse.Namespace) -> int:
     """`screen`：股票筛选与十判据分档。
 
