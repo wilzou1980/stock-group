@@ -179,6 +179,38 @@ python -m stockgroup settle-buys <trader_id> <YYYY-MM-DD> --plan PATH [--db PATH
 
 > **取整口径注（2026-12-13 W214）**：本表数字按上表三格的**「量化到 0.01 分刻度再 `int()` 截断」**口径实跑所得。`002155` 的颈线 **1690** / 结构止损 **1629** 即此口径的结果（`1725 × 0.98 = 1690.50` 截断为 1690、`1646 × 0.99 = 1629.54` 截断为 1629）；**若按整数分上的 HALF_UP，会是 1691 / 1630**，本契约取前者。`600362`（2836 / 2749）与 `603659`（1704 / 1675）两写法同值，故此差异只影响「× 系数后尾数恰为 .50 .54 这类」的边界票，三票中仅 `002155` 命中，差 **1 分**。
 
+**浮点/取整的充分性证明（W220-1，2026-12-13 补）**
+
+上面的取整口径注给出了「同一票两种写法差 1 分」的实例，但只举实例不构成**充分性**：读者无法判断这是 4,606 只里偶然命中三票，还是口径本身在所有输入上都不稳定。本节把该问题收敛成一个可判定的命题，并给出实跑命令与真实输出。
+
+**命题**：对系数 `r ∈ {0.98, 0.99}`，取整数分 `base ∈ [100, 4999]`，令
+`raw = Decimal(base) * Decimal(r)`、`body = int(raw.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))`，
+则 `raw.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP) == raw` 恒成立——即**量化那一步是恒等变换（no-op）**，`body` 实际等于 `int(raw)` 即向下截断。这正是 §2.3.3(2a) 三格所写的行为。
+
+**证明方式**：不是推导后宣布结论，而是**穷举**。价格落在整数分上（`base` 为整数），系数是两位小数，`base × r` 的精确十进制乘积小数位必 ≤ 2 位（`base/1 × a/100`，分母只含 2 和 5 的因子，十进制可有限表示），因此量化到 0.01 刻度不改变任何一位。穷举只用于**确认「小数位 ≤ 2」这一前提在实现层面真的成立**（`Decimal(str)` 构造而非 `float` 相乘，否则浮点误差会把小数位撑到 15 位以上，结论立刻失效）——这一点本身是契约要求，不能省。
+
+**实跑命令原文**（在仓库根 `D:\AI文档\软件开发` 执行，解释器为项目解释器）：
+
+```
+"D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe" -c 'from decimal import Decimal,ROUND_HALF_UP;P=Decimal("0.01");print({r:sum(1 for b in range(100,5000) if (Decimal(b)*Decimal(r)).quantize(P,rounding=ROUND_HALF_UP)!=(Decimal(b)*Decimal(r))) for r in ("0.98","0.99","0.95","0.33","0.995","0.998")})'
+```
+
+**真实输出**（2026-12-13 实跑，逐字）：
+
+```
+{'0.98': 0, '0.99': 0, '0.95': 0, '0.33': 0, '0.995': 2450, '0.998': 3920}
+```
+
+字典值是「量化不是 no-op 的个数」，分母 4,900（`base` 取 100–4999）。`0.98` / `0.99` 命中 **0 / 4900**，即量化在全部 4,900 个整数分上都不改变值。
+
+**⚠️ 边界（必须一并读，单独引用上一句会得出错误结论）**：
+
+1. 该结论**只对两位小数（分母 100）的系数成立**，本轮已验证的是 `0.98` / `0.99`，另有 `0.95` / `0.33` 同样为 `0/4900` 可作旁证。
+2. **对其它系数未证明**。反例已在同一输出里：`0.995` 失效 **2,450 / 4900**（50%）、`0.998` 失效 **3,920 / 4900**（80%）——三位小数（分母 1000）时乘积小数位可达 3 位，量化不再恒等，`int()` 截断与「整分 HALF_UP」开始分道扬镳。
+3. 因此**日后新增任何系数都须重新跑上述命令验证，不得沿用本节结论**；系数一旦引入三位及以上小数，本节「先量化再截断」的措辞必须重写为显式的「整分 HALF_UP」，且表内样例数字需全部重算。
+4. 本节**不证明**「先量化再截断」对业务更正确——只证明在当前系数下两种写法**只在边界票上相差 1 分**（实例见上一条取整口径注的 `002155`：1690 vs 1691、1629 vs 1630）。选用哪种写法是口径决策（已由 W212/W214 定为本节所述写法），不是本节要论证的事。
+5. 本结论的前提是**实现用 `Decimal(str(值))` 构造而非 `float` 运算**。若实现里出现 `float` 中间量（如 `close * 0.98` 直接相乘），浮点表示误差会让乘积小数位远超 2 位，本节全部结论作废。契约要求：金额/价格一律走 `Decimal`，与「金额整数分」同一条红线。
+
 **⚠️ 这两条线在本口径下高度共线——必须让实现方知道**。因为 `区间最低价 ≤ 区间最低收盘价` 恒成立，两条线都从同一个 10 日窗口派生，只差 1% 与 2% 两个不同基准。全池实测（`tmp/w211_neck_vs_stop.py`，4,606 只可判、0 只因 bar 不足跳过）：**结构止损 ≥ 颈线 = 506 只（10.99%）**，此时颈线**永远不会**先于止损价被跌破，甲条件里「颈线」这条计数器等于空转；其余 **4,100 只（89.01%）** 颈线才高于止损价。样例（止损≥颈线）：`000012` min_low=300 min_close=303 止损=297 颈线=296；`000027` 596/599→590/587；`000031` 173/175→171/171。**本契约按手册原文写死，不因此改动口径。**用户 2026-12-13 已拍板接受该共线性（§十一 11.1 P-7），实现方不得以「两条线重复」为由自行改造其中任一基准。
 
 **（3）`ratchet`（8 列）**——**首个真正使用该表写方的代码**（现状 `RATCHET_UPDATE_SQL` 从未被引用）：
@@ -828,12 +860,83 @@ grep -c $'\r' <本次改动的每个文件>
 | 11 | `stockgroup/cli/parser.py` | `:45 SUBCOMMAND_PURPOSE` + 子命令注册 | **新增** `settle-buys` 子命令（`"--plan"` 必填、`"--commit"` 缺省 false、`_add_common_options`）；`SUBCOMMAND_PURPOSE` 加一行键 | 实现单 |
 | 12 | `stockgroup/cli/commands.py` | `:580` 之后 | **新增** `cmd_settle_buys`（不改 `cmd_trader`——它的 `:581` docstring 描述的是卖出侧五处，仍正确） | 实现单 |
 | 13 | `stockgroup/cli/trader_run.py` | `:56 run_trader` 之后 | **新增** `settle_buys_run`（不改 `run_trader`，它的 `:27` docstring「仅当 `--commit` 为真时写四表」仍正确） | 实现单 |
-| 14 | `stockgroup/traders/right.py` | `:649` docstring | 「右交的颈线止损已经通过 `holding.stop_price_cents` 进入基类的甲规则」**与 §2.3.3(2a) 矛盾**（右交应落 `neckline_cents`、`stop_price_cents=0`，否则同一颈线被两个计数器各数一遍，违反 `base.py:395-397`）→ 须改写 | `right.py` 的创建者 |
+| 14 | `stockgroup/traders/right.py` | `:649-650` docstring | 「右交的颈线止损已经通过 `holding.stop_price_cents` 进入基类的甲规则」**与 §2.3.3(2a) 矛盾**（右交应落 `neckline_cents`、`stop_price_cents=0`，否则同一颈线被两个计数器各数一遍，违反 `base.py:395-397`）→ 须改写 docstring。**性质：文档过时，非代码缺陷**，判定证据与派工原文见本节末「#14 派工指令」 | **`right.py` 的创建者（软件开发师，`git log --diff-filter=A` 记 2026-12-06）** |
 | 15 | `stockgroup/traders/rules.py` | `:35-39` docstring | 「买入口径见 `contracts/ledger-write-contracts.md` §十一 P-4，须另立一单定义建仓触发」→ P-4 已定，改为指向 `§2.3` | 实现单 |
 | 16 | `stockgroup/traders/buy.py` | `:92-93` 满仓守卫位置 | `len(held_codes) >= MAX_HOLDINGS` 在「已持仓加仓」分支之前 → 满仓时连对已持仓票加仓也被拒，Q-35 分批在满仓场景不可达（§2.3.7 已实测复现）→ 须挪到 `:95` 之后或加 `and candidate.code not in held_codes` | 另立一单（本契约只登记） |
 | 17 | `specs/001-stockgroup-pipeline/README.md` | `:112` | 「全仓没有任何持仓读写代码——`grep "FROM holding"` 0 条…还没有一段代码把 `Candidate.structure_cents` 写进 `holding.neckline_cents`」——`FROM holding` 已由 `cli/trader_run.py:274` 实现，该句已部分过时 | README 的创建者 |
-| 18 | `specs/001-stockgroup-pipeline/contracts/trader-contracts.md` | `:873` | 只写「候选的 `structure_cents` 放**颈线价**（`right.py:621-631`）」，**只覆盖右交**，未说明右长放的是止损价 → 须补 §2.3.3(2a) 的三账户分流表 | `trader-contracts.md` 的创建者 |
-| 19 | `specs/001-stockgroup-pipeline/contracts/trader-contracts.md` | `Candidate` 字段定义（`stockgroup/traders/types.py:36-56` 的契约对应处） | P-5 拍板 (a) 后需给 `Candidate` **新增 `neckline_cents: int \| None = None`**，并把 `structure_cents` 的语义按账户写清：右交 = 颈线（历史遗留）、右长 = 止损价、左长 = 初始止损价。左长的颈线走新字段，**不挤占 `structure_cents`** | `trader-contracts.md` 的创建者 |
+| 18 | `specs/001-stockgroup-pipeline/contracts/trader-contracts.md` | `:873`→**`:898`** | 只写「候选的 `structure_cents` 放**颈线价**（`right.py:621-631`）」，**只覆盖右交**，未说明右长放的是止损价 → 须补 §2.3.3(2a) 的三账户分流表。**✅ 已闭环**：W220-3 已改写为三账户分流 + 指向 §2.3.3(2a)，并新增 §2.0 权威源声明 | **已闭环**（W220-3，见 `docs/架构/回执_20261213_W220_契约取整与字段订正.md`） |
+| 19 | `specs/001-stockgroup-pipeline/contracts/trader-contracts.md` | `Candidate` 字段定义（`stockgroup/traders/types.py:36-56` 的契约对应处） | P-5 拍板 (a) 后需给 `Candidate` **新增 `neckline_cents: int \| None = None`**，并把 `structure_cents` 的语义按账户写清：右交 = 颈线（历史遗留）、右长 = 止损价、左长 = 初始止损价。左长的颈线走新字段，**不挤占 `structure_cents`**。**✅ 已闭环**：W220-4 已新增 §2.0 `Candidate` 字段表（`trader-contracts.md` L102–L125） | **已闭环**（W220-4，见 `docs/架构/回执_20261213_W220_契约取整与字段订正.md`） |
+
+#### #14 派工指令（W220-2，2026-12-13 技术架构师写成可执行形式）
+
+**性质判定：`right.py` 的 `should_exit` 代码行为是对的，错的只是 docstring 的一句措辞——属「文档过时」，不是代码缺陷。** 证据链三条（均可复跑）：
+
+1. `should_exit` 方法体**只有 `return None`**（`right.py:645-663`，方法体唯一语句在 `:663`），插件层根本不参与离场判定，所以 docstring 怎么写都不会造成重复判定。
+2. 颈线实际走 `holding.neckline_cents`：`traders/rules.py` 的 `neckline_cents()` 直接 `return holding.neckline_cents`，`traders/base.py:341-346` 把它作为 `neckline_cents=` 实参传给 `_pending_stop_line`。
+3. `traders/base.py:400-403` 的 `limits` 字典**三条线各取各自列**，代码中不存在「把颈线赋给 `stop_price_cents`」的语句。
+
+实测命令与真实输出（2026-12-13 实跑，逐字）：
+
+```
+$ grep -n "stop_price_cents" stockgroup/traders/right.py
+649:            右交的颈线止损已经通过 `holding.stop_price_cents` 进入基类的甲规则，
+```
+
+**只命中 docstring 这一行，方法体零命中** —— 这一条就是「文档问题而非实现问题」的判定依据。配套核对：
+
+```
+$ grep -n "neckline_cents" stockgroup/traders/right.py
+240:def _breakout_confirmed(bars: list[dict[str, Any]], end_index: int, neckline_cents: int) -> bool:
+253:        neckline_cents: 颈线价（分）。
+262:    if neckline_cents <= 0 or end_index - days < 0:
+268:    if not all(int(bar["close_cents"]) > neckline_cents for bar in tail):
+279:    return min(int(bar["close_cents"]) for bar in tail) > neckline_cents
+323:def _grade_at(bars: list[dict[str, Any]], end_index: int, neckline_cents: int, breakout_ok: bool) -> tuple[str, int]:
+334:        neckline_cents: 颈线价（分）。
+375:    if neckline_cents > 0:
+376:        gap = closes[-1] / Decimal(neckline_cents) - _ONE
+445:          code/name/close_cents/neckline_cents/grade/hits/breakout。
+566:        neckline_cents = shape[0]
+568:        breakout_ok = _breakout_confirmed(bars, end_index, neckline_cents)
+572:        grade, hits = _grade_at(bars, end_index, neckline_cents, breakout_ok)
+581:                "neckline_cents": neckline_cents,
+629:            neckline_cents = int(row["neckline_cents"])
+631:                f"底座 {int(row['bottom_count'])} 个低点，颈线 {neckline_cents} 分，"
+640:                    structure_cents=neckline_cents,
+```
+
+**注意 `:634-642` 的真实事实**：右交在选股阶段只填 `structure_cents=neckline_cents`（`:640`），**没有**填 `neckline_cents` 字段（该候选的 `neckline_cents` 保持 `None`）。这是**符合 §2.3.3(2a) 表 L147 的**——右交的颈线走 `structure_cents` 承载，落库段再把 `structure_cents` 写进 `neckline_cents` 列、`stop_price_cents` 落 `0`。所以**不要建议创建者「顺手把 `:640` 改成同时填两列」**：那会让右交也踩上「两列同值」的坑，恰是 `base.py:395-397` 明令禁止的。
+
+**改动内容（给创建者的建议原文，可照抄）**：把 `right.py:649-650` 两行 docstring 由
+
+```
+            右交的颈线止损已经通过 `holding.stop_price_cents` 进入基类的甲规则，
+            插件层不重复判定，避免同一件事两处口径。
+```
+
+改为
+
+```
+            右交的颈线止损经由 `holding.neckline_cents` 进入基类甲规则（选股阶段颈线装在
+            `Candidate.structure_cents`，落库时写入 `neckline_cents` 列、`stop_price_cents` 落 0），
+            插件层不重复判定，避免同一件事两处口径。
+```
+
+**验收命令（改完须贴真实输出，不许只写「已改」）**：
+
+```
+$ grep -n "holding.neckline_cents" stockgroup/traders/right.py    # 期望命中改后新句（:649）
+$ grep -c "stop_price_cents" stockgroup/traders/right.py          # 改前 1、改后仍 1（见下补正）
+$ grep -c $'\r' stockgroup/traders/right.py                       # 期望 0（无匹配 rc=1）
+$ D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe -m pytest tests/unit/test_right_loss_filter.py tests/unit/test_plugin_boundary.py tests/unit/test_close_reason.py tests/unit/test_trader_contracts.py -q
+```
+
+> **验收命令补正（W222 实跑后，2026-12-13）**：
+>
+> 1. **`tests/test_right.py` 不存在**——本仓库 `tests/` 下只有 `unit/` `integration/` `fixtures/` `golden/`，`ls tests/test_right.py` 报 No such file。上行已改为右交相关的四个真实文件（W222 实跑 **87 passed / 0 failed**）。该行原文属想当然写法，未实测就写了路径。
+> 2. **`grep -c "stop_price_cents"` 的「期望 0」与本次改后文案自相矛盾**。建议原文第 3 行自带 `` `stop_price_cents` 落 0 ``，必然命中 1 行；要求 0 只能把这个字段名从说明里删掉，那反而会让「落 0 到哪一列」变得不可读。**判定：改期望值，不改文案**——该命中在注释行（`:650`）不在代码行，「`should_exit` 方法体零命中」才是真正要验的事。
+
+**边界**：只改上述两行注释；**不许动 `should_exit` 的任何语句**（`:663` 的 `return None` 保持原样）；**不许动 `:629`/`:640` 的赋值逻辑**；改完换行符必须仍为 LF。本条不归技术架构师执行——团队规范 C-01 只许改自己创建的文件，`right.py` 创建者是软件开发师。
 
 > 本文件作者不改上述任何文件（团队规范 C-01：只改自己创建的文件）。
 

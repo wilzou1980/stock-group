@@ -2,6 +2,7 @@
   "as_of": "2026-12-04",
   "source": "quickstart.md §验收清单 + contracts/cli-contracts.md §trader/§screen 期望输出",
   "note": "判据是「该日重跑输出 == 本文件」，不是「今天的值 == 本文件」。全部金额为整数分。",
+  "realized_note": "rightlong 的 realized/unrealized 由 seed 现算：realized=0（无已完成买卖配对，两笔作废成交金额列为 NULL 不计）、unrealized=517327（持仓市值 19590800 − 持仓含费成本 19073473）。此二项是 profit_cum_cents 的分解，不构成独立证据源；左长两分项来自复盘原件，属独立基准。",
   "principal_cents": 20000000,
   "accounts": {
     "rightlong": {

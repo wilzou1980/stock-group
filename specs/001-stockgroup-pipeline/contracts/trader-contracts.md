@@ -99,6 +99,31 @@ class TraderBase(ABC):
 >
 > **`buy()` 现为薄委托**：判定逻辑在 `stockgroup/traders/buy.py:43` 的 `plan_buy()`，后者调 `stockgroup/traders/addposition.py:329` 的 `check_add_position()`；`base.py` 只做转发。原因是 `base.py` 已 594 行（工作区版，`wc -l` 实测），当时按 Q-23 的 600 行上限预留余量。**契约只约束 `buy()` 的对外签名与语义，不约束内部怎么拆文件。**（注：Q-23 已于 2026-12-12 降为建议值，此处保留的是既有拆分的成因记录，不是继续拆的依据。）
 
+### 2.0 `Candidate` —— 插件选股的返回单元（W220-4 补，2026-12-13）
+
+> **本节地位**：`Candidate` 是基类 `scan_candidates()` 与 `buy()` 之间唯一的数据载体，字段语义属**数据契约**，以本节为权威。**落库时哪个值写进哪一列**属写入契约，以 `ledger-write-contracts.md` §2.3.3(2a) 为权威。两处**不重复维护同一句话**：本节描述「字段里装什么」，写契约描述「装的东西写到哪」。若两者表述冲突，语义以本节为准、列映射以写契约为准。
+
+代码实体：`stockgroup/traders/types.py:35-63`（`@dataclass(slots=True)`）。**契约此节此前完全缺失该类型**，导致实现已加 `neckline_cents` 而契约无据（W220-4 的成因）。
+
+| 字段 | 类型 | 默认值 | 含义 | 右交 `right` | 右长 `rightlong` | 左长 `leftlong` |
+|---|---|---|---|---|---|---|
+| `code` | `str` | 必填 | 6 位股票代码 | 同 | 同 | 同 |
+| `name` | `str` | 必填 | 股票名称，进报告 | 同 | 同 | 同 |
+| `reason` | `str` | 必填 | 触发买入的判据说明，进报告 | 同 | 同 | 同 |
+| `tier` | `str` | `""` | 分档 A/B/C/D，**非右交策略留空** | `"A"`（只返回 A 级） | `""` | `""` |
+| `structure_cents` | `int \| None` | `None` | **结构位价格（分/股）**，供止损参考；`None` 表示该票无结构位 | **颈线价**（历史遗留命名，语义即颈线） | **止损价**（`close − 2×ATR14`） | **初始止损价**（结构止损与 2×ATR 取高者，算法见 `ledger-write-contracts.md` §2.3.3(2a-左长)） |
+| `neckline_cents` | `int \| None` | `None` | **颈线价（分/股）**，P-5 拍板后新增；**只有需要「第二条线」的账户才填** | `None`（颈线已由 `structure_cents` 承载，**不得重复填**） | `None`（右长不设颈线，见下） | **颈线价**（建仓区最低收盘价 −2%） |
+
+**为什么必须分两列、不许合并成一个值**：基类 `_pending_stop_line`（`traders/base.py:371`）对「止损价」「颈线」「吊灯线」三条线**各自独立计数**，`base.py:400-403` 的 `limits` 字典分别取 `holding.stop_price_cents` / `neckline_cents` / 吊灯线。若把同一个价格同时填进两列，等于把两个独立计数器指向同一个值，`base.py:395-399` 的注释逐字写明后果：**会让「止损价破 2 日 + 颈线破 1 日」被误判成已满 3 日**（甲规则要求连续 3 个交易日收盘低于线才离场）。这不是风格偏好，是判定正确性问题。
+
+**禁止事项（任一违反即返工）**：
+
+1. **不许让两列同值**。右交人工把 `structure_cents` 之外的 `neckline_cents` 也填成颈线价、或左长把 `structure_cents` 复制到 `neckline_cents`，都会触发上述误判。
+2. **左长不许取 `structure_cents` 当颈线**。左长的 `structure_cents` 是初始止损价（`max(结构止损, 2×ATR止损)`），与颈线是两个不同算法、两个不同数值，取错会让左长按止损价当颈线计数。
+3. **右长的 `neckline_cents` 必须留 `None`**。手册 `右侧A级交易策略手册（重建）.md:136` 提到颈线可用「有效前低下方 1%–2% 或 MA60」，但**代码里没有实现这条线**（实测 `grep -rn "MA60\|ma60" stockgroup/traders/*.py` 只命中 `right.py:354` 与 `addposition.py:343`，`rightlong.py` 零命中）。留 `None`/落 `0` 表示「不设」，**不许为了对齐手册临时补一条实现**——那是新口径，须先走口径表拍板。
+4. **`None` 与 `0` 不是同一个意思**。`None` = 该账户/该票没有这条线；`0` = 落库后表示「该线不设」，基类对 `limit <= 0` 直接跳过（`base.py:405-407`）。两者在 `Candidate` 层可用 `None`，落库层必须显式写 `0`（列是 `INTEGER NOT NULL`），**不许把 `None` 直接写库**。
+5. **不许在落库段从 `bar` 重算这两列**。红线 5（`ledger-write-contracts.md` §2.3.8 第 5 条）：决策阶段算什么，落库就写什么，重算等于两套口径。
+
 ### 2.1 `compute_fees`
 
 ```python
@@ -870,7 +895,7 @@ lo52 = min(b.low for b in bars[max(0, t - 249): t + 1])   # scan_core.py:191，2
 
 **「只买 A」的落地口径**：`scan_candidates()` **只返回 A 级**，不是返回整段形态池。依据 `right.py:598-634`：内部先调 `scan_shape_pool()` 拿到整段形态池（含 `grade` 字段），再 `if row["grade"] != TIER_A: continue`（`:618`）逐个筛掉，最后返回 `list[Candidate]`；A 级为 0 只时返回空列表。**分级统计（`stat['graded']` / `tier_a..d`）统计的是整段形态池 1,142 只，与 `scan_candidates()` 的返回长度不是同一个量**——12-03 的 `tier_a = 0`，故 `scan_candidates()` 返回 0 只。对账时不要用返回长度去核 `graded`。
 
-候选的 `structure_cents` 放**颈线价**（`right.py:621-631`），供基类颈线止损使用。
+候选的 `structure_cents` 放**颈线价**（`right.py:629 neckline_cents = int(row["neckline_cents"])` → `:640 structure_cents=neckline_cents`），供基类颈线止损使用；右交的 `neckline_cents` 字段留 `None`，落库时由 `structure_cents` 写入 `neckline_cents` 列、`stop_price_cents` 落 `0`。**三账户的完整分流不在本节重复**：字段语义见 §2.0 `Candidate` 表，落库列映射见 `ledger-write-contracts.md` §2.3.3(2a)（该表含代码行号）。
 
 #### 3.3.7 `stat` 键全表
 
