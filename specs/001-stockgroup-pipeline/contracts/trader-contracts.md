@@ -83,7 +83,7 @@ class TraderBase(ABC):
 > **签名订正（2026-12-06，W23）**：本块原写「`float` 入参、`float` 出参、`buy(code, as_of, reason)`、`sell(code, as_of, op_type, reason)`、`check_t_plus_1(holding, as_of)`」，**现改为上表的实签名**，依据三条：
 > ① 规范 3.2-⑪「金额必须用 `decimal.Decimal` 禁 float」，`float` 签名本身就不合规；
 > ② 实现 `stockgroup/traders/base.py:186`/`:208`/`:227`/`:407`/`:465`/`:517` 与测试 `tests/unit/test_fees.py:65`、`tests/unit/test_trader_contracts.py:284`/`:306` 全部按新签名写且已通过；
-> ③ `buy`/`sell` 返回 `dict` 而非 `Trade`，是因为它们**只算不写库**——落库由 `account/ledger.py` 在同一事务内执行（与 §2.5 同一口径：判定与落库分离）。
+> ③ `buy`/`sell` 返回 `dict` 而非 `Trade`，是因为它们**只算不写库**（与 §2.5 同一口径：判定与落库分离）。**落库不在 `account/ledger.py`**——该文件 241 行全是纯计算（`cash_after_trades:54` / `check_equations:132` 等），无连接、无 `INSERT`/`UPDATE`、无事务。写入口径见 `ledger-write-contracts.md`。
 > **`check_t_plus_1` 取 `buy_date: str` 而非 `holding`**：只需要买入日与判定日两个字符串，传整个 `Holding` 会把账户模型耦合进纯日历判定；实现 `:227-241` 一行 `return as_of > buy_date` 即完成。
 
 > **`buy()` 扩到十个形参（2026-12-07 W52 补充，依据 W43 实现 `c0e7f3d`）**：`buy()` 在原六个参数之后追加四个**带默认值的可选关键字参数**——`holding` / `bars` / `valuation` / `indicators`。它们的存在理由只有一个：**左长计划内分批的五条件需要这四个输入**，而 `buy()` 是唯一入口，别无他处可取。

@@ -165,7 +165,7 @@ CREATE TABLE IF NOT EXISTS trade (
     name                  TEXT    NOT NULL,      -- 成交时证券简称（按当日快照重算，非 universe 冻结名）
     side                  TEXT    NOT NULL,      -- 买卖方向，取值仅 '买入' / '卖出'
     qty                   INTEGER NOT NULL,      -- 成交数量，单位：股，必须为正整数
-    price_raw_cents       INTEGER NOT NULL,      -- 原始成交价，未扣费，单位：分
+    price_raw_cents       INTEGER NOT NULL,      -- 计划成交价，未扣费，单位：分。含费金额看 cost_total_cents / net_proceeds_cents；tests/fixtures/seed_20261204.sql 的本列是含费单价占位（买入 ROUND_HALF_UP(cost_total/qty)、卖出 ROUND_HALF_UP(net/qty)），不得作原始成交价判据
     cost_total_cents      INTEGER,               -- 买入总支出 = 成交额×(1+0.0003)，单位：分；卖出时留空
     net_proceeds_cents    INTEGER,               -- 卖出净得 = 成交额×(1-0.0003-0.0005)，单位：分；买入时留空
     fee_cents             INTEGER NOT NULL,      -- 手续费，单位：分，万三双边

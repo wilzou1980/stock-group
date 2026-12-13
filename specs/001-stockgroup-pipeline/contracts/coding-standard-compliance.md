@@ -137,6 +137,80 @@
 
 **`TraderBase` 行数风险（必须提前管）**：基类要装「止损甲乙丙 + 费用 + T+1 + 禁买期 + 仓位 + 报账四等式」，按现有 `acct_20261204.py` 的密度估算约 380~450 行。若超 500 行，**拆成 `traders/base.py`（方法契约与状态机）+ `traders/rules.py`（纯计算：费用、ATR、5% 线、防线取 max）**，基类只保留「调 rules + 落库」。这个拆分方案现在写清楚，是为了避免实现时「为了不超行数把逻辑塞进插件」——那会直接破坏「共享基类」这条硬要求。
 
+#### 3.5.1 单函数超 60 行登记（硬约束，2026-12-13 全面 AST 实测）
+
+**背景（如实登记，不粉饰）**：单函数 ≤60 行是**硬约束**，但 2026-12-13 前**从未做过全仓核查**，也没建过登记表。2026-12-13 00:26 首次全仓 AST 实测（`ast.FunctionDef.end_lineno - lineno + 1`）发现：**生产代码（`stockgroup/` + `tools/`）共 57 个函数超 60 行**，最大的 171 行。这不是新引入的，是长期无人核对的既有存量。
+
+登记口径：只登**生产代码**；`data/_w*_verify/`、`sessions/`、`tests/` 下的脚本不登（一次性核查脚本，不属交付物）。
+
+| 行数 | 位置 | 函数 |
+|---:|---|---|
+| 171 | `stockgroup/ui/render.py:306` | `_page_index` |
+| 170 | `stockgroup/traders/addposition.py:369` | `check_add_position` |
+| 164 | `stockgroup/traders/right.py:425` | `scan_shape_pool` |
+| 158 | `stockgroup/ui/render.py:551` | `_page_trading` |
+| 158 | `stockgroup/cli/report_run.py:114` | `run_report` |
+| 158 | `stockgroup/cli/parser.py:111` | `build_parser` |
+| 140 | `tools/fix_bot_permission.py:92` | `main` |
+| 138 | `stockgroup/screener/tier.py:123` | `screen` |
+| 136 | `stockgroup/cli/commands.py:597` | `cmd_screen` |
+| 134 | `stockgroup/ui/render.py:714` | `_page_issues` |
+| 132 | `stockgroup/cli/commands.py:1008` | `_collect_impl` |
+| 116 | `stockgroup/traders/buy.py:43` | `plan_buy` |
+| 101 | `stockgroup/data/wind.py:357` | `fetch_wind_quotes` |
+| 106 | `stockgroup/cli/trader_run.py:526` | `build_payload`（2026-12-13 W202 加 `realized_cents`/`unrealized_cents` 后由 101 增至 106 行；超限属 ADR-112 存量，本批只加 5 行不改结构，登记留档） |
+| 100 | `stockgroup/screener/tier.py:263` | `self_check` |
+| 93 | `stockgroup/report/brief.py:341` | `_section_team` |
+| 91 | `stockgroup/report/model_build.py:48` | `build_account` |
+| 91 | `stockgroup/data/check.py:1049` | `_check_meta_gaps_total` |
+| 90 | `stockgroup/data/fetch_quote.py:114` | `merge_snapshot` |
+| 86 | `stockgroup/traders/base.py:284` | `apply_stops` |
+| 86 | `stockgroup/cli/commands.py:175` | `cmd_ingest` |
+| 86 | `stockgroup/cli/commands.py:492` | `cmd_check` |
+| 85 | `stockgroup/traders/rightlong.py:209` | `scan_candidates` |
+| 84 | `stockgroup/data/check.py:1142` | `_check_meta_same_source` |
+| 83 | `stockgroup/traders/forceexit.py:76` | `check_force_exit` |
+| 83 | `stockgroup/data/fetch.py:509` | `collect_all` |
+| 82 | `stockgroup/pipeline/runner.py:98` | `run_pipeline` |
+| 78 | `stockgroup/pipeline/runner.py:617` | `_stage_screen` |
+| 78 | `stockgroup/data/fetch_io.py:367` | `compute_validate` |
+| 78 | `tools/check_sql.py:285` | `main` |
+| 75 | `stockgroup/cli/report_mail.py:46` | `deliver_mail` |
+| 74 | `stockgroup/traders/right.py:164` | `_shape_at` |
+| 74 | `stockgroup/data/fetch_io.py:291` | `write_meta_json` |
+| 73 | `stockgroup/ui/sources.py:291` | `read_run_progress` |
+| 73 | `stockgroup/pipeline/gates.py:426` | `_gate_ten_criteria` |
+| 72 | `stockgroup/report/mail.py:95` | `brief_to_html` |
+| 70 | `stockgroup/screener/fundamental.py:28` | `judge_fundamental` |
+| 70 | `stockgroup/pipeline/runner.py:697` | `_stage_traders` |
+| 70 | `stockgroup/cli/trader_run.py:56` | `run_trader` **← W189 新增（47→70）** |
+| 70 | `stockgroup/cli/commands.py:323` | `cmd_ingest_hub` **← W188 新增（68→70）** |
+| 69 | `tools/check_field_comments.py:223` | `main` |
+| 67 | `stockgroup/data/ingest_hub.py:1979` | `_ingest_trading_dataset` |
+| 67 | `stockgroup/account/ledger.py:132` | `check_equations` |
+| 66 | `stockgroup/pipeline/gates.py:501` | `_gate_attachment_md5` |
+| 65 | `stockgroup/ui/server.py:241` | `do_GET` |
+| 65 | `stockgroup/data/check.py:1299` | `run_check` |
+| 64 | `stockgroup/traders/leftlong.py:315` | `scan_candidates` |
+| 63 | `stockgroup/traders/base.py:420` | `buy` |
+| 63 | `stockgroup/data/ingest_hub.py:1629` | `_build_f10` |
+| 63 | `stockgroup/data/check.py:517` | `_check_dataset` |
+| 62 | `stockgroup/data/ingest_hub.py:1565` | `_build_snapshot` |
+| 62 | `stockgroup/cli/commands.py:111` | `cmd_account_init` |
+| 61 | `stockgroup/pipeline/runner.py:455` | `_stage_collect` |
+| 61 | `stockgroup/pipeline/runner.py:236` | `_drive` |
+| 61 | `stockgroup/data/store.py:312` | `_ingest_kinds` |
+| 61 | `stockgroup/data/ingest_hub.py:2154` | `ingest_range` |
+| 61 | `stockgroup/cli/commands.py:429` | `_require_hub_tables` |
+
+**处置原则**：
+
+1. **新代码一律不得新增超 60 行函数**。改动既有超限函数时（如 W188 的 +2、W189 的 +23），**不得让它继续变长**——要么把新增逻辑提到独立小函数，要么把该函数拆开。新派工一律按此把关。
+2. **上表存量**：登记留档、本批不动。拆一个 170 行的函数风险高于收益，且当前无修改需求驱动。
+3. **超过 100 行的 14 个**（`_page_index` … `fetch_wind_quotes`/`build_payload`）是拆分优先队列，等有明确修改需求时顺手拆。
+4. 本表由 `ast` 实测生成，不是估算；重跑口径见本节末。
+5. **注意**：`run_trader`（W189）与 `cmd_ingest_hub`（W188）标注了来源，是为区分「新增违规」与「存量」。W189 那次 47→70 属新增违规，已列返工建议。
+
 ### 3.6 数字写入约定：判据阈值 vs 实测记录（开发经理 2026-12-05 裁定）
 
 文档、契约、注释里出现数字时，**先判断它会不会被拿去当 PASS/FAIL 的判据**，两类处理不同：

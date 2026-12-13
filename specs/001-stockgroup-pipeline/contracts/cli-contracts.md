@@ -214,6 +214,15 @@ python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
 
 **行为**：读账户 → 套用止损甲乙丙 → 出复盘四段 → 出次日挂单计划。**不写数据库**（只读复盘），写库需 `--commit`（默认 false，防误操作）。
 
+`--commit` 的写入口径见 `ledger-write-contracts.md`（本节只列边界，细节以该文件为准）：
+
+- **写入范围**：仅当日**已定价的卖出决策**，判据为 `price_cents is not None and deferred is False`。`price_cents is None` 的甲-止损价/颈线/吊灯决策语义是「次日开盘价成交」，价未知，**不得落 trade**（`trade.price_raw_cents` 为 `NOT NULL`，写 NULL 必撞 `IntegrityError`）。
+- **买入不落库**：`buy()` 当前零生产调用方，`candidates` 不含 qty 与金额。买入落库须由调用方显式传入成交计划 dict，**禁止**实现成「跑一遍 `buy()` 自动建仓」。
+- **五处持久状态**：`trade` / `holding` / `ratchet` / `stopcount` 四表 + `account.cash_cents` 同步。
+- **事务**：一次 `--commit` = 一个 `BEGIN IMMEDIATE`，失败整笔回滚。
+- **幂等**：七元组判重，重复者 **skip**（静默跳过并打印），不拒绝、不产生两行。
+- **退出码**：0 = 成功或全部 skip；1 = `UsageError`（参数错）；2 = `GateFailure`（CHECK/FK/NOT NULL 违反、四等式不平）；3 = `DataMissingError`（库文件不存在）。失败一律整笔回滚。
+
 **期望输出**（JSON 结构，`--json` 时）：
 
 > **⚠ 本节这一块已被实测推翻，暂不作为实现依据（2026-12-10 W108 登记，待拍板）**
