@@ -288,6 +288,68 @@ def read_trade_data_meta() -> dict[str, Any]:
     return {"ok": True, "meta": meta, "error": None}
 
 
+def _progress_payload(
+    *,
+    ok: bool,
+    state: str,
+    progress: dict[str, Any] | None,
+    lock_held: bool,
+    stalled: bool,
+    compact: str,
+    error: str | None,
+) -> dict[str, Any]:
+    """拼进度回包（六个分支字段一律齐全，免得调用方各自造字典）。
+
+    功能：把 `read_run_progress` 各分支的公共字段收成一处，
+          杜绝某个分支少字段导致渲染层 KeyError。
+    参数：
+        ok: 读取本身是否成功。
+        state: NOT_STARTED / RUNNING / SUCCESS / FAILED / STALLED / MALFORMED。
+        progress: 进度文件原文，无则 None。
+        lock_held: CLI 锁是否存在。
+        stalled: 是否判定为卡住。
+        compact: 跑批日紧凑串。
+        error: 失败原因，无则 None。
+    返回：
+        可直接返回给上层的字典。
+    异常：无。
+    副作用：无。
+    """
+    return {
+        "ok": ok,
+        "state": state,
+        "progress": progress,
+        "lock_held": lock_held,
+        "stalled": stalled,
+        "run_date": compact,
+        "error": error,
+    }
+
+
+def _is_stalled(raw: dict[str, Any]) -> bool:
+    """判断 RUNNING 的进度是否已超时卡住。
+
+    功能：`updated_at` 是契约规定的 UTC 文本；超过 `PROGRESS_STALL_SECONDS`
+          没更新即判 STALLED。解析失败按「未卡住」处理并在上层保持原状态。
+    参数：
+        raw: 进度文件原文。
+    返回：
+        True 表示卡住。
+    异常：无（ValueError 内部消化）。
+    副作用：无。
+    """
+    if str(raw.get("overall_status", "NOT_STARTED")) != "RUNNING":
+        return False
+    updated = raw.get("updated_at")
+    if not isinstance(updated, str):
+        return False
+    try:
+        stamp = datetime.strptime(updated, config.DATETIME_FORMAT_UTC).replace(tzinfo=UTC)
+    except ValueError:
+        return False
+    return (datetime.now(tz=UTC) - stamp).total_seconds() > PROGRESS_STALL_SECONDS
+
+
 def read_run_progress(run_compact: str | None = None) -> dict[str, Any]:
     """读复盘进度文件（UI 唯一进度来源，绝不读 SQLite 猜进度）。
 
@@ -299,8 +361,7 @@ def read_run_progress(run_compact: str | None = None) -> dict[str, Any]:
             `data/outputs/<YYYYMMDD>/`，那个日期是「哪一天跑的」，不是「数据到哪天」。
     返回：
         {"ok": bool, "state": str, "progress": dict|None,
-         "lock_held": bool, "stalled": bool, "run_date": str,
-         "error": str|None}。
+         "lock_held": bool, "stalled": bool, "run_date": str, "error": str|None}。
         state ∈ {"NOT_STARTED", "RUNNING", "SUCCESS", "FAILED",
                  "STALLED", "MALFORMED"}。
     异常：无（内部消化）。
@@ -309,58 +370,42 @@ def read_run_progress(run_compact: str | None = None) -> dict[str, Any]:
     compact = run_compact or today_compact()
     out_dir = config.OUTPUTS_DIR / compact
     progress_path = out_dir / "run_progress.json"
-    lock_path = out_dir / ".lock"
-    lock_held = lock_path.is_file()
+    lock_held = (out_dir / ".lock").is_file()
 
     if not progress_path.is_file():
-        return {
-            "ok": True,
-            "state": "NOT_STARTED",
-            "progress": None,
-            "lock_held": lock_held,
-            "stalled": False,
-            "run_date": compact,
-            "error": None,
-        }
+        return _progress_payload(
+            ok=True,
+            state="NOT_STARTED",
+            progress=None,
+            lock_held=lock_held,
+            stalled=False,
+            compact=compact,
+            error=None,
+        )
 
     try:
         raw = json.loads(progress_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        return {
-            "ok": False,
-            "state": "MALFORMED",
-            "progress": None,
-            "lock_held": lock_held,
-            "stalled": False,
-            "run_date": compact,
-            "error": f"进度文件不可解析：{exc}",
-        }
+        return _progress_payload(
+            ok=False,
+            state="MALFORMED",
+            progress=None,
+            lock_held=lock_held,
+            stalled=False,
+            compact=compact,
+            error=f"进度文件不可解析：{exc}",
+        )
 
-    overall = str(raw.get("overall_status", "NOT_STARTED"))
-    stalled = False
-    if overall == "RUNNING":
-        updated = raw.get("updated_at")
-        if isinstance(updated, str):
-            try:
-                # 契约规定 updated_at 是 UTC 文本，故补上 UTC 时区再与当前时刻比
-                stamp = datetime.strptime(updated, config.DATETIME_FORMAT_UTC).replace(
-                    tzinfo=UTC
-                )
-                stalled = (
-                    datetime.now(tz=UTC) - stamp
-                ).total_seconds() > PROGRESS_STALL_SECONDS
-            except ValueError:
-                stalled = False
-
-    return {
-        "ok": True,
-        "state": "STALLED" if stalled else overall,
-        "progress": raw,
-        "lock_held": lock_held,
-        "stalled": stalled,
-        "run_date": compact,
-        "error": None,
-    }
+    stalled = _is_stalled(raw)
+    return _progress_payload(
+        ok=True,
+        state="STALLED" if stalled else str(raw.get("overall_status", "NOT_STARTED")),
+        progress=raw,
+        lock_held=lock_held,
+        stalled=stalled,
+        compact=compact,
+        error=None,
+    )
 
 
 def read_gaps_files() -> dict[str, Any]:

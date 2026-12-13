@@ -1,17 +1,21 @@
 """本机看板 HTTP 服务：只绑回环、只读静态、唯一写入口。
 
 功能：用 Python 标准库 `http.server` 提供三页只读看板与两个只读 `/api` 端点；
-      唯一的写入口 POST /api/run 只允许调用 `python -m stockgroup run <当日>`，
-      当前后端未实现，故该端点返回 501 禁用态，绝不伪造执行。
+      唯一的写入口 POST /api/run 以 `subprocess` 调用
+      `python -m stockgroup run <当日>` 真跑流水线，并发第二个请求返回 409，
+      绝不在 HTTP 处理器里直接写库、直接改表或直接调交易员函数。
 参数：create_server(port=0) 的端口；0 表示由系统分配空闲端口。
 返回：create_server 返回已绑定但未 serve_forever 的 HTTPServer 实例。
 异常：端口被占用时 OSError 由调用方处理；请求解析失败一律转 4xx。
 副作用：
     · 监听 127.0.0.1:<port>（绝不绑 0.0.0.0）；
-    · 只读磁盘上的设计资产与 data/ 下文件，不写任何文件；
+    · 只读磁盘上的设计资产与 data/ 下文件；唯一例外是 POST /api/run 会起一个
+      CLI 子进程，由该子进程按契约自己写进度文件与 `.lock`；
     · 每次请求往 stderr 打一行访问日志（可用 quiet=True 关掉）。
 
 依据：`.specify/memory/constitution.md` 第五条 v1.2；
+      `specs/001-stockgroup-pipeline/contracts/cli-contracts.md` §13.8 / §13.11
+      （A 方案：subprocess 调 CLI，禁止线程内直调 runner.run()）；
       `docs/需求/需求_20261208_UI三页重构.md`（B-04/B-05/C-03）。
 """
 
@@ -19,7 +23,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
 import sys
+import threading
+import time
 import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,9 +64,114 @@ PAGE_ROUTES: frozenset[str] = frozenset({"/", "/trading", "/issues"})
 # /api 只读端点
 API_STATUS_PATH: str = "/api/run-status"
 
+# 唯一写入口
+API_RUN_PATH: str = "/api/run"
+
+# 与 CLI 共用的锁文件名：由 `python -m stockgroup run` 阶段 0 以
+# `O_CREAT|O_EXCL` 独占创建（`pipeline/runner.py:LOCK_FILE_NAME`），落在
+# `data/outputs/<跑批日>/.lock`。UI **只读它的存在性、绝不创建第二套锁**——
+# 两套锁必然出现「UI 认为在跑、CLI 认为没在跑」（契约 §13.11）。
+RUN_LOCK_FILE_NAME: str = ".lock"
+
+# 起子进程后等它真正拿到锁的时限与轮询间隔。
+# 子进程要先 import 一遍包再走到阶段 0，给 5 秒足够；超时即如实报「未取得锁」。
+RUN_LOCK_CONFIRM_SECONDS: float = 5.0
+RUN_LOCK_POLL_SECONDS: float = 0.05
+
+# 本进程内互斥：只为消除「检查锁 → 起子进程」这段窗口在**同一进程内**的竞态，
+# 不是第二套锁文件；并发真相始终以 CLI 的 .lock 为准。
+_SPAWN_MUTEX = threading.Lock()
+
 
 class _OriginRejected(Exception):
     """来源校验未通过，请求被判定为非回环来源。"""
+
+
+def _run_command_text(as_of: str) -> str:
+    """拼出给人看的启动命令文本。
+
+    功能：生成与 CLI 手册逐字一致的那条命令，供响应体 `command` 字段与测试比对。
+    参数：
+        as_of: 跑批日，形如 2026-12-13。
+    返回：
+        形如 `python -m stockgroup run 2026-12-13` 的字符串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return f"python -m stockgroup run {as_of}"
+
+
+def _run_argv(as_of: str) -> list[str]:
+    """拼出实际交给 subprocess 的参数表。
+
+    功能：用当前解释器（`sys.executable`）执行 `-m stockgroup run <当日>`，
+          保证与手动敲同一条命令完全等价，不另写一套启动逻辑。
+    参数：
+        as_of: 跑批日。
+    返回：
+        参数列表，首项为解释器绝对路径。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return [sys.executable, "-m", "stockgroup", "run", as_of]
+
+
+def _display_path(path: Path) -> str:
+    """把绝对路径转成相对项目根的展示用路径。
+
+    功能：页面与响应体里的路径一律用 `data/outputs/...` 这种相对形式，
+          不把本机绝对路径写进对外内容。
+    参数：
+        path: 任意路径。
+    返回：
+        相对 config.PROJECT_ROOT 的 POSIX 风格路径；不在项目内时返回原样。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    try:
+        return path.relative_to(config.PROJECT_ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _run_lock_path(as_of: str) -> Path:
+    """给出 CLI 那一把锁的路径。
+
+    功能：`data/outputs/<跑批日紧凑串>/.lock`，与 `pipeline/runner.py` 的
+          `LOCK_FILE_NAME` 同目录同名——UI 只读它，不自己创建。
+    参数：
+        as_of: 跑批日，形如 2026-12-13。
+    返回：
+        锁文件的 Path。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    compact = as_of.replace("-", "")
+    return config.OUTPUTS_DIR / compact / RUN_LOCK_FILE_NAME
+
+
+def _wait_for_lock(lock_path: Path, proc: Any) -> bool:
+    """等子进程真正拿到 CLI 的锁。
+
+    功能：轮询锁文件是否出现，直到超时或子进程提前退出。
+          只有锁真的出现才算「启动成功」，避免拿 `Popen` 成功冒充流水线在跑。
+    参数：
+        lock_path: CLI 锁文件路径。
+        proc: subprocess.Popen 实例，用于判断子进程是否已提前退出。
+    返回：
+        True 表示锁已出现（流水线确已在跑）；False 表示超时或子进程已退出。
+    异常：无。
+    副作用：睡眠等待，最多 RUN_LOCK_CONFIRM_SECONDS 秒。
+    """
+    deadline = time.monotonic() + RUN_LOCK_CONFIRM_SECONDS
+    while time.monotonic() < deadline:
+        if lock_path.is_file():
+            return True
+        if proc.poll() is not None:
+            # 子进程已退出：再查一次，防止它取了锁又秒退的极端情形
+            return lock_path.is_file()
+        time.sleep(RUN_LOCK_POLL_SECONDS)
+    return lock_path.is_file()
 
 
 def _is_loopback_origin(origin: str, port: int) -> bool:
@@ -89,6 +201,77 @@ def _is_loopback_origin(origin: str, port: int) -> bool:
         return False
     # 缺省端口（80/443）不是本服务的端口，一律按不符处理
     return origin_port == port
+
+
+def _dumps(payload: dict[str, Any]) -> str:
+    """把响应字典序列化成对外 JSON 文本。
+
+    功能：统一 `ensure_ascii=False`（中文原因要可读）与两空格缩进，
+          让 curl 出来的回包直接能看，不出现 \\uXXXX。
+    参数：
+        payload: 待序列化的字典。
+    返回：
+        JSON 文本。
+    异常：payload 含不可序列化对象时抛 TypeError（不吞）。
+    副作用：无。
+    """
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
+def _run_failed_payload(
+    as_of: str,
+    command: str,
+    reason: str,
+    **extra: Any,
+) -> dict[str, Any]:
+    """拼「没有启动成功」的回包体。
+
+    功能：`started` / `ok` 恒为 False，任何拒绝分支都不许把 `started` 写成 True；
+          原因与日期来源集中在这里，避免多分支写法走样。
+    参数：
+        as_of: 跑批日。
+        command: 实际执行的命令行文本。
+        reason: 给用户看的中文原因。
+        **extra: 附加字段，如 `lock_file`、`pid`、`exit_code`。
+    返回：
+        可直接 JSON 序列化的字典。
+    异常：无。
+    副作用：无。
+    """
+    payload: dict[str, Any] = {
+        "ok": False,
+        "started": False,
+        "reason": reason,
+        "date": as_of,
+        "date_source": "server",
+        "command": command,
+    }
+    payload.update(extra)
+    return payload
+
+
+def _run_started_payload(as_of: str, command: str, pid: int) -> dict[str, Any]:
+    """拼「已启动」的回包体。
+
+    功能：只有真等到 CLI `.lock` 才调用它，`started=true` 的唯一出口。
+    参数：
+        as_of: 跑批日。
+        command: 实际执行的命令行文本。
+        pid: 子进程号。
+    返回：
+        可直接 JSON 序列化的字典。
+    异常：无。
+    副作用：无。
+    """
+    return {
+        "ok": True,
+        "started": True,
+        "reason": "已启动，进度见 data/outputs/<跑批日>/run_progress.json。",
+        "date": as_of,
+        "date_source": "server",
+        "command": command,
+        "pid": pid,
+    }
 
 
 class _BoardHandler(BaseHTTPRequestHandler):
@@ -135,7 +318,11 @@ class _BoardHandler(BaseHTTPRequestHandler):
         副作用：无。
         """
         sock = self.server.server_address  # type: ignore[attr-defined]
-        return int(sock[1])
+        # server_address 在类型上是 (host, port) | str | Buffer 的联合，
+        # 本服务恒为 TCP 二元组；先收窄成 tuple 再取端口，避免直接下标触发 mypy [index]。
+        if isinstance(sock, tuple):
+            return int(sock[1])
+        raise TypeError(f"server_address 不是 TCP 元组：{sock!r}")
 
     def _common_headers(self) -> dict[str, str]:
         """给所有响应加安全头。
@@ -252,29 +439,9 @@ class _BoardHandler(BaseHTTPRequestHandler):
         path = unquote(raw_path)
 
         try:
-            # 1) 静态白名单：精确匹配，不做任何目录拼接
-            if path in STATIC_WHITELIST:
-                self._serve_static(path)
+            if self._try_serve_static(path):
                 return
-            if path.startswith("/static/"):
-                self._send_text(
-                    HTTPStatus.NOT_FOUND,
-                    "<!doctype html><meta charset=\"utf-8\"><title>404</title>"
-                    "<p>静态资源不在白名单内。</p>",
-                )
-                return
-
-            # 2) /api 只读端点
-            if path.startswith("/api/"):
-                self._check_origin()
-                if path == API_STATUS_PATH:
-                    snap = collect_snapshot()
-                    self._send_json(HTTPStatus.OK, render_run_status(snap))
-                    return
-                self._send_json(
-                    HTTPStatus.NOT_FOUND,
-                    '{"ok": false, "error": "unknown api route"}',
-                )
+            if self._try_serve_api(path):
                 return
 
             # 3) 页面路由
@@ -304,6 +471,54 @@ class _BoardHandler(BaseHTTPRequestHandler):
                 '{"ok": false, "error": "internal error"}',
             )
 
+    def _try_serve_static(self, path: str) -> bool:
+        """按白名单发静态文件；未命中返回 False 交回上层继续路由。
+
+        功能：静态路径**精确匹配**，不做任何目录拼接，杜绝路径穿越。
+        参数：
+            path: 已解码的请求路径。
+        返回：
+            True 表示已处理并写响应；False 表示不是静态路径。
+        异常：无。
+        副作用：命中时读盘并写响应。
+        """
+        if path in STATIC_WHITELIST:
+            self._serve_static(path)
+            return True
+        if path.startswith("/static/"):
+            self._send_text(
+                HTTPStatus.NOT_FOUND,
+                '<!doctype html><meta charset="utf-8"><title>404</title>'
+                "<p>静态资源不在白名单内。</p>",
+            )
+            return True
+        return False
+
+    def _try_serve_api(self, path: str) -> bool:
+        """按 /api 只读端点发响应；未命中返回 False。
+
+        功能：/api 下**所有**路径先做回环来源校验，再区分已知端点，
+              未知端点一律 404，不给任何写入机会。
+        参数：
+            path: 已解码的请求路径。
+        返回：
+            True 表示已处理并写响应；False 表示不是 /api 路径。
+        异常：
+            _OriginRejected: 来源非回环同端口，由 do_GET 转 403。
+        副作用：命中时写响应；只读。
+        """
+        if not path.startswith("/api/"):
+            return False
+        self._check_origin()
+        if path == API_STATUS_PATH:
+            self._send_json(HTTPStatus.OK, render_run_status(collect_snapshot()))
+            return True
+        self._send_json(
+            HTTPStatus.NOT_FOUND,
+            '{"ok": false, "error": "unknown api route"}',
+        )
+        return True
+
     def _serve_static(self, path: str) -> None:
         """从白名单取文件并发送。
 
@@ -332,14 +547,15 @@ class _BoardHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         """处理 POST：唯一受控写入口 /api/run。
 
-        功能：只接受 /api/run；其余路径 404。当前后端
-              `stockgroup.pipeline.runner.cmd_run` 仍是 NotImplementedError，
-              因此如实返回 501 禁用态，说明「为什么点不了、等什么」。
+        功能：只接受 /api/run；其余路径 404。以 `subprocess` 起
+              `python -m stockgroup run <当日>`，并发控制复用 CLI 自己的
+              `data/outputs/<当日>/.lock`：锁已在（或本进程内已有一次正在起）
+              → 409，不排队、不并发；真起起来了 → 202 + `started=true`。
               请求体里的任何业务参数一律不采纳，日期取服务器当日。
         参数：无（从 self.path 与 self.rfile 取）。
         返回：无。
         异常：内部异常转 500。
-        副作用：只读磁盘（判断后端是否实现）；不写库、不写文件、不起子进程。
+        副作用：起一个 CLI 子进程；不写库、不写文件、不碰 CLI 的锁文件。
         """
         raw_path = urlsplit(self.path).path
         path = unquote(raw_path)
@@ -358,27 +574,162 @@ class _BoardHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if path != "/api/run":
+        if path != API_RUN_PATH:
             self._send_json(
                 HTTPStatus.NOT_FOUND,
                 '{"ok": false, "error": "unknown api route"}',
             )
             return
 
-        # 唯一写入口的唯一落点：后端未实现 → 501 禁用态
-        payload = json.dumps(
-            {
-                "ok": False,
-                "disabled": True,
-                "reason": "后端未实现：cmd_run 仍是 NotImplementedError，进度文件不会产生。",
-                "date": today_dashed(),
-                "date_source": "server",
-                "command": "python -m stockgroup run <当日>",
-            },
-            ensure_ascii=False,
-            indent=2,
+        self._handle_run_request()
+
+    def _handle_run_request(self) -> None:
+        """处理 /api/run：拿窗口期互斥后交给真实启动流程。
+
+        功能：见模块级锁文件说明——并发以 CLI 的 `.lock` 为准。
+              本方法只负责「进程内窗口期互斥 + 兜底异常」，具体分支见
+              `_launch_or_reject`；拆开是为了单函数不超 60 行（代码规范 D-05 硬约束）。
+        参数：无。
+        返回：无。
+        异常：内部异常转 500（已在本方法内消化并打完整栈）。
+        副作用：可能起 CLI 子进程、可能终止未取到锁的子进程。
+        """
+        as_of = today_dashed()
+        lock_path = _run_lock_path(as_of)
+        command = _run_command_text(as_of)
+
+        # ① 进程内窗口期互斥：不排队，拿不到锁的当面拒
+        if not _SPAWN_MUTEX.acquire(blocking=False):
+            self._reply_run_failure(
+                HTTPStatus.CONFLICT,
+                as_of,
+                command,
+                "已有一个启动请求正在处理，同一时刻只允许一个复盘。",
+            )
+            return
+
+        try:
+            self._launch_or_reject(as_of, lock_path, command)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            # 只吞已知的 I/O、解析与数据库错误，且必打完整栈——不静默
+            self.log_message("POST %s 处理失败：%r", self.path, exc)
+            traceback.print_exc(file=sys.stderr)
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                '{"ok": false, "started": false, "error": "internal error"}',
+            )
+        finally:
+            _SPAWN_MUTEX.release()
+
+    def _reply_run_failure(
+        self,
+        status: int,
+        as_of: str,
+        command: str,
+        reason: str,
+        **extra: Any,
+    ) -> None:
+        """回一个「没有启动成功」的 JSON，如实带原因与可选细节。
+
+        功能：把 409/500 各分支的重复字典拼装收成一处，避免同一字段
+              在多分支里写法走样（`started` 恒 False，不许被写成 True）。
+        参数：
+            status: HTTP 状态码（409 或 500）。
+            as_of: 跑批日。
+            command: 实际执行的命令行文本。
+            reason: 给用户看的中文原因。
+            **extra: 附加字段，如 `lock_file`、`pid`、`exit_code`。
+        返回：无。
+        异常：无。
+        副作用：写响应。
+        """
+        self._send_json(status, _dumps(_run_failed_payload(as_of, command, reason, **extra)))
+
+    def _launch_or_reject(self, as_of: str, lock_path: Path, command: str) -> None:
+        """真起子进程并在确认取到 CLI 锁后回 202；任何不确定都如实拒。
+
+        功能：② 锁已在 → 409；③ Popen 失败 → 500；④ 起不来锁 → 409/500；
+              ⑤ 拿到锁 → 202。所有判断都以 CLI 的 `.lock` 为准，
+              不拿 `Popen` 返回对象成功冒充「流水线在跑」。
+        参数：
+            as_of: 跑批日。
+            lock_path: 本跑批日对应的 CLI 锁文件路径。
+            command: 命令行文本（仅用于回包展示）。
+        返回：无。
+        异常：OSError / ValueError / sqlite3.Error 由调用方兜底。
+        副作用：起子进程；写响应。
+        """
+        if lock_path.is_file():
+            self._reply_run_failure(
+                HTTPStatus.CONFLICT,
+                as_of,
+                command,
+                "当日已有复盘在跑：CLI 锁文件 "
+                f"data/outputs/{as_of.replace('-', '')}/{RUN_LOCK_FILE_NAME} 存在，"
+                "按契约不排队、不并发。若确认是陈锁，请按手册人工删除后重试。",
+                lock_file=_display_path(lock_path),
+            )
+            return
+
+        try:
+            proc = subprocess.Popen(
+                _run_argv(as_of),
+                cwd=str(config.PROJECT_ROOT),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+        except OSError as exc:
+            self._reply_run_failure(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                as_of,
+                command,
+                f"子进程启动失败：{exc}",
+            )
+            return
+
+        if not _wait_for_lock(lock_path, proc):
+            self._report_launch_not_confirmed(as_of, command, proc)
+            return
+
+        self._send_json(
+            HTTPStatus.ACCEPTED,
+            _dumps(_run_started_payload(as_of, command, proc.pid)),
         )
-        self._send_json(HTTPStatus.NOT_IMPLEMENTED, payload)
+
+    def _report_launch_not_confirmed(self, as_of: str, command: str, proc: Any) -> None:
+        """子进程起了但没等到 CLI 锁时，按「活着 / 已退出」分别如实回报。
+
+        功能：宁可报失败也不谎报 `started=true`——这是「不伪造能跑」的落点。
+        参数：
+            as_of: 跑批日。
+            command: 命令行文本。
+            proc: Popen 返回对象（或测试替身，只需 `poll()` 与 `pid`）。
+        返回：无。
+        异常：无。
+        副作用：写响应。
+        """
+        exit_code = proc.poll()
+        if exit_code is None:
+            self._reply_run_failure(
+                HTTPStatus.CONFLICT,
+                as_of,
+                command,
+                f"子进程已起（pid={proc.pid}）但 "
+                f"{RUN_LOCK_CONFIRM_SECONDS:g} 秒内未取得 CLI 锁，"
+                "无法确认流水线在跑。请查 data/outputs/ 与进程状态。",
+                pid=proc.pid,
+            )
+            return
+        self._reply_run_failure(
+            HTTPStatus.INTERNAL_SERVER_ERROR,
+            as_of,
+            command,
+            f"子进程立即退出（exit_code={exit_code}），未取得锁，"
+            "流水线没有跑起来。请直接跑该命令查看报错。",
+            exit_code=exit_code,
+        )
 
 
 def create_server(port: int = DEFAULT_PORT, *, quiet: bool = True) -> ThreadingHTTPServer:
@@ -413,7 +764,17 @@ def main(port: int = DEFAULT_PORT, *, quiet: bool = False) -> int:
     副作用：监听回环端口直到被中断。
     """
     httpd = create_server(port=port, quiet=quiet)
-    host, actual_port = httpd.server_address[0], httpd.server_address[1]
+    addr = httpd.server_address
+    # server_address 的类型是 (host, port) | str | Buffer 的联合；
+    # TCP 服务恒为二元组，这里显式收窄并对 bytes 主机名解码，
+    # 既满足 mypy 的 [str-bytes-safe]（f-string 里塞 bytes 会印出 b'...'），
+    # 也保证启动行一定是人类可读的 http://127.0.0.1:<port>/。
+    host = addr[0]
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    elif not isinstance(host, str):
+        host = str(host)
+    actual_port = int(addr[1]) if isinstance(addr, tuple) else port
     print(f"stockgroup 看板已启动：http://{host}:{actual_port}/", flush=True)
     print("只绑回环 127.0.0.1，Ctrl+C 结束。", flush=True)
     try:

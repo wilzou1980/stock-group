@@ -96,6 +96,42 @@ def _request(
         conn.close()
 
 
+# ============ 零、真实产物目录守卫（任何用例都不许写进 data/outputs/） ============
+
+
+@pytest.fixture(autouse=True)
+def guard_real_outputs_dir() -> Any:
+    """禁止任何用例在真实 `data/outputs/` 下新增/删除条目。
+
+    功能：`POST /api/run` 的用例若忘了替换 `subprocess.Popen` 或忘了把
+          `config.OUTPUTS_DIR` 指向临时目录，就会真起一个 CLI 子进程，
+          往真实产物目录写 `.lock` 与 `run_progress.json`——实测发生过一次
+          （pid 15504，锁 `data/outputs/20261213/.lock`）。这里用前后快照比对兜底，
+          让这种污染当场变红，而不是靠人记得替换替身。
+    参数：无。
+    返回：生成器，不产出值。
+    异常：用例期间真实产物目录的条目集合发生变化即 AssertionError。
+    副作用：每个用例前后各扫一次 `data/outputs/`（只读）。
+    """
+    from stockgroup import config as _config
+
+    real = Path(_config.DATA_DIR) / "outputs"
+
+    def _snapshot() -> set[str]:
+        if not real.is_dir():
+            return set()
+        return {p.name for p in real.iterdir()}
+
+    before = _snapshot()
+    yield
+    after = _snapshot()
+    assert before == after, (
+        "用例污染了真实产物目录 data/outputs/："
+        f"新增 {sorted(after - before)}，消失 {sorted(before - after)}。"
+        "请把 config.OUTPUTS_DIR 指向临时目录，并替换 subprocess.Popen。"
+    )
+
+
 @pytest.fixture(scope="module")
 def running_server() -> Any:
     """起一个只绑回环的临时 UI 服务，供全模块复用。
@@ -201,22 +237,259 @@ def test_api_unknown_route_is_404(running_server: tuple[str, int]) -> None:
     assert status == 404, f"未知 /api 路由必须 404，实际 {status}"
 
 
-# ============ 三、唯一写入口 = 后端未实现禁用态 ============
+# ============ 三、唯一写入口 = 真起 CLI 子进程（契约 §13.8 / §13.11 的 A 方案） ============
 
 
-def test_post_run_returns_disabled_state(running_server: tuple[str, int]) -> None:
-    """POST /api/run 当前必须返回「后端未实现」禁用态，不许假装能跑。"""
+@pytest.fixture
+def out_root() -> Any:
+    """在仓库内自建一个临时 outputs 根目录。
+
+    功能：本组用例会查/造 `data/outputs/<跑批日>/.lock`，绝不能落在真实 data/ 下，
+          否则测试会污染真实产物目录、留下假锁挡住真跑。
+          **不用 pytest 的 tmp_path**：本机 DSH 沙箱下 pytest 建临时目录会报
+          `PermissionError: [WinError 5]`（同一根因也让
+          `tests/integration/test_20261204_seed_replay.py` 的 4 个用例 error）。
+          **也不用 tempfile.mkdtemp**：实测它建出来的目录在该沙箱里自己不可写
+          （在其下 mkdir / 写文件一律 WinError 5），而用 `Path.mkdir` 建的目录正常，
+          故这里用确定性目录名 + mkdir。
+    参数：无。
+    返回：生成器，产出临时 outputs 根目录。
+    异常：目录创建失败由 mkdir 抛出（不应静默跳过）。
+    副作用：在 `data/tmp/` 下建一个以 `_w217_` 开头的目录，用例结束整目录删除。
+    """
+    import shutil
+    import uuid
+
+    from stockgroup import config as _config
+
+    base = Path(_config.TMP_DIR)
+    root = base / f"_w217_{uuid.uuid4().hex[:12]}"
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        yield root
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def _redirect_outputs(monkeypatch: pytest.MonkeyPatch, root: Path) -> Path:
+    """把 config.OUTPUTS_DIR 指向本用例的临时目录。
+
+    功能：隔离 `.lock` 的位置，避免写到真实 `data/outputs/`。
+    参数：
+        monkeypatch: pytest 的 monkeypatch（用例结束自动还原）。
+        root: `out_root` fixture 给出的临时目录。
+    返回：该临时目录。
+    异常：无。
+    副作用：改一个模块级常量的指向，用后自动还原。
+    """
+    monkeypatch.setattr("stockgroup.config.OUTPUTS_DIR", root)
+    return root
+
+
+class _FakeProc:
+    """替身进程：只实现被服务端用到的 `pid` 与 `poll()`。"""
+
+    def __init__(self, pid: int = 4321) -> None:
+        self.pid = pid
+
+    def poll(self) -> None:
+        """始终报「还在跑」，避免服务端把替身判成秒退。"""
+        return
+
+
+def _fake_popen_factory(
+    lock_path: Path,
+    calls: list[list[str]],
+    *,
+    create_lock: bool = True,
+    pid: int = 4321,
+) -> Any:
+    """造一个会记录调用、并按需写出 CLI 锁文件的 Popen 替身。
+
+    功能：真实 Popen 会去跑整条流水线（几十秒且会写库），测试不能真起；
+          但服务端判定「启动成功」的依据是 **CLI 的 .lock 是否出现**，
+          所以替身必须在被调用时把锁文件写出来，才能走到 202 那条分支。
+    参数：
+        lock_path: 本次跑批日对应的 CLI 锁文件路径。
+        calls: 收集每次调用参数表的列表，供断言命令行是否与预期逐字一致。
+        create_lock: 是否模拟 CLI 阶段 0 取锁成功（False 用来越权测试「没取到锁」）。
+        pid: 替身进程号。
+    返回：
+        可直接替换 subprocess.Popen 的可调用对象。
+    异常：无。
+    副作用：写一个锁文件（在临时目录内）。
+    """
+
+    def _fake_popen(argv: list[str], **_kwargs: Any) -> _FakeProc:
+        calls.append(list(argv))
+        if create_lock:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            lock_path.write_text(f"pid={pid} at=test\n", encoding="utf-8")
+        return _FakeProc(pid)
+
+    return _fake_popen
+
+
+def test_post_run_starts_real_cli_subprocess(
+    running_server: tuple[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """POST /api/run 必须真起 `python -m stockgroup run <当日>`，返回 202 且 started=true。
+
+    这是「写入口接通」的核心断言：旧实现恒 501，本用例能把它与 501 区分开。
+    """
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    lock_path = srv._run_lock_path(srv.today_dashed())
+    calls: list[list[str]] = []
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
+
     _host, port = running_server
     status, _headers, payload = _request(port, "POST", "/api/run")
-    assert status == 501, f"后端未实现时 POST /api/run 必须 501，实际 {status}"
     data = json.loads(payload.decode("utf-8"))
-    assert data["disabled"] is True, f"必须标记 disabled=True，实际 {data}"
-    assert data["ok"] is False, f"必须标记 ok=False，实际 {data}"
-    assert data.get("reason"), f"必须给出禁用原因，实际 {data}"
+
+    assert status == 202, f"启动成功必须 202（不是 501），实际 {status}，响应 {data}"
+    assert data["ok"] is True, f"必须 ok=True，实际 {data}"
+    assert data["started"] is True, f"必须 started=True，实际 {data}"
+    assert data["pid"] == 4321, f"响应须给出真实 pid，实际 {data}"
+    assert len(calls) == 1, f"必须恰好起一次子进程，实际 {len(calls)} 次"
+    # 反向守卫：501 已经不可能是这条端点的正常返回
+    assert status != 501
 
 
-def test_post_run_ignores_business_params(running_server: tuple[str, int]) -> None:
-    """请求体里的业务参数一律不采纳，日期取服务器当日。"""
+def test_post_run_command_field_matches_actual_argv(
+    running_server: tuple[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """响应体的 `command` 必须与实际拼出的命令行逐字一致，不许写别的命令。"""
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    lock_path = srv._run_lock_path(srv.today_dashed())
+    calls: list[list[str]] = []
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
+
+    _host, port = running_server
+    status, _headers, payload = _request(port, "POST", "/api/run")
+    data = json.loads(payload.decode("utf-8"))
+    today = srv.today_dashed()
+
+    assert status == 202, f"实际 {status}，响应 {data}"
+    assert calls, "没有起子进程，断言会空转"
+    argv = calls[0]
+    assert argv == [sys.executable, "-m", "stockgroup", "run", today], (
+        f"子进程参数必须是解释器 + -m stockgroup run <当日>，实际 {argv}"
+    )
+    assert data["command"] == f"python -m stockgroup run {today}", (
+        f"command 字段与实际命令不一致：{data['command']}"
+    )
+    # 不允许出现「占位符当日」这种糊弄写法
+    assert "<当日>" not in data["command"]
+
+
+def test_post_run_conflict_when_cli_lock_held(
+    running_server: tuple[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """CLI 锁已存在时必须 409，且**一次子进程都不许起**（不排队、不并发）。"""
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    lock_path = srv._run_lock_path(srv.today_dashed())
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.write_text("pid=999 at=test\n", encoding="utf-8")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
+
+    _host, port = running_server
+    status, _headers, payload = _request(port, "POST", "/api/run")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 409, f"锁被占必须 409，实际 {status}，响应 {data}"
+    assert data["started"] is False, f"被拒时不得报 started=true，实际 {data}"
+    assert data["ok"] is False, f"被拒时 ok 必须为 False，实际 {data}"
+    assert calls == [], f"锁已存在时不许起子进程，实际起了 {len(calls)} 次"
+    assert "lock_file" in data, f"被拒时须指明是哪把锁，实际 {data}"
+
+
+def test_post_run_second_concurrent_request_is_409(
+    running_server: tuple[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """同一时刻第二个 POST 必须 409——用进程内启动窗口互斥模拟「第一个还在起」。"""
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    lock_path = srv._run_lock_path(srv.today_dashed())
+    calls: list[list[str]] = []
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
+
+    _host, port = running_server
+    # 占住「正在起子进程」的窗口，模拟第一个请求尚未返回
+    acquired = srv._SPAWN_MUTEX.acquire(blocking=False)
+    assert acquired, "互斥锁应可立即取得（前置条件）"
+    try:
+        status, _headers, payload = _request(port, "POST", "/api/run")
+    finally:
+        srv._SPAWN_MUTEX.release()
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 409, f"并发第二个必须 409，实际 {status}，响应 {data}"
+    assert data["started"] is False, f"并发被拒时不得报 started=true，实际 {data}"
+    assert calls == [], f"并发被拒时不许起子进程，实际起了 {len(calls)} 次"
+
+
+def test_post_run_reports_failure_when_lock_never_appears(
+    running_server: tuple[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """子进程起了但限时内没拿到锁 → 不得谎报成功（ok/started 必须为 False）。"""
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    lock_path = srv._run_lock_path(srv.today_dashed())
+    calls: list[list[str]] = []
+    # create_lock=False：替身永远不写出 .lock，模拟「起了但没在跑流水线」
+    monkeypatch.setattr(
+        srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls, create_lock=False)
+    )
+    # 把等待窗口压到极短，避免用例拖时间
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 0.2)
+
+    _host, port = running_server
+    status, _headers, payload = _request(port, "POST", "/api/run")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 409, f"没确认到锁必须如实报冲突/失败，实际 {status}，响应 {data}"
+    assert data["started"] is False, f"没拿到锁绝不能报 started=true，实际 {data}"
+    assert data["ok"] is False, f"没拿到锁绝不能报 ok=true，实际 {data}"
+    assert len(calls) == 1, "这一条是「起了但没取到锁」，应当恰好起过一次"
+
+
+def test_post_run_ignores_business_params(
+    running_server: tuple[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """请求体里的业务参数一律不采纳，日期取服务器当日。
+
+    注意：必须同样替换 Popen 并把 OUTPUTS_DIR 指向临时目录——
+    早期版本漏了这两步，会让用例真的起一个 CLI 子进程、
+    往真实 `data/outputs/<当日>/` 写锁与进度文件，污染真实产物目录。
+    """
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    lock_path = srv._run_lock_path(srv.today_dashed())
+    calls: list[list[str]] = []
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
+
     _host, port = running_server
     body = json.dumps({"date": "2020-01-01", "send_mail": True}).encode("utf-8")
     status, _headers, payload = _request(
@@ -227,9 +500,13 @@ def test_post_run_ignores_business_params(running_server: tuple[str, int]) -> No
         body=body,
     )
     data = json.loads(payload.decode("utf-8"))
-    assert status == 501, f"后端未实现时仍应 501，实际 {status}"
+
+    assert status == 202, f"替身已取到锁，应当 202，实际 {status}，响应 {data}"
     assert data["date_source"] == "server", f"日期必须取服务器当日，实际 {data}"
+    assert data["date"] == srv.today_dashed(), f"日期必须是服务器当日，实际 {data}"
     assert "2020-01-01" not in payload.decode("utf-8"), "请求体日期不得被采纳"
+    assert calls and "2020-01-01" not in calls[0], f"请求体日期不得进命令行，实际 {calls}"
+    assert "send_mail" not in payload.decode("utf-8"), "请求体开关不得回显"
 
 
 def test_post_unknown_api_is_404(running_server: tuple[str, int]) -> None:

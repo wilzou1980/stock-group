@@ -646,7 +646,8 @@ class RightTrader(TraderBase):
         """右交不额外离场：结构止损与 5% 线都在基类。
 
         功能：
-            右交的颈线止损已经通过 `holding.stop_price_cents` 进入基类的甲规则，
+            右交的颈线止损经由 `holding.neckline_cents` 进入基类甲规则（选股阶段颈线装在
+            `Candidate.structure_cents`，落库时写入 `neckline_cents` 列、`stop_price_cents` 落 0），
             插件层不重复判定，避免同一件事两处口径。
 
         参数：
