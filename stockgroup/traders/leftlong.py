@@ -29,15 +29,28 @@ from typing import Any
 from stockgroup import config
 from stockgroup.account.models import Holding
 from stockgroup.traders.base import Candidate, DataPort, ExitDecision, TraderBase
+from stockgroup.traders.rightlong import _atr14
+
+# ATR14 复用右长的实现（契约 §2.3.3(2a-左长) 已实测无循环导入）：
+# `rightlong.py` 只依赖 base/config/account.models，不反向 import 本模块
 
 # 距离刻度：回撤与缩量比都保留 4 位小数，与契约阈值比较
 _RATIO_STEP: Decimal = Decimal("0.0001")
+
+# 价格刻度：分→元的两位小数，两条止损线都要量化到分
+_PRICE_STEP: Decimal = Decimal("0.01")
 
 # 换手率口径里的百分比换算：成交量单位是手，1 手 = 100 股
 _SHARES_PER_LOT: Decimal = Decimal(100)
 
 # 流通股市值的单位换算：float_mv 单位是万元，× 1e4 得到元
 _WAN_TO_YUAN: Decimal = Decimal(10000)
+
+# 颈线折扣：颈线 = 建仓区最低收盘价 −2%（手册 `左侧A级交易策略手册（重建）.md:104`）
+_NECKLINE_RATIO: Decimal = Decimal("0.98")
+
+# 结构止损折扣：结构止损 = 区间最低价 −1%（手册 `:38`、`:149`）
+_STRUCTURE_RATIO: Decimal = Decimal("0.99")
 
 
 def _min_valuation_pct(valuation: dict[str, Any] | None) -> Decimal | None:
@@ -239,6 +252,117 @@ def _stabilized(bars: list[dict[str, Any]]) -> bool:
     return int(today["close_cents"]) > min_close and int(today["low_cents"]) > min_low
 
 
+def _skipped_pool_item(item: dict[str, Any]) -> bool:
+    """判断可交易池里的一行是否应直接跳过。
+
+    功能：
+        三种情况跳过：①缺代码；②ST 股（`st` 列为 1）；③进入退市整理期
+        （`delist_phase` 非 `'0'`/空）。
+        `delist_phase` 是标记列，不能直接判真值——字符串 `'0'` 在 Python 里是
+        真值，直接判会把整池剔光。
+
+    参数：
+        item: 池内一行（含 code / st / delist_phase）。
+
+    返回：True 表示该行应跳过。
+
+    异常：无（`st` 非数字按 0 处理）。
+
+    副作用：无。
+    """
+    if not str(item.get("code", "")):
+        return True
+    if int(item.get("st", 0) or 0) == 1:
+        return True
+    delist_flag = str(item.get("delist_phase", "") or "").strip()
+    return delist_flag not in ("", "0")
+
+
+def _left_lines(bars: list[dict[str, Any]]) -> tuple[int | None, int | None]:
+    """算左长的两条线：颈线与初始止损价（契约 §2.3.3(2a-左长)，P-5 拍板 (a)）。
+
+    功能：
+        窗口取 `bars[-(LEFTLONG_B5_WINDOW+1):-1]`，即**前 10 个交易日、不含当日**，
+        与 `_stabilized` 同一窗口口径（但绝不复用它的 `bool` 返回值当价格）：
+
+        · 颈线 `neckline_cents` = `ROUND_HALF_UP(区间最低收盘价 × 0.98)`；
+        · 结构止损 = `ROUND_HALF_UP(区间最低价 × 0.99)`；
+        · 2×ATR 止损 = `ROUND_HALF_UP(当日收盘 − 2 × ATR14)`；
+        · 初始止损 `stop_price_cents` = `max(结构止损, 2×ATR止损)`——
+          多头取价高者离现价更近、触发更早，故更保守（手册 `:149`「取更近者」）。
+
+        **ATR 无值时 fail-closed**：`_atr14` 在 bar 不足或 TR 不足 14 根时返回 0，
+        此时 2×ATR 那条线不存在，初始止损直接取结构止损。
+        绝不许把 `close − 0` 当止损价——那等于止损价 = 收盘价，一有下跌就触发。
+
+    参数：
+        bars: 日 K 升序列表，末根为当日。
+
+    返回：`(颈线价, 初始止损价)`，均为分/股；窗口不足 11 根时返回 `(None, None)`。
+
+    异常：无。
+
+    副作用：无。
+    """
+    window = config.LEFTLONG_B5_WINDOW
+    if len(bars) < window + 1:
+        return None, None
+    history = bars[-(window + 1) : -1]
+    min_close = min(int(bar["close_cents"]) for bar in history)
+    min_low = min(int(bar["low_cents"]) for bar in history)
+    neckline = int(
+        (Decimal(min_close) * _NECKLINE_RATIO).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
+    )
+    structure = int(
+        (Decimal(min_low) * _STRUCTURE_RATIO).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
+    )
+    atr_cents = _atr14(bars)
+    if atr_cents <= 0:
+        return neckline, structure
+    atr_stop = int(
+        (
+            Decimal(int(bars[-1]["close_cents"]))
+            - Decimal(config.STOP_ATR_MULTIPLE) * Decimal(atr_cents)
+        ).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
+    )
+    return neckline, max(structure, atr_stop)
+
+
+def _candidate_of(
+    code: str,
+    name: str,
+    bars: list[dict[str, Any]],
+    reason: str,
+) -> Candidate:
+    """把一只通过五门的票组装成 `Candidate`，并带上左长的两条线。
+
+    功能：
+        两条线由 `_left_lines` 算出后随候选传出；落库段只取候选里的值，
+        **不得从 bar 现算**（契约 §2.3.8 红线 5）。
+        七门通过者 bar 数已 ≥ 40，窗口必然够，故 `None` 只作防御性兜底。
+
+    参数：
+        code: 6 位股票代码。
+        name: 股票名称。
+        bars: 该票日 K 升序列表（末根为当日）。
+        reason: 触发买入的判据说明。
+
+    返回：填好 `neckline_cents` 与 `structure_cents` 的候选。
+
+    异常：无。
+
+    副作用：无。
+    """
+    neckline, stop_cents = _left_lines(bars)
+    return Candidate(
+        code=code,
+        name=name,
+        reason=reason,
+        structure_cents=stop_cents,
+        neckline_cents=neckline,
+    )
+
+
 def recheck_five_gates(
     valuation: dict[str, Any] | None,
     bars: list[dict[str, Any]],
@@ -330,17 +454,10 @@ class LeftLongTrader(TraderBase):
         as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
         rows: list[tuple[Decimal, Candidate]] = []
         for item in data.pool(as_of_text):
+            if _skipped_pool_item(item):
+                continue
             code = str(item.get("code", ""))
             name = str(item.get("name", ""))
-            if not code:
-                continue
-            if int(item.get("st", 0) or 0) == 1:
-                continue
-            # delist_phase 是标记列：'0'/'' 表示未进入退市整理，非 0 值才算退市整理股；
-            # 不能直接判真值——字符串 '0' 在 Python 里是真值，直接判会把整池剔光
-            delist_flag = str(item.get("delist_phase", "") or "").strip()
-            if delist_flag not in ("", "0"):
-                continue
             # ①估值分位：三套取最小，≤15% 才过
             min_pct = _min_valuation_pct(data.valuation(code, as_of_text))
             if min_pct is None or min_pct > Decimal(str(config.LEFTLONG_PCT_LIMIT)):
@@ -373,7 +490,7 @@ class LeftLongTrader(TraderBase):
                 f"估值分位 {min_pct}%（≤{config.LEFTLONG_PCT_LIMIT}%），回撤 {drop * Decimal(100)}%，"
                 f"距顶 {_days_since_top(bars)} 个自然日，缩量比 {s4a}/{s4b}"
             )
-            rows.append((drop, Candidate(code=code, name=name, reason=reason)))
+            rows.append((drop, _candidate_of(code, name, bars, reason)))
         rows.sort(key=lambda pair: pair[0])
         return [candidate for _, candidate in rows]
 

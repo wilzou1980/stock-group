@@ -52,8 +52,15 @@ class Candidate:
     reason: str
     # 分档结果 A/B/C/D，非右交策略时留空
     tier: str = ""
-    # 结构位价格（分/股），用于后续止损价参考，可为 None
+    # 结构位价格（分/股），用于后续止损价参考，可为 None。
+    # 各账户语义不同：右交 = 颈线价（历史遗留）、右长 = 2×ATR 止损价、左长 = 初始止损价
     structure_cents: int | None = None
+    # 颈线价（分/股），左长 P-5 拍板新增；右交/右长该字段为 None（不需要第二条线）。
+    # 必须与 structure_cents 分开存，不得合并成一个值：`_pending_stop_line`
+    # （`base.py:371`）对「止损价」「颈线」「吊灯线」三条线各自独立计数，
+    # 两列填同一个价会让「止损价破 2 日 + 颈线破 1 日」被误判成已满 3 日
+    # （`base.py:395-397` 注释明令禁止）
+    neckline_cents: int | None = None
 
 
 @dataclass(slots=True)

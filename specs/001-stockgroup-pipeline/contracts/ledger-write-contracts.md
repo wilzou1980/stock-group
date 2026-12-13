@@ -146,11 +146,40 @@ python -m stockgroup settle-buys <trader_id> <YYYY-MM-DD> --plan PATH [--db PATH
 |---|---|---|---|---|
 | `right`（右交） | **颈线价** | `traders/right.py:629 neckline_cents = int(row["neckline_cents"])` → `:640 structure_cents=neckline_cents` | **`0`**（手册 `A股筑底突破颈线选股策略.md:115`「**不设**固定目标价、不设 ATR 三线止损、不设回撤百分比止损」→ 右交只有颈线这一条结构线） | **`structure_cents`**（颈线） |
 | `rightlong`（右长） | **止损价**（`close − 2×ATR14`） | `traders/rightlong.py:263 atr_cents=_atr14(bars)` → `:266-270 stop_cents=close−2×ATR` → `:288 structure_cents=stop_cents` | **`structure_cents`**（本来就是止损价） | **`0`**（右长手册 `右侧A级交易策略手册（重建）.md:136` 写颈线「有效前低下方 1%–2% 或 MA60」，但 `grep -rn "MA60\|ma60" stockgroup/traders/*.py` 只命中 `right.py:354` 与 `addposition.py:343`，`rightlong.py` 零命中 → **该线代码里没有，落 0 表示不设**） |
-| `leftlong`（左长） | **None（不传）** | `traders/leftlong.py:376 rows.append((drop, Candidate(code=code, name=name, reason=reason)))`，全文件无 neckline / stop / atr 字样 | **待拍板，见 §十一 P-5** | **待拍板，见 §十一 P-5** |
+| `leftlong`（左长） | **初始止损价**（P-5 拍板后新增，算法见 §2.3.3(2a-左长)） | 现状 `traders/leftlong.py:376` 只造 `Candidate(code,name,reason)`，`structure_cents` 未传；P-5 选项 (a) 要求在此处补算 | **`structure_cents`**（初始止损价，与右长同语义） | **`Candidate.neckline_cents`**（颈线，新字段，见 §十二 #19）；**不许**取 `structure_cents` |
 
 **为什么右交的 `stop_price_cents` 必须落 `0`，不能也落颈线**：`_pending_stop_line`（`traders/base.py:371`）对三条线**各自独立计数**，`:401-402` 分别取 `holding.stop_price_cents` / `neckline_cents` / 吊灯线，`:405-407` 对 `limit <= 0` 的线 `continue` 跳过。若两列都填颈线，就等于把「止损价」与「颈线」两个计数器指向同一个值——正是 `base.py:395-397` 注释明令禁止的「会让『止损价破 2 日 + 颈线破 1 日』被误判成已满 3 日」。
 
 **`right.py:649` 的 docstring 与此矛盾，须改**：「右交的颈线止损已经通过 `holding.stop_price_cents` 进入基类的甲规则」——按 2026-12-07 起的分工（迁移 `005` 加 `neckline_cents` 列 + `rules.neckline_cents:26` 读该列），颈线走 `neckline_cents`，`stop_price_cents` 留给止损价。列入 §十二 #14。
+
+**（2a-左长）左长两条线的算法——P-5 拍板 (a) 后写死，落库侧照抄不重算**
+
+用户 2026-12-13 13:25 拍板 P-5 = **选项 (a)**，原话「P-5在 leftlong.py 里算并扩展 Candidate」。故两条线**在 `traders/leftlong.py` 的决策阶段算出**，随 `Candidate` 传出。落库段只取 `plan` 里的值，**不得从 `bar` 现算**（红线 5，`§2.3.8` 第 5 条）。
+
+| 线 | 算法 | 依据 |
+|---|---|---|
+| **颈线** `neckline_cents` | `int((Decimal(建仓区最低收盘价) × 0.98).quantize(_PRICE_STEP, ROUND_HALF_UP))`，即「建仓区最低收盘价 − 2%」——**先量化到「分」的两位小数刻度再 `int()` 截断小数**，与 `traders/rightlong.py:266-270`、`account/ratchet.py:81` 同款；**不是**整数分上的 HALF_UP | 手册 `左侧A级交易策略手册（重建）.md:104`「**颈线 = 建仓区最低收盘价 −2%**」、`:143` 同款 |
+| **结构止损** | `int((Decimal(区间最低价) × 0.99).quantize(_PRICE_STEP, ROUND_HALF_UP))`，即「最近有效低点下方 1%」——**先量化到「分」的两位小数刻度再 `int()` 截断小数**，与 `traders/rightlong.py:266-270`、`account/ratchet.py:81` 同款；**不是**整数分上的 HALF_UP | 手册 `:38`、`:149`、`:117`「结构止损（最近有效低点下方 1%）」 |
+| **2×ATR 止损** | `int((Decimal(当日收盘) − Decimal(2) × Decimal(ATR14)).quantize(_PRICE_STEP, ROUND_HALF_UP))`——**先量化到「分」的两位小数刻度再 `int()` 截断小数**，与 `traders/rightlong.py:266-270`、`account/ratchet.py:81` 同款；**不是**整数分上的 HALF_UP | 手册 `:149`「或 2×ATR」；ATR14 口径见下 |
+| **初始止损** `stop_price_cents` | 多头取两者中**较高**者：`max(结构止损, 2×ATR止损)` | 手册 `:149`「**取更近（更保守）者**」——对多头而言价高者离现价更近、触发更早，故更保守 |
+
+**建仓区窗口**：`config.LEFTLONG_B5_WINDOW` = **10**（`config.py:217`），取 `bars[-(10+1):-1]`，即**前 10 个交易日、不含当日**。与 `leftlong.py:232-235 _stabilized` 用的是同一窗口口径，但**不许把 `_stabilized` 的返回值当颈线**——它判的是「当日收盘/最低价是否突破区间双低」，返回 `bool`（`leftlong.py:239`），不是价格。
+
+**ATR14 复用方式（已实测可行）**：直接 `from stockgroup.traders.rightlong import _atr14`，不要另写一份。实测 `python -c "from stockgroup.traders.rightlong import _atr14, ATR_BARS"` 成功、无循环导入、`ATR_BARS = 15`；`leftlong.py` 现未 import 过 `rightlong`，加这一行不会成环。`_atr14` 返回整数分，`ROUND_HALF_UP` 已在其内部完成（`rightlong.py:97`），调用方只需再做一次 `_PRICE_STEP` 量化。
+
+**ATR 无值时 fail-closed**：`_atr14` 在 `len(bars) < ATR_BARS(=15)` 或 `len(trs) < 14` 时返回 `0`（`rightlong.py:81-91`）。此时 **2×ATR 那条线不存在，初始止损直接取结构止损**，不许把 `close − 0` 当止损价（那等于止损价 = 收盘价，一有下跌就触发，是最危险的值——同 §2.3.3(3) 吊灯 ATR=0 的处置口径）。结构止损本身也依赖 `bars` 根数 `≥ 11`，不足时该候选**本就不应通过五门**（`leftlong.py:351` 已要求 `len(bars) >= LEFTLONG_SHRINK_BEFORE_TOP*2 = 40`），故落库侧不必再兜底。
+
+**实测样例（真实库 `data/stockgroup.db`，末交易日 2026-12-11，脚本 `tmp/w211_leftlines.py`）**：
+
+| 代码 | 末根收盘 | 区间最低收盘 | 区间最低价 | ATR14 | 颈线 | 结构止损 | 2×ATR止损 | **初始止损** | 取胜者 |
+|---|---|---|---|---|---|---|---|---|---|
+| `002155` | 1756 | 1725 | 1646 | 86 | **1690** | **1629** | 1584 | **1629** | 结构止损更高 |
+| `600362` | 2950 | 2894 | 2777 | 122 | **2836** | **2749** | 2706 | **2749** | 结构止损更高 |
+| `603659` | 1759 | 1739 | 1692 | 66 | **1704** | **1675** | 1627 | **1675** | 结构止损更高 |
+
+> **取整口径注（2026-12-13 W214）**：本表数字按上表三格的**「量化到 0.01 分刻度再 `int()` 截断」**口径实跑所得。`002155` 的颈线 **1690** / 结构止损 **1629** 即此口径的结果（`1725 × 0.98 = 1690.50` 截断为 1690、`1646 × 0.99 = 1629.54` 截断为 1629）；**若按整数分上的 HALF_UP，会是 1691 / 1630**，本契约取前者。`600362`（2836 / 2749）与 `603659`（1704 / 1675）两写法同值，故此差异只影响「× 系数后尾数恰为 .50 .54 这类」的边界票，三票中仅 `002155` 命中，差 **1 分**。
+
+**⚠️ 这两条线在本口径下高度共线——必须让实现方知道**。因为 `区间最低价 ≤ 区间最低收盘价` 恒成立，两条线都从同一个 10 日窗口派生，只差 1% 与 2% 两个不同基准。全池实测（`tmp/w211_neck_vs_stop.py`，4,606 只可判、0 只因 bar 不足跳过）：**结构止损 ≥ 颈线 = 506 只（10.99%）**，此时颈线**永远不会**先于止损价被跌破，甲条件里「颈线」这条计数器等于空转；其余 **4,100 只（89.01%）** 颈线才高于止损价。样例（止损≥颈线）：`000012` min_low=300 min_close=303 止损=297 颈线=296；`000027` 596/599→590/587；`000031` 173/175→171/171。**本契约按手册原文写死，不因此改动口径。**用户 2026-12-13 已拍板接受该共线性（§十一 11.1 P-7），实现方不得以「两条线重复」为由自行改造其中任一基准。
 
 **（3）`ratchet`（8 列）**——**首个真正使用该表写方的代码**（现状 `RATCHET_UPDATE_SQL` 从未被引用）：
 
@@ -191,7 +220,7 @@ python -m stockgroup settle-buys <trader_id> <YYYY-MM-DD> --plan PATH [--db PATH
 
 **写入顺序固定**：`trade`（父） → `holding` → `ratchet` → `stopcount` → `account`。前四表都有 `FK(account_id) → account.id`。
 
-**一个账户一个事务**（同 §4.1）。但**建仓的多笔买入是否合成一个事务，属待拍板（§十一 P-6）**：逐笔独立事务会允许「部分建仓」（前两笔成功、第三笔失败），整批一个事务会让失败把已成交的前两笔一起回滚。拍板前**实现单按逐笔独立事务写**（每笔一笔 = 一个 `BEGIN IMMEDIATE`），理由：每一笔买入在业务上就是一次独立成交，整批回滚等于抹掉真实发生过的成交。
+**一个账户一个事务**（同 §4.1），**账户内逐笔买入各一个事务**（P-6 已拍板，见 §十一 11.1）。用户 2026-12-13 13:25 定 **逐笔独立事务**，原话「P-6逐笔独立事务」：**每笔买入 = 一个 `BEGIN IMMEDIATE`**，允许「部分建仓」（前两笔成功、第三笔失败时，库里留下真实成交的两笔）。理由：每一笔买入在业务上就是一次独立成交，整批回滚等于抹掉真实发生过的成交。**整批一事务的方案已作废**，实现单不得改用。「部分建仓」的后续补救（补买或按现有持仓继续持有）**不在本契约射程**，由交易员按手册自主决定。
 
 #### 2.3.5 幂等判重键（七元组加 `side`，但现有实现写死了 `SIDE_SELL`）
 
@@ -292,7 +321,7 @@ right     cash=196500（1965 元） -> None（一手 421800 分买不起）
 | `cost_px_cents` | `ROUND_HALF_UP(cost_total/qty)` | `plan["cost_px_new_cents"]`（`addposition.py:127` 已算） | `ROUND_HALF_UP(剩余 cost_total / 剩余 qty)`（`settle.py:484-488`） | — |
 | `stop_price_cents` | `买入日 close − 2×ATR14`（`rightlong.py:266`） | **不动**（`trader-contracts.md:518` 加仓不上调止损） | 不动 | — |
 | `buy_date` | 买入日 | **保持首次建仓日**（同上） | 不动 | — |
-| `neckline_cents` | **按账户分流，不许统一取 `Candidate.structure_cents`**（见 §2.3.3(2a) 的三账户表）：右交 = `structure_cents`（颈线）；右长 = **0**；左长 **待拍板（§十一 P-5）** | 不动 | 不动 | — |
+| `neckline_cents` | **按账户分流，不许统一取 `Candidate.structure_cents`**（见 §2.3.3(2a) 的三账户表）：右交 = `structure_cents`（颈线）；右长 = **0**；左长 = **`Candidate.neckline_cents`**（新字段，算法见 §2.3.3(2a-左长)） | 不动 | 不动 | — |
 | `created_at` / `updated_at` | `now_utc_text()` | 只改 `updated_at` | 只改 `updated_at` | — |
 
 **卖出成本扣减分两支（实测钉死；分派点 `settle.py:430` 的 `if sell_qty == old_qty`）**：开关是「卖出股数是否等于全部持仓」，**不是** `plan` 里的某个标志位。`old_qty` 取自 `holding.qty`（`settle.py:421-424`），`sell_qty` 取自 `plan["qty"]`（`settle.py:425`），越界或非正先抛 `GateFailure`（`settle.py:426-429`）。
@@ -759,7 +788,7 @@ grep -c $'\r' <本次改动的每个文件>
 
 ## 十一、已拍板项与待确认项
 
-> 本章 2026-12-13 按开发经理转达的用户拍板改写。**P-1 / P-2 / P-4 已是定论，不再是「待确认」**，不再接受「建议」式表述。只有 P-3 与新增的 P-5 / P-6 仍待拍板。
+> 本章 2026-12-13 按开发经理转达的用户拍板改写。**P-1 / P-2 / P-4 / P-5 / P-6 / P-7 已是定论，不再是「待确认」**，不再接受「建议」式表述。只有 P-3 仍待拍板。
 
 ### 11.1 已拍板（照此执行，不得再讨论）
 
@@ -768,6 +797,9 @@ grep -c $'\r' <本次改动的每个文件>
 | **P-1** | golden `rightlong` 的 `realized_cents` / `unrealized_cents` 是 `null`，重算得 `0 / 517327` | 用户 2026-12-13 选 **(b)：golden 该两字段不参与判据**，**不改订**为 `0 / 517327` | L-8 后 2 字段：**对 `rightlong` 记 SKIP，并打印原因（不许静默）**；对 `leftlong`（`-2425779 / 387854`）与 `right`（`0 / 0`）**照常判 PASS**，值必须与 golden 全等。(b) **只豁免 `rightlong` 一个账户**，不外扩 |
 | **P-2** | `run` 阶段（`pipeline/runner.py:697 _stage_traders`）是否传 `--commit` | 用户 2026-12-13 定：**不接**。`run` 保持不 commit，卖出与买入落库都只能手动执行 | `runner.py:697` **一行不改**。实测 `:730-753` 逐账户 `build_payload`、`:754-759` 只写三份 JSON、docstring `:728`「只读库」——**当前事实已等于拍板结果**，实现方不许「顺手接通」。解禁条件：**另立一单**，本契约不写 |
 | **P-4** | 买入落库的调用方是谁（原「须另立一单定义建仓触发」） | 用户 2026-12-13 定：**建仓触发 = §2.3 所定流程**，不再「另立一单」 | **§2.3 全节即 P-4 正文**（触发点 `settle-buys`、输入形态、五表映射、现金等式、判重键、加仓、红线、实测数字）。实现单照 §2.3 + §十四 T 判据施工 |
+| **P-5** | 左长的 `stop_price_cents` 与 `neckline_cents` 由谁算 | 用户 2026-12-13 13:25 定 **选项 (a)**，原话「P-5在 **leftlong.py** 里算并扩展 **Candidate**」。选项 (b)（落库侧从 `bar` 现算）与 (c)（两列都落 `0`）**作废**，不再讨论 | **两条线在 `traders/leftlong.py` 的决策阶段算出，随 `Candidate` 传出；落库侧直接取用、不重算**（红线 5 不变）。取值与算法见 §2.3.3(2a-左长)；`Candidate` 需新增 `neckline_cents` 字段，字段定义属 `trader-contracts.md` 射程，见 §十二 #19 |
+| **P-6** | 建仓的多笔买入是否同一事务 | 用户 2026-12-13 13:25 定 **逐笔独立事务**，原话「P-6逐笔独立事务」。整批一事务**作废** | **每笔买入 = 一个 `BEGIN IMMEDIATE`**，允许「部分建仓」。§2.3.4 末段已按此改写；§4.1「一个账户一个事务」不变，账户内部再按笔切分 |
+| **P-7** | 左长两条线在本口径下高度共线（结构止损 ≥ 颈线 506 只 / 10.99%，这些票颈线永不先破、甲条件的「颈线」计数器空转），且「最近有效低点」手册未量化、手册待核项第 10 条（`左侧A级交易策略手册（重建）.md:651`）与同一手册 `:149` 自相矛盾 | 用户 2026-12-13 14:02 拍板两件事，原话「**①保持不变。②保持现状**」：**① 共线性不改**——接受 10.99% 的票颈线计数器空转，颈线 = 建仓区最低收盘价 − 2%、结构止损 = 区间最低价 − 1% 两个定义**一字不改**，不许为了让两条线分开而改基准或换窗口；**② 取更近者不变**——初始止损继续 `max(结构止损, 2×ATR止损)`（多头取价高者），手册 `:651` 待核项第 10 条「取先触发 / 取更宽者」**不采纳**，也**不需要去改手册**（该手册属股票投资组，不在本工作区射程内） | **§2.3.3(2a-左长) 的四个算法格保持不变，实现方照抄**；实现方不得以「两条线重复」为由自行改造其中任一基准（同见该节 L180 警示段）。附注：「最近有效低点」的落地解释（= 前 10 个交易日、不含当日的最低价）用户本次未单独表态，现按 §2.3.3(2a-左长) 既有标注执行，未被推翻即沿用 |
 
 **P-1 的依据（与 golden 自述自洽）**：`tests/golden/golden_20261204.json` 的 `realized_note` 逐字——「rightlong 的 realized/unrealized 由 seed 现算：realized=0（无已完成买卖配对，两笔作废成交金额列为 NULL 不计）、unrealized=517327（持仓市值 19590800 − 持仓含费成本 19073473）。此二项是 `profit_cum_cents` 的分解，**不构成独立证据源**；左长两分项来自复盘原件，**属独立基准**」。→ (b) 与该注完全一致：不独立的两项不该当判据，独立的两项照常判。
 
@@ -776,8 +808,6 @@ grep -c $'\r' <本次改动的每个文件>
 | 编号 | 事项 | 现状与影响 | 建议 |
 |---|---|---|---|
 | **P-3** | 七元组判重冲突时是否需要逃生旗标（如 `--allow-duplicate`） | 同价同量真实分笔会被 skip（§5.4） | 本期不做旗标，先按 skip + 打印；出现真实需求再立项 |
-| **P-5** | **左长的 `stop_price_cents` 与 `neckline_cents` 由谁算**（§2.3.3(2a) 表中唯一的空档） | 左长手册 `左侧A级交易策略手册（重建）.md:38` 要求「每笔开仓必须**同时**定义：颈线（写成具体数字）、初始止损」、`:149` 要求「结构止损（最近有效低点下方 1%）或 2×ATR，**取更近（更保守）者**」。而 `traders/leftlong.py` **全文零实现**（`:376` 只造 `Candidate(code,name,reason)`，无 structure_cents；`grep -c "stop\|atr"` → 0）。三选项：(a) 在 `leftlong.py` 算两条线并扩展 `Candidate`（要改 `trader-contracts.md:873`）；(b) 落库侧从 `bar` 现算（违反 §2.3.8 红线 5「不重算决策」）；(c) 两列都落 `0`（**等于左长只剩乙·5% 线一条防线，风险显著上升**） | 选 **(a)**。理由：只有 (a) 能让「取更近者」在决策阶段完成，(b) 会把决策逻辑搬进落库段，(c) 会让左长失去甲条件防线。**但 (a) 需要改 `Candidate` 语义或加字段，属 trader-contracts 的射程，故须先拍板再由实现单开工** |
-| **P-6** | **建仓的多笔买入是否同一事务** | 逐笔独立事务 → 允许「部分建仓」（前两笔成功、第三笔失败，库里有真实的两笔）；整批一个事务 → 任一失败全回滚（前两笔「已成交」也被抹掉） | 实现单按**逐笔独立事务**写（§2.3.4 已写），理由：每一笔买入在业务上就是一次独立成交。若用户要求「当日建仓必须整体成功或整体不做」，则改为整批一事务，并须同时定义「部分建仓如何补救」 |
 
 ---
 
@@ -803,6 +833,7 @@ grep -c $'\r' <本次改动的每个文件>
 | 16 | `stockgroup/traders/buy.py` | `:92-93` 满仓守卫位置 | `len(held_codes) >= MAX_HOLDINGS` 在「已持仓加仓」分支之前 → 满仓时连对已持仓票加仓也被拒，Q-35 分批在满仓场景不可达（§2.3.7 已实测复现）→ 须挪到 `:95` 之后或加 `and candidate.code not in held_codes` | 另立一单（本契约只登记） |
 | 17 | `specs/001-stockgroup-pipeline/README.md` | `:112` | 「全仓没有任何持仓读写代码——`grep "FROM holding"` 0 条…还没有一段代码把 `Candidate.structure_cents` 写进 `holding.neckline_cents`」——`FROM holding` 已由 `cli/trader_run.py:274` 实现，该句已部分过时 | README 的创建者 |
 | 18 | `specs/001-stockgroup-pipeline/contracts/trader-contracts.md` | `:873` | 只写「候选的 `structure_cents` 放**颈线价**（`right.py:621-631`）」，**只覆盖右交**，未说明右长放的是止损价 → 须补 §2.3.3(2a) 的三账户分流表 | `trader-contracts.md` 的创建者 |
+| 19 | `specs/001-stockgroup-pipeline/contracts/trader-contracts.md` | `Candidate` 字段定义（`stockgroup/traders/types.py:36-56` 的契约对应处） | P-5 拍板 (a) 后需给 `Candidate` **新增 `neckline_cents: int \| None = None`**，并把 `structure_cents` 的语义按账户写清：右交 = 颈线（历史遗留）、右长 = 止损价、左长 = 初始止损价。左长的颈线走新字段，**不挤占 `structure_cents`** | `trader-contracts.md` 的创建者 |
 
 > 本文件作者不改上述任何文件（团队规范 C-01：只改自己创建的文件）。
 
@@ -924,7 +955,7 @@ PYTHONPATH="vendor;." "$PY" -m stockgroup --help | grep -c "settle-buys"
 |---|---|---|
 | `right` | **`0`** | `== plan` 里该候选的 `structure_cents`（颈线） |
 | `rightlong` | `== plan` 里该候选的 `structure_cents`（止损价） | **`0`** |
-| `leftlong` | **P-5 未拍板前不做断言**（契约不替用户决定）；实现单在 P-5 定后按定论补本行 | 同左 |
+| `leftlong` | `== plan` 里该候选的 `structure_cents`（**初始止损价** = `max(结构止损, 2×ATR止损)`，见 §2.3.3(2a-左长)） | `== plan` 里该候选的 `neckline_cents`（**颈线** = 区间最低收盘 × 0.98，**取整口径见 §2.3.3(2a-左长)**，不得按整数分 HALF_UP 判）；且**必须 ≠ `stop_price_cents`**，两格相等即为实现错误 |
 
 **T-6（`ratchet` 初值，含 ATR fail-closed）**
 
