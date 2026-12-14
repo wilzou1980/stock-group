@@ -902,6 +902,31 @@ def cmd_bench(args: argparse.Namespace) -> int:
     return run_bench(args)
 
 
+def cmd_k1(args: argparse.Namespace) -> int:
+    """`k1`：关卡 1 的八条数据入库判据，逐条现算再判线。
+
+    功能：转调 `cli/k1.py::run_k1`。八条判据（K1-1 逐只行数与日期集合双向 /
+        K1-2 总行数 / K1-3 重复组 / K1-4 交易日覆盖双向 / K1-5 灌库幂等 /
+        K1-6 锚点 2026-12-04 与失效余量 / K1-7 耗时与库体积 / K1-8 抽样逐根
+        比五列 + 全库值哨兵）全部从源目录与目标库现算。与 `bench` 的区别：
+        `bench` 判的是「库本身的性能与迁移边界」，`k1` 判的是「CSV 与库是否
+        逐根对得上」。函数体不放本文件，因为本文件行数已远超
+        `docs/规范/代码编写规范_20261204.md:495` 给 Python 单文件的 600 行建议值
+        （该值为软指标，超限须在回执写明理由）。
+    参数：
+        args: 含 `db`（可选库路径）、`src`（可选源目录）、`json_output`、
+            `no_ingest`（是否跳过灌库实测）。
+    返回：进程退出码，0 无 FAIL；2 任一 FAIL；3 库、源目录或 `bar` 表缺失。
+    异常：
+        `DataMissingError`: 库文件、源目录或 `bar` 表不在（`cli.main()` 翻成 3）。
+    副作用：只读目标库与源目录；未给 `--no-ingest` 时在 `tmp/` 下建临时库
+        连灌两遍后删除，**不在生产库上重灌**。
+    """
+    from stockgroup.cli.k1 import run_k1
+
+    return run_k1(args)
+
+
 def cmd_collect(args: argparse.Namespace) -> int:
     """`collect`：抓行情层数据，落盘 CSV 并直接写入 `bar` 表。
 

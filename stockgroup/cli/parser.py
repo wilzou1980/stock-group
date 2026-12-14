@@ -56,6 +56,7 @@ SUBCOMMAND_PURPOSE: dict[str, str] = {
     "run": "一条命令跑完整个流水线",
     "caliber-diff": "比对两个交易日的口径",
     "bench": "性能基准与数据水位",
+    "k1": "跑关卡 1 的八条数据入库判据（K1-1~K1-8）",
 }
 
 
@@ -113,10 +114,10 @@ def build_parser() -> argparse.ArgumentParser:
     """组装完整命令行解析器。
 
     功能：
-        按契约顺序注册 12 个子命令（`init` / `account init` / `ingest` /
+        按契约顺序注册 13 个子命令（`init` / `account init` / `ingest` /
         `ingest-hub` / `check` / `trader` / `settle-buys` / `screen` / `report` /
-        `run` / `caliber-diff` / `bench`），每个子命令用 `set_defaults(handler=...)`
-        绑定处理函数，由 `main()` 调用。
+        `run` / `caliber-diff` / `bench` / `k1`），每个子命令用
+        `set_defaults(handler=...)` 绑定处理函数，由 `main()` 调用。
 
         处理函数在函数体内延迟导入：`commands.py` 反过来要用本模块的
         `SUBCOMMAND_PURPOSE`，模块级互相导入会形成循环依赖。
@@ -303,5 +304,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common_options(bench_parser)
     bench_parser.set_defaults(handler=commands.cmd_bench)
+
+    k1_parser = subparsers.add_parser("k1", help=SUBCOMMAND_PURPOSE["k1"])
+    # 源目录单独挂而不并进 _add_common_options：其余命令一律读 config.TRADE_DATA_DIR，
+    # 只有 K1 需要按替换顺序表 §3.1.2 拿两个变异库的源做反例自检
+    k1_parser.add_argument(
+        "--src",
+        dest="src",
+        metavar="PATH",
+        default=None,
+        help="行情源目录，缺省 config.TRADE_DATA_DIR（只读，不会写入）",
+    )
+    # 契约 §3.1.1 要求 K1-5/K1-7 真灌库；实测会在 tmp/ 下建临时库连灌两遍全量，
+    # 本开关供「只核前六条」的场合跳过它
+    k1_parser.add_argument(
+        "--no-ingest",
+        dest="no_ingest",
+        action="store_true",
+        default=False,
+        help="跳过 K1-5/K1-7 的灌库实测（这两条改记 WARN 并写明未测原因）",
+    )
+    _add_common_options(k1_parser)
+    k1_parser.set_defaults(handler=commands.cmd_k1)
 
     return parser
