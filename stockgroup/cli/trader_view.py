@@ -148,7 +148,8 @@ def orders_payload(decisions: list[Any]) -> list[dict[str, Any]]:
 
     功能：
         每条给代码、方向、执行价（甲类三条结构线触发时为 None，按次日开盘价成交）、
-        是否顺延、理由与清仓原因。本批只出计划不落库。
+        是否顺延、理由与清仓原因；另带 `qty`（0 = 全卖，正数 = 部分卖出股数，
+        W233 新增键，不破坏既有 9 键）。本批只出计划不落库。
 
     参数：
         decisions: `apply_stops` 返回的 `ExitDecision` 列表。
@@ -170,6 +171,7 @@ def orders_payload(decisions: list[Any]) -> list[dict[str, Any]]:
             "deferred": bool(item.deferred),
             "reason": item.reason,
             "close_reason": item.close_reason,
+            "qty": int(getattr(item, "qty", 0)),
         }
         for item in decisions
     ]

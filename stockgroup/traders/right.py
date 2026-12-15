@@ -34,7 +34,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from stockgroup import config
-from stockgroup.account.models import Holding
+from stockgroup.account.models import OP_TYPE_TAKE_PROFIT, Holding
 from stockgroup.traders.base import Candidate, DataPort, ExitDecision, TraderBase
 
 # 分档字母：只买 A，B/C/D 仅进对账统计，不进候选
@@ -42,6 +42,13 @@ TIER_A: str = "A"
 TIER_B: str = "B"
 TIER_C: str = "C"
 TIER_D: str = "D"
+
+# 移动止盈的触发来源名，进报告与 `ExitDecision.source`（与「乙-5%线」「甲-…」同一风格）
+SOURCE_TRAILING_TAKE_PROFIT: str = "插件-移动止盈"
+
+# 移动止盈取历史日 K 的根数：库内单只最多 640 根（data/fetch.py KLINE_DAYS），
+# 足够覆盖整个持仓期；DataPort.bars 的 count<=0 返回空列表，故必须传正数
+_EXIT_LOOKBACK_BARS: int = 640
 
 # 分档阈值：满足 6 条为 A、≥4 为 B、≥2 为 C，其余 D
 TIER_A_HITS: int = 6
@@ -643,22 +650,69 @@ class RightTrader(TraderBase):
         return candidates
 
     def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
-        """右交不额外离场：结构止损与 5% 线都在基类。
+        """右交移动止盈（第一优先离场，契约 §2.8② 与 §五 Q-32）。
 
         功能：
-            右交的颈线止损经由 `holding.neckline_cents` 进入基类甲规则（选股阶段颈线装在
-            `Candidate.structure_cents`，落库时写入 `neckline_cents` 列、`stop_price_cents` 落 0），
-            插件层不重复判定，避免同一件事两处口径。
+            按已拍板定义逐字判定：
+            `activate = 存在某一日 close >= buy_cost_px * 1.03`（看收盘，含费成本价）；
+            `peak_high = max(bar.high) for 建仓日 ~ 当日`（参照价取盘中最高价）；
+            `trigger = activate and (当日 close <= peak_high * 0.97)`（回撤也用收盘判）。
+            两者都成立时返回 `ExitDecision`：`price_cents=None`、`deferred=True`，
+            表示次日开盘价卖出全部；`op_type` 记 `止盈`、`close_reason` 留 None
+            （Q-36：止盈类不填 close_reason，只用 reason 写清是哪一道）。
+            金额比较全用整数分交叉相乘（×100 / ×103 / ×97），不用 float、不引入误差。
+            结构止损与 5% 线仍在基类甲/乙规则，本方法不重复判定。
 
         参数：
-            holding: 在手持仓（本方法不使用）。
-            as_of: 交易日（本方法不使用）。
-            data: 只读数据端口（本方法不使用）。
+            holding: 在手持仓（用 code、buy_date、cost_px_cents）。
+            as_of: 交易日。
+            data: 只读数据端口（用 `bars(code, as_of_text, count)`）。
 
-        返回：恒为 None。
+        返回：触发返回离场判定；未激活或未回撤返回 None。
 
-        异常：无。
+        异常：无（取不到日 K 或持仓期内无 K 线一律返回 None，不猜）。
 
-        副作用：无。
+        副作用：无（只读数据端口）。
         """
-        return None
+        as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
+        # 取库内单只可容纳的最大根数（640，见 data/fetch.py KLINE_DAYS），覆盖整个持仓期；
+        # DataPort.bars 的 count<=0 返回空列表，故必须传正数
+        bars = data.bars(holding.code, as_of_text, _EXIT_LOOKBACK_BARS)
+        # 只保留建仓日及之后的 K 线：建仓前的盘中高点不算持仓期间峰值
+        held_bars = [
+            b
+            for b in bars
+            if str(b.get("trade_date", "")) >= str(holding.buy_date)
+        ]
+        if not held_bars:
+            return None
+        # 当日必须真有 K 线：停牌日无当日收盘价，不拿前一日凑（与 forceexit 同一纪律）
+        if str(held_bars[-1].get("trade_date", "")) != as_of_text:
+            return None
+        cost_px_cents = int(holding.cost_px_cents)
+        # 激活：持仓期内存在某一日收盘 >= 含费成本价 × 1.03（交叉相乘避免小数误差）
+        activated = any(
+            int(b["close_cents"]) * 100 >= cost_px_cents * 103 for b in held_bars
+        )
+        if not activated:
+            return None
+        # 峰值：持仓期内盘中最高价的最大值（Q-32 拍板取盘中最高价，不取收盘）
+        peak_high_cents = max(int(b["high_cents"]) for b in held_bars)
+        # 当日 = 截至 as_of 的末根 K 线，回撤用它的收盘价判定
+        today_close_cents = int(held_bars[-1]["close_cents"])
+        # 回撤：当日收盘 <= 峰值盘中最高价 × 0.97（交叉相乘，含等号）
+        if today_close_cents * 100 > peak_high_cents * 97:
+            return None
+        return ExitDecision(
+            code=holding.code,
+            source=SOURCE_TRAILING_TAKE_PROFIT,
+            op_type=OP_TYPE_TAKE_PROFIT,
+            price_cents=None,
+            exec_date=as_of_text,
+            deferred=True,
+            reason=(
+                f"移动止盈：峰值 {peak_high_cents} 分，"
+                f"当日收盘 {today_close_cents} 分，回撤达 3%"
+            ),
+            close_reason=None,
+        )

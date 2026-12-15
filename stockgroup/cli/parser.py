@@ -57,6 +57,9 @@ SUBCOMMAND_PURPOSE: dict[str, str] = {
     "caliber-diff": "比对两个交易日的口径",
     "bench": "性能基准与数据水位",
     "k1": "跑关卡 1 的八条数据入库判据（K1-1~K1-8）",
+    "ui": "起本机看板服务（只绑回环 127.0.0.1）",
+    "switches": "查看模块开关状态（只读状态出口）",
+    "settle-orders": "执行上一交易日挂单计划（判成交、可选落库与写 carry）",
 }
 
 
@@ -114,9 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     """组装完整命令行解析器。
 
     功能：
-        按契约顺序注册 13 个子命令（`init` / `account init` / `ingest` /
-        `ingest-hub` / `check` / `trader` / `settle-buys` / `screen` / `report` /
-        `run` / `caliber-diff` / `bench` / `k1`），每个子命令用
+        按契约顺序注册全部顶层子命令，每个子命令用
         `set_defaults(handler=...)` 绑定处理函数，由 `main()` 调用。
 
         处理函数在函数体内延迟导入：`commands.py` 反过来要用本模块的
@@ -326,5 +327,57 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common_options(k1_parser)
     k1_parser.set_defaults(handler=commands.cmd_k1)
+
+    # 契约命令 13（§13.1）：只暴露 --port 与 --quiet 两个参数，
+    # 不许加 --host/--bind/--allow-remote（只绑回环 127.0.0.1 是宪章第五条硬约束）
+    from stockgroup.ui import DEFAULT_PORT
+
+    ui_parser = subparsers.add_parser("ui", help=SUBCOMMAND_PURPOSE["ui"])
+    ui_parser.add_argument(
+        "--port",
+        dest="port",
+        type=int,
+        default=DEFAULT_PORT,
+        help=f"监听端口，默认 {DEFAULT_PORT}；0 表示由系统分配空闲端口",
+    )
+    ui_parser.add_argument(
+        "--quiet",
+        dest="quiet",
+        action="store_true",
+        default=False,
+        help="关闭逐请求访问日志",
+    )
+    ui_parser.set_defaults(handler=commands.cmd_ui)
+
+    # 契约命令 14（§14.1）：只接受 --json 一个参数，不挂 --db，
+    # 也不接受 --set/--write/--module/--force 等写开关参数
+    switches_parser = subparsers.add_parser("switches", help=SUBCOMMAND_PURPOSE["switches"])
+    switches_parser.add_argument(
+        "--json",
+        dest="json_output",
+        action="store_true",
+        help="输出机器可读 JSON（契约 §14.3）",
+    )
+    switches_parser.set_defaults(handler=commands.cmd_switches)
+
+    # 契约命令 15（§15.1）：只接受 trader_id / 执行日 / --db / --json / --commit 五个位置
+    # 与选项，不许加 --force/--allow-duplicate/--max-days/--price 之类开关
+    settle_orders_parser = subparsers.add_parser(
+        "settle-orders", help=SUBCOMMAND_PURPOSE["settle-orders"]
+    )
+    settle_orders_parser.add_argument(
+        "trader_id", metavar="<trader_id>", choices=list(config.ACCOUNT_IDS)
+    )
+    # 执行日（判成交那一天），不是挂单日；两种书写格式由 parse_date 归一化
+    settle_orders_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
+    settle_orders_parser.add_argument(
+        "--commit",
+        dest="commit",
+        action="store_true",
+        default=False,
+        help="把当日已成交挂单落库并写 carry 文件；缺省 false 只判不写",
+    )
+    _add_common_options(settle_orders_parser)
+    settle_orders_parser.set_defaults(handler=commands.cmd_settle_orders)
 
     return parser

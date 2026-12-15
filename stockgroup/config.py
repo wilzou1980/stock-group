@@ -22,8 +22,11 @@
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from pathlib import Path
+
+from stockgroup.errors import ContractError
 
 # ===== 路径 =====
 
@@ -285,3 +288,180 @@ PIPELINE_MAX_SECONDS: float = 1500.0
 
 # 价对账容差，0.5%（snapshot.last vs price_index.last_close）
 PRICE_RECONCILE_TOLERANCE: Decimal = Decimal("0.005")
+
+# ===== 模块开关（G-03 / ADR_20261210_模块开关G-03）=====
+
+# 开关配置文件：项目根 switches.json，唯一读入口在本模块（ADR §3.1/§3.2）
+SWITCHES_FILE: Path = PROJECT_ROOT / "switches.json"
+
+# 九模块替换顺序表序 1~9，输出顺序固定（契约 cli-contracts.md §14.2）
+SWITCH_MODULES: tuple[str, ...] = (
+    "ingest",
+    "collect",
+    "hub",
+    "gate",
+    "screen",
+    "trader",
+    "ledger",
+    "report",
+    "run",
+)
+
+# 第三列开关性质常量表，不随 switches.json 变化（契约 §14.2/§14.4）
+SWITCH_KINDS: dict[str, str] = {
+    "ingest": "module",
+    "collect": "module",
+    "hub": "dead-key",
+    "gate": "module",
+    "screen": "artifact",
+    "trader": "artifact",
+    "ledger": "module",
+    "report": "module",
+    "run": "module",
+}
+
+# 开关取值的合法集合（大小写敏感，契约 §14.5）
+SWITCH_VALUES: tuple[str, ...] = ("legacy", "program")
+
+# default 键缺失或文件不存在时的兜底取值（契约 §14.5）
+SWITCH_DEFAULT_FALLBACK: str = "program"
+
+
+def _load_switch_config() -> tuple[dict[str, object], bool]:
+    """读取项目根 switches.json 并返回解析结果与 default 是否缺省。
+
+    功能：
+        唯一读文件的地方：文件不存在返回空配置（调用方按 default 兜底处理并标注缺省）；
+        文件存在但不是合法 JSON 或顶层不是对象抛 `ContractError`，不降级为「文件不存在」。
+
+    参数：无（固定读 `SWITCHES_FILE`）。
+
+    返回：
+        二元组：第一项为解析出的配置字典（文件不存在时为空字典），
+        第二项为 `default` 是否缺省（`True` 表示文件不存在或缺 `default` 键）。
+
+    异常：
+        `ContractError`: JSON 损坏、顶层不是对象、`modules` 不是对象、`default` 取值非法。
+
+    副作用：只读 `switches.json`，不修改任何文件。
+    """
+    if not SWITCHES_FILE.is_file():
+        return {}, True
+    try:
+        raw: object = json.loads(SWITCHES_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ContractError(f"switches.json 不是合法 JSON：{exc}") from exc
+    if not isinstance(raw, dict):
+        raise ContractError("switches.json 顶层必须是 JSON 对象")
+    default_missing = "default" not in raw
+    if not default_missing:
+        default_value = raw["default"]
+        if not isinstance(default_value, str) or default_value not in SWITCH_VALUES:
+            raise ContractError(
+                f"switches.json 的 default 取值非法：{default_value!r}，只允许 legacy/program"
+            )
+    modules = raw.get("modules", {})
+    if not isinstance(modules, dict):
+        raise ContractError("switches.json 的 modules 必须是 JSON 对象")
+    return raw, default_missing
+
+
+def source_of(module: str) -> str:
+    """取单个模块开关的生效来源（唯一读入口）。
+
+    功能：
+        按 ADR §3.2 与契约 §14.5：读 switches.json 的 `modules[module]`，
+        该键缺失时取 `default`，`default` 缺失或文件不存在时取 `program`；
+        `module` 不在九模块清单、配置里出现九模块以外的键、或取值非 `legacy`/`program`
+        一律抛 `ContractError`，不许静默回落。
+
+    参数：
+        module: 模块名，必须在 `SWITCH_MODULES` 九项之内。
+
+    返回：
+        该模块的生效来源，`legacy` 或 `program`。
+
+    异常：
+        `ContractError`: 模块名非法、配置键名非法、取值非法或 JSON 损坏。
+
+    副作用：只读 switches.json。
+    """
+    if module not in SWITCH_MODULES:
+        raise ContractError(f"模块名不在九模块清单：{module!r}")
+    raw, _missing = _load_switch_config()
+    modules = raw.get("modules", {})
+    assert isinstance(modules, dict)  # _load_switch_config 已保证类型
+    _validate_module_keys(modules)
+    if module in modules:
+        value = modules[module]
+        if not isinstance(value, str) or value not in SWITCH_VALUES:
+            raise ContractError(f"switches.json 中 {module} 的取值非法：{value!r}")
+        return value
+    if "default" in raw:
+        default_value = raw["default"]
+        if isinstance(default_value, str) and default_value in SWITCH_VALUES:
+            return default_value
+    return SWITCH_DEFAULT_FALLBACK
+
+
+def _validate_module_keys(modules: dict[object, object]) -> None:
+    """校验 modules 里的键名都属于九模块清单。
+
+    功能：针对契约 §14.5「九模块之外的键名（如 scren）直接抛 ContractError」，
+        同时逐个校验取值只允许 legacy/program。
+
+    参数：
+        modules: 解析出的 modules 字段。
+
+    返回：无。
+
+    异常：
+        `ContractError`: 存在未知键名或取值非法。
+
+    副作用：无。
+    """
+    for name, value in modules.items():
+        if not isinstance(name, str) or name not in SWITCH_MODULES:
+            raise ContractError(f"switches.json 出现九模块以外的键名：{name!r}")
+        if not isinstance(value, str) or value not in SWITCH_VALUES:
+            raise ContractError(
+                f"switches.json 中 {name} 的取值非法：{value!r}，只允许 legacy/program"
+            )
+
+
+def switch_report() -> dict[str, object]:
+    """汇总九个模块开关的生效状态（供 `switches` 子命令一次读取）。
+
+    功能：
+        按契约 §14.3 返回 `switches`（九键、顺序固定为替换顺序序 1~9，
+        每项 `source` + `kind`）、`default_missing`（bool）与 `switches_file`
+        （恒为 `switches.json`）。文本输出与 `--json` 输出必须共用本函数的一次读取。
+
+    参数：无。
+
+    返回：
+        字典 `{"switches": {模块: {"source": ..., "kind": ...}}, "default_missing": bool, "switches_file": "switches.json"}`。
+
+    异常：
+        `ContractError`: 配置键名或取值非法、JSON 损坏。
+
+    副作用：只读 switches.json。
+    """
+    raw, default_missing = _load_switch_config()
+    modules = raw.get("modules", {})
+    assert isinstance(modules, dict)  # _load_switch_config 已保证类型
+    _validate_module_keys(modules)
+    default_value = raw.get("default", SWITCH_DEFAULT_FALLBACK)
+    if not isinstance(default_value, str) or default_value not in SWITCH_VALUES:
+        default_value = SWITCH_DEFAULT_FALLBACK
+    switches: dict[str, dict[str, str]] = {}
+    for name in SWITCH_MODULES:
+        raw_value = modules.get(name, default_value)
+        # 上面已逐个校验，这里直接取字符串值
+        source = str(raw_value)
+        switches[name] = {"source": source, "kind": SWITCH_KINDS[name]}
+    return {
+        "switches": switches,
+        "default_missing": default_missing,
+        "switches_file": "switches.json",
+    }

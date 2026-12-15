@@ -92,6 +92,9 @@ class ExitDecision:
     # 清仓原因枚举（`account.models.CLOSE_REASONS` 五值之一），落 trade.close_reason；
     # None 表示不填（真正的止盈、或插件未指定），写在末尾带默认值以免既有构造点全炸
     close_reason: str | None = None
+    # 卖出股数：0 表示全卖（沿用 `SELL_ALL` 约定），正数表示只卖这么多股；
+    # 写在末尾带默认值，不破坏既有构造点（如基类乙/甲与强制清仓，它们都是全卖）
+    qty: int = SELL_ALL
 
 
 __all__ = [

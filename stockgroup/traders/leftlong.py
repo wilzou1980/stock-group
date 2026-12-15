@@ -9,8 +9,9 @@
        均要求 ≥ 0.40；换手率用 `vol × 100 / (流通股 × 1e4) × 100` 口径；
     ⑤止跌：前 10 个交易日（不含当日）收盘最小值与最低价最小值双双被当日突破。
     **Q-06 已拍板：不得实现 60 日时间止损**，`should_exit` 里不许出现等价写法；
-    只保留手册 8.4 的 12 个月亏损减半 / 15 个月清仓两档（本批未接入手册档位，
-    因此 `should_exit` 返回 None，等 `report` 层按手册判定）。
+    只保留手册 8.4 的 12 个月浮亏减半 / 15 个月浮亏清仓两档，按
+    `docs/决策/ADR_20261210_左长84离场落点.md` §二 由本模块 `should_exit` 实现
+    （不再推给报告层）。
 
 参数：无。
 返回：无。
@@ -27,9 +28,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from stockgroup import config
-from stockgroup.account.models import Holding
+from stockgroup.account.models import OP_TYPE_STOP_LOSS, Holding
 from stockgroup.traders.base import Candidate, DataPort, ExitDecision, TraderBase
 from stockgroup.traders.rightlong import _atr14
+from stockgroup.traders.types import SELL_ALL
 
 # ATR14 复用右长的实现（契约 §2.3.3(2a-左长) 已实测无循环导入）：
 # `rightlong.py` 只依赖 base/config/account.models，不反向 import 本模块
@@ -51,6 +53,42 @@ _NECKLINE_RATIO: Decimal = Decimal("0.98")
 
 # 结构止损折扣：结构止损 = 区间最低价 −1%（手册 `:38`、`:149`）
 _STRUCTURE_RATIO: Decimal = Decimal("0.99")
+
+# 8.4 时间止损的触发来源名，进报告与 `ExitDecision.source`
+SOURCE_TIME_STOP_84: str = "插件-8.4"
+
+# 8.4 两档月数门槛（ADR_20261210_左长84离场落点.md §三）：满 12 个月浮亏减半、满 15 个月浮亏清仓
+LEFTLONG_84_HALF_MONTHS: int = 12
+LEFTLONG_84_CLEAR_MONTHS: int = 15
+
+
+def _held_months(buy_date: date, as_of: date) -> int:
+    """算建仓日到 as_of 的自然月差（日历整月数）。
+
+    功能：
+        `ADR_20261210_左长84离场落点.md` §三 要求「自然月差，非 30 天倍数；同日 = 0」。
+        按日历整月数计算：
+            月数 = (as_of.year − buy_year) × 12 + (as_of.month − buy_month)
+            若 as_of.day < buy_day，再减 1（未走满该月）。
+        边界口径：同日 = 0；月末对齐按「到下月同日才算满一个月」——
+        例如 1 月 31 日 → 2 月 28 日：as_of.day 28 < buy_day 31，月差 = 1 − 1 = 0（未满 1 个月）；
+        1 月 31 日 → 3 月 1 日：月差 = 2 − 1 = 1（满 1 个月，因为 3 月 1 日 ≥ 2 月 31 日不存在日期的对位）。
+        as_of 早于 buy_date 时结果为负（不会触发 8.4）。
+
+    参数：
+        buy_date: 建仓日。
+        as_of: 复盘日。
+
+    返回：自然月差（整数，可负）。
+
+    异常：无。
+
+    副作用：无（纯计算）。
+    """
+    months = (as_of.year - buy_date.year) * 12 + (as_of.month - buy_date.month)
+    if as_of.day < buy_date.day:
+        months -= 1
+    return months
 
 
 def _min_valuation_pct(valuation: dict[str, Any] | None) -> Decimal | None:
@@ -495,23 +533,63 @@ class LeftLongTrader(TraderBase):
         return [candidate for _, candidate in rows]
 
     def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
-        """左长不额外离场（Q-06 拍板：不得实现 60 日时间止损）。
+        """左长 8.4 时间止损（持仓满 12 个月浮亏减半 / 满 15 个月浮亏清仓）。
 
         功能：
-            拍板记录 Q-06 明确「左长 60 日时间止损停用，以手册 8.4 为准」，
-            而手册 8.4 的 12 个月亏损减半 / 15 个月清仓两档依赖持仓时长与账户状态，
-            属报告层判定，不属插件逐日离场。所以本方法恒返回 None，
-            **不得**出现任何"持仓满 60 日即卖"的等价写法。
+            按 `ADR_20261210_左长84离场落点.md` §三逐字实现：
+            `held_months = 建仓日 → as_of 的自然月差`（见 `_held_months`）；
+            `浮亏 = 当日收盘价 < 含费成本价 cost_px_cents`；
+            `b4_long_1 = held_months >= 12 and 浮亏` → 卖出 `qty // 2`（减半，reason `'8.4减半'`）；
+            `b4_long_2 = held_months >= 15 and 浮亏` → 卖出全部（清仓，reason `'8.4清仓'`）；
+            两档同命中取清仓（b4_long_2 优先）。
+            **Q-06 拍板：不得实现 60 日时间止损**，本方法没有任何按自然日计数、
+            `days_held >= 60` 或 `'60日时间止损'` 字面量的写法，也不复用该字面量。
+            8.4 属被动止损类（第八章分类），`op_type` 取 `止损`、`close_reason` 留 None
+            （5 项枚举只覆盖清仓类具体原因，不含时间止损），`price_cents=None`、
+            `deferred=True`（次日开盘价执行）。
 
         参数：
-            holding: 在手持仓（本方法不使用）。
-            as_of: 交易日（本方法不使用）。
-            data: 只读数据端口（本方法不使用）。
+            holding: 在手持仓（用 code、buy_date、qty、cost_px_cents）。
+            as_of: 复盘日。
+            data: 只读数据端口（取当日收盘价）。
 
-        返回：恒为 None。
+        返回：触发返回离场判定；未满 12 个月、或当日浮盈、或取不到当日收盘返回 None。
 
-        异常：无。
+        异常：无（取不到日 K 一律返回 None，不猜）。
 
-        副作用：无。
+        副作用：无（只读数据端口）。
         """
-        return None
+        as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
+        buy_date = date.fromisoformat(str(holding.buy_date))
+        held_months = _held_months(buy_date, as_of)
+        if held_months < LEFTLONG_84_HALF_MONTHS:
+            return None
+        # 只取截至 as_of 的末根日 K 拿当日收盘价
+        bars = data.bars(holding.code, as_of_text, 1)
+        if not bars:
+            return None
+        # 停牌日没有当日 K 线，不拿前一日收盘价凑（与 forceexit 同一纪律）
+        if str(bars[-1].get("trade_date", "")) != as_of_text:
+            return None
+        today_close_cents = int(bars[-1]["close_cents"])
+        # 浮亏 = 当日收盘价 < 含费成本价（与 §2.5 同一成本口径）
+        if today_close_cents >= int(holding.cost_px_cents):
+            return None
+        # 两档同命中取清仓：15 个月优先于 12 个月
+        if held_months >= LEFTLONG_84_CLEAR_MONTHS:
+            qty = SELL_ALL
+            reason = "8.4清仓"
+        else:
+            qty = int(holding.qty) // 2
+            reason = "8.4减半"
+        return ExitDecision(
+            code=holding.code,
+            source=SOURCE_TIME_STOP_84,
+            op_type=OP_TYPE_STOP_LOSS,
+            price_cents=None,
+            exec_date=as_of_text,
+            deferred=True,
+            reason=reason,
+            close_reason=None,
+            qty=qty,
+        )

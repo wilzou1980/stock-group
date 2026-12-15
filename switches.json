@@ -1,0 +1,14 @@
+{
+  "default": "legacy",
+  "modules": {
+    "ingest": "legacy",
+    "collect": "legacy",
+    "hub": "legacy",
+    "gate": "legacy",
+    "screen": "legacy",
+    "trader": "legacy",
+    "ledger": "legacy",
+    "report": "legacy",
+    "run": "legacy"
+  }
+}

@@ -613,6 +613,34 @@ def cmd_settle_buys(args: argparse.Namespace) -> int:
     return settle_buys_run(args)
 
 
+def cmd_settle_orders(args: argparse.Namespace) -> int:
+    """`settle-orders`：执行上一交易日挂单计划（契约命令 15）。
+
+    功能：
+        转调 `cli/settle_orders.py::run_settle_orders`，读上一交易日 trader 文件
+        的 `orders` 与历史 carry、按 A/B 两类判成交；`--commit` 时先落库后写 carry。
+        函数体不放本文件，只因本文件已超 `plan.md` Q-23 的单文件 600 行上限。
+
+    参数：
+        args: 含 `trader_id`、`as_of`（date，执行日）、`commit`（bool，缺省 False）、
+            `db`、`json_output`。
+
+    返回：
+        进程退出码：0 判定完成；2 门禁失败；3 数据缺失。
+
+    异常：
+        无（`--json` 的失败形态在 `run_settle_orders` 内转成退出码；文本模式的
+        `DataMissingError` / `GateFailure` 重新抛出，由 `cli.main()` 翻码）。
+
+    副作用：
+        读库与 outputs 产物；`--commit` 时写 `trade` / `holding` / `ratchet` /
+        `stopcount` 与 `account.cash_cents`，并写
+        `data/outputs/<执行日紧凑>/orders_carry_<id>_<执行日紧凑>.json`。
+    """
+    from stockgroup.cli.settle_orders import run_settle_orders
+    return run_settle_orders(args)
+
+
 def cmd_screen(args: argparse.Namespace) -> int:
     """`screen`：股票筛选与十判据分档。
 
@@ -925,6 +953,43 @@ def cmd_k1(args: argparse.Namespace) -> int:
     from stockgroup.cli.k1 import run_k1
 
     return run_k1(args)
+
+
+def cmd_switches(args: argparse.Namespace) -> int:
+    """`switches`：模块开关状态出口（契约命令 14）。
+
+    功能：转调 `cli/switches.py::run_switches`，把 `config.switch_report()`
+        一次读取的结果按文本或 `--json` 形态打出。本命令纯只读，不改任何文件或库。
+    参数：
+        args: 含 `json_output`（是否输出 JSON）。
+    返回：进程退出码，0 正常；2 配置非法（ContractError）。
+    异常：无（配置非法已在 `run_switches` 内转成退出码 2）。
+    副作用：只读项目根 `switches.json`。
+    """
+    from stockgroup.cli.switches import run_switches
+
+    return run_switches(args)
+
+
+def cmd_ui(args: argparse.Namespace) -> int:
+    """`ui`：起本机看板服务（契约命令 13）。
+
+    功能：转调 `stockgroup.ui.server.main(port=..., quiet=...)`，不另写启动逻辑；
+        端口占用等 OSError 在 stderr 打印可读原因并退 2（契约 §13.6）。
+    参数：
+        args: 含 `port`（监听端口，默认 8765，0=系统分配）与 `quiet`（关闭访问日志）。
+    返回：进程退出码，0 正常结束；2 端口占用或无法绑定。
+    异常：无（OSError 已捕获；ctrl+c 由 ui.server.main 内部处理）。
+    副作用：监听 127.0.0.1 端口直到被中断。
+    """
+    from stockgroup.ui.server import main as ui_main
+
+    try:
+        return ui_main(port=args.port, quiet=args.quiet)
+    except OSError as exc:
+        print(f"启动失败：{exc}", file=sys.stderr)
+        print("提示：换一个端口试试，如 --port 8766", file=sys.stderr)
+        return 2
 
 
 def cmd_collect(args: argparse.Namespace) -> int:

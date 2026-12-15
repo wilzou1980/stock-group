@@ -246,6 +246,7 @@ def _plan_one(
         int(order["price_cents"]),
         str(order["op_type"]),
         str(order["reason"]),
+        qty=int(order.get("qty", 0) or 0),
     )
     if plan is None:
         raise GateFailure(
@@ -462,10 +463,10 @@ def _partial_holding(
         剩余成本价 = `ROUND_HALF_UP(剩余成本总额 / 剩余股数)`；
         两步都走 `ROUND_HALF_UP`（禁用内置 `round()`，它是银行家舍入）。
 
-        **当前 CLI 路径只能全仓卖出**：`ExitDecision`（`traders/types.py:60`）没有
-        `qty` 字段，`settle.py::_plan_one` 调 `trader.sell()` 用默认 `qty=SELL_ALL`
-        （`traders/base.py:491`），故 `sell_qty` 恒等于持仓股数，本函数在 CLI 上走不到。
-        本函数为部分卖出预留的实现，由 `tests/unit/test_settle_sells.py` 直接覆盖。
+        **部分卖出接线（W233）**：`ExitDecision` 已加 `qty` 字段（`traders/types.py`），
+        `trader_view.orders_payload` 输出 `qty` 键，`_plan_one` 已把它传给
+        `trader.sell(..., qty=...)`；`qty=0` 沿用 `SELL_ALL`（全仓），正数走减仓分支。
+        当前生产上只有左长 8.4 减半会产出正数 `qty`（`holding.qty // 2`）。
 
     参数：
         conn: 已打开的连接。
