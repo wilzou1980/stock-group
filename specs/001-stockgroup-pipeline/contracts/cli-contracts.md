@@ -10,13 +10,16 @@
 **所有命令**：默认从 `data/stockgroup.db` 读写，`--db <path>` 可覆盖；`--json` 输出机器可读。
 
 **章程约定**：
-- 命令章节统一 `## 命令 <序号>. <命令名>`，序号 **1~13 连续、不跳号**。
+- 命令章节统一 `## 命令 <序号>. <命令名>`，序号 **1~17 连续、不跳号**（2026-12-14 W232 新增命令 14 `switches`；2026-12-15 W237 新增命令 15 `settle-orders`；2026-12-15 W242 补命令 16 `settle-buys`、命令 17 `k1` 专章）。
+- **章节序号 = 已注册子命令数（2026-12-15 W242 补两章后差异清零）**：本文有专章 **17** 条，实测 `python -m stockgroup -h | grep -c "^    [a-z]"` = **17**（W242 实跑；子命令 `init/account/ingest/collect/ingest-hub/check/trader/settle-buys/screen/report/run/caliber-diff/bench/k1/ui/switches/settle-orders`，与命令 1~17 一一对应，但两队顺序不同：`collect` 注册在 `ingest` 之后、命令 12 在命令 11 之后；`settle-buys` 注册在 `trader` 之后、命令 16 在命令 15 之后；`k1` 注册在 `bench` 之后、命令 17 在命令 16 之后）。`settle-buys`、`k1` 已于 **2026-12-15 W242 补专章**（见命令 16 / 17 状态注记）；`ui`、`switches`、`settle-orders` 已分别于 2026-12-15 W238/W239 注册并实现（见命令 13 / 14 / 15 状态注记）。不得据此推断「有章节即已实现」。
 - 非命令章节集中在文末，统一 `## 附录 A/B/C/D`。
 - 各命令末尾的「**退出码**」一行只列该命令可能返回的码；码的含义与触发条件见 **附录 B**。
 - 日期一律按**位置参数**传，两种书写格式的归一化规则见 **附录 A**。
 - `--json` 的通用形态、字段类型约定与各命令字段表见 **附录 D**。
 
-**命令清单（13 条）**：`init`（命令 1）、`account init`（命令 2）、`ingest`（命令 3）、`ingest-hub`（命令 4）、`check`（命令 5）、`trader`（命令 6）、`screen`（命令 7）、`report`（命令 8）、`run`（命令 9）、`caliber-diff`（命令 10）、`bench`（命令 11）、`collect`（命令 12）、`ui`（命令 13，**CLI 侧尚未接、当前只能用 `python -m stockgroup.ui` 启动**，见该节状态注记）。
+**命令清单（本文 17 章 = 实测已注册 17 个子命令，差异已清零，见上条）**：`init`（命令 1）、`account init`（命令 2）、`ingest`（命令 3）、`ingest-hub`（命令 4）、`check`（命令 5）、`trader`（命令 6）、`screen`（命令 7）、`report`（命令 8）、`run`（命令 9）、`caliber-diff`（命令 10）、`bench`（命令 11）、`collect`（命令 12）、`ui`（命令 13，**2026-12-15 W238 已注册**，见该节状态注记）、`switches`（命令 14，**2026-12-15 W238 已实现**，见该节状态注记）、`settle-orders`（命令 15，**2026-12-15 W239 已实现**，见该节状态注记）、`settle-buys`（命令 16，**2026-12-15 W242 补专章**，实现早于本章，见该节状态注记）、`k1`（命令 17，**2026-12-15 W242 补专章**，实现早于本章，见该节状态注记）。
+
+> **已补（2026-12-15 W242）**：原先登记的「已注册但本文尚无专章的两条」`settle-buys`、`k1` 已分别补为**命令 16**（§16）与**命令 17**（§17）；缺口清零，`-h` 实测 17 条子命令与本文 17 章一一对应。当时登记（2026-12-14 实跑 `-h` 列出、grep 全文零命中）的两条帮助原文「`settle-buys` 把买入成交计划落库（写 trade/holding/ratchet/stopcount 与现金）」「`k1` 跑关卡 1 的八条数据入库判据（K1-1~K1-8）」保留为追溯记录。原先「参数、输出、退出码、幂等口径均未在本文定义」的状态已由 §16/§17 解除；章节安全阀说明见 §16/§17 状态注记。
 
 ---
 
@@ -86,7 +89,7 @@ account init date=2026-10-19 created=0 (rightlong, leftlong, right) principal=20
 
 **退出码**：`0` 成功或已存在 / `1` 用法错误（缺日期、日期格式非法、未知参数）/ `2` `account` 表不存在（未先跑 `init`）/ `3` 数据库文件不存在。
 
-> **为什么补这两条**：`quickstart.md:30-51` 一直在用 `init` 与 `account init`，但本文此前只定义了 9 条命令（ingest / ingest-hub / check / trader / screen / report / run / caliber-diff / bench），这两条属**契约空白**（开发经理 2026-12-05 复核确认，`grep -n "init" cli-contracts.md` 零命中）。本条规格以 `quickstart.md:30-51` 的期望输出为准，未另定格式。补入后本文为 **11 条命令**（`init` 与 `account init` 作为命令 1、2 置前，其余原命令依次顺延为 3~11）；2026-12-06 再补命令 12 `collect`、2026-12-11 补命令 13 `ui`（UI 启动）后**当前共 13 条**。
+> **为什么补这两条**：`quickstart.md:30-51` 一直在用 `init` 与 `account init`，但本文此前只定义了 9 条命令（ingest / ingest-hub / check / trader / screen / report / run / caliber-diff / bench），这两条属**契约空白**（开发经理 2026-12-05 复核确认，`grep -n "init" cli-contracts.md` 零命中）。本条规格以 `quickstart.md:30-51` 的期望输出为准，未另定格式。补入后本文为 **11 条命令**（`init` 与 `account init` 作为命令 1、2 置前，其余原命令依次顺延为 3~11）；2026-12-06 再补命令 12 `collect`、2026-12-11 补命令 13 `ui`（UI 启动）、2026-12-14 W232 补命令 14 `switches`（模块开关出口）、2026-12-15 W237 补命令 15 `settle-orders` 、2026-12-15 W242 补命令 16 `settle-buys` 与命令 17 `k1` 后**本文共 17 章**；与实跑 `-h` 的 **17** 个已注册子命令**已为同一集合**（W242 实跑 `grep -c "^    [a-z]"` = 17；`settle-buys`/`k1` 补章后清零，`settle-orders`/`ui`/`switches` 均已注册），详见文首章程条。
 
 ---
 
@@ -221,6 +224,7 @@ python -m stockgroup trader <trader_id> <YYYY-MM-DD> [--json]
 - **五处持久状态**：`trade` / `holding` / `ratchet` / `stopcount` 四表 + `account.cash_cents` 同步。
 - **事务**：一次 `--commit` = 一个 `BEGIN IMMEDIATE`，失败整笔回滚。
 - **幂等**：七元组判重，重复者 **skip**（静默跳过并打印），不拒绝、不产生两行。
+- **本命令只产计划、不执行计划**：`orders`（次日挂单计划）由本命令**产出到 json**，但「上一交易日的计划在执行日怎么判成交、未触及的怎么重挂」**不归本命令**——归命令 15 `settle-orders` 与 `ledger-write-contracts.md` §2.4.7。**禁止**把执行逻辑塞进 `trader --commit`（理由见 §2.4.7.1 三条）。
 - **退出码**：0 = 成功或全部 skip；1 = `UsageError`（参数错）；2 = `GateFailure`（CHECK/FK/NOT NULL 违反、四等式不平）；3 = `DataMissingError`（库文件不存在）。失败一律整笔回滚。
 
 **期望输出**（JSON 结构，`--json` 时）：
@@ -1025,11 +1029,11 @@ data/collect/
 
 ## 命令 13. `ui` — 起本机看板服务（只绑回环）
 
-> **当前实现状态（2026-12-11 实测，如实标注，勿当成已有功能）**：
-> - **`python -m stockgroup ui` 尚不存在**。`stockgroup/cli/parser.py:137-220` 的子命令表只有命令 1~12 共 12 个，实跑报 `argument <子命令>: invalid choice: 'ui' (choose from init, account, ingest, collect, ingest-hub, check, trader, screen, report, run, caliber-diff, bench)`。
-> - **能用的是独立模块入口 `python -m stockgroup.ui`**（`stockgroup/ui/__main__.py`，71 行；`stockgroup/ui/server.py` 425 行；`stockgroup/ui/sources.py` 369 行；`stockgroup/ui/render.py` 839 行；`stockgroup/ui/__init__.py` 20 行）。该目录 `git status` 显示 `?? stockgroup/ui/`，**未提交、未跟踪**。
-> - 测试已有：`tests/unit/test_ui_server.py`（341 行），实跑 `PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q` → **24 passed in 9.12s**。
-> - 本节写的是**目标契约**。凡标 **[现状]** 的段落是已实现事实，标 **[待接]** 的是按本节还需补的部分。本节一律不把目标写成已有。
+> **当前实现状态（2026-12-15 W238 实测重校，如实标注，勿当成已有功能）**：
+> - **`python -m stockgroup ui` 已注册**（2026-12-15 W238）：`cli/parser.py:332-351` 的 `ui` 子命令只挂 `--port`（int，default `ui.DEFAULT_PORT`=8765）与 `--quiet`，内部转调 `stockgroup.ui.server.main`，**不另写启动逻辑**。实跑 `ui --port 0 --quiet` → 打两行 `stockgroup 看板已启动：http://127.0.0.1:<系统分配端口>/` 与 `只绑回环 127.0.0.1，Ctrl+C 结束。`，退出码 0（用 `timeout` 截停验证过）。
+> - **参数非法退出码是 1，不是 argparse 默认的 2**（W238 偏差，已实测）：`ui --port abc`、`ui --port 70000`、`ui --host 0.0.0.0` 三条实测都退 **1**——本仓 `_ArgumentParser.error()` 把解析期错误统一转 `UsageError` → 退 1（见 `cli/__init__.py:199-244`）；`--port 70000` 实跑还会打 `OverflowError: bind(): port must be 0-65535.` 的栈（`cmd_ui` 只捕获 `OSError`，`OverflowError` 不在内，见 W238 偏差 5）。
+> - **能用的是独立模块入口 `python -m stockgroup.ui`**（既有，仍可用），且该目录**已入库、已跟踪**：2026-12-14 实测 `git ls-files stockgroup/ui/` 命中 6 个文件。行数亦已增长——`ui/__init__.py` 20 行、`ui/__main__.py` 71 行、`ui/server.py` **786 行**、`ui/sources.py` **488 行**、`ui/render.py` **1105 行**（旧稿记 425/369/839，均已过期）。下文凡引具体行号处，**以符号为准，行号漂移不构成契约变更**。
+> - 测试已有：`tests/unit/test_ui_server.py`、`tests/unit/test_switches.py`（其中 `ui` 4 条）。本节写的是**目标契约**。凡标 **[现状]** 的段落是已实现事实，标 **[待接]** 的是按本节还需补的部分。本节一律不把目标写成已有。
 
 ### 13.1 命令形式
 
@@ -1110,7 +1114,7 @@ stockgroup 看板已启动：http://127.0.0.1:8765/
 |---|---|---|
 | `Ctrl+C`（`KeyboardInterrupt`） | 打印 `已停止。` 后 `server_close()` 释放端口 | **`0`** |
 | 端口被占用 / 无权限绑定（`OSError`） | stderr 打印原因 + 换端口提示 | **`2`** |
-| 参数非法（如 `--port abc`、`--port 70000`） | `argparse` 报错 | **`2`**（argparse 默认） |
+| 参数非法（如 `--port abc`、`--port 70000`） | `_ArgumentParser.error()` 转 `UsageError`，打 `用法错误：…` | **`1`**（**实测 2026-12-15 W238**：本仓统一把解析期错误转为用法错误退 1，不是 argparse 默认的 2；`--port 70000` 实跑还会打出 `OverflowError: bind(): port must be 0-65535.` 的栈，`cmd_ui` 只捕获 `OSError`，待定是否补 `OverflowError` 到 `except` 或把端口范围校验放进 parser） |
 
 **[现状]** `ui/server.py:419-424` `try: serve_forever() except KeyboardInterrupt: print("\n已停止。") finally: server_close()`，`return 0`。
 
@@ -1262,7 +1266,7 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 | 01 | 当日结论 | `data/outputs/<d>/复盘简报_<d>.md` 或 `trader_<id>_<d>.json` | **无源**：`data/outputs/` 为空，且 `report` 未实现 |
 | 02 | 分账户明细 | **`account` 表** 3 行 | **有源**（`id`/`trader`/`principal_cents`/`cash_cents`）；**持仓市值无源**（`holding` 0 行）→ 显示「⏤ 缺持仓市值，不合并估算」 |
 | 03 | 当日操作 | **`trade` 表** | **0 行** → 空态「当日无成交记录」 |
-| 04 | 次日挂单计划 | `trader_<id>_<d>.json` 的 `orders` | **无源**（`trader` 未实现、无 json） |
+| 04 | 次日挂单计划 | `trader_<id>_<d>.json` 的 `orders` **+ 顺延 carry** `orders_carry_<id>_<d>.json` 的 `orders`（见 `ledger-write-contracts.md` §2.4.7.6；两者同形态，页面按「当日新计划 / 历史顺延」两段显示） | **无源**（真库 `data/outputs/` 下仅 20261211 三份 trader json 且 `orders` 均为 0 条；carry 文件全仓 0 个） |
 | 05 | 选股结果·口径选择 | `tradable_pool` + `snapshot` + `valuation*` | **无数据源（表不存在）** |
 | 06 | 筛选取舍漏斗 | 同上 + `screen` 产物 | **无数据源（分档未实现）** |
 | 07 | A 档清单 | `screen` 产物 | **无数据源** |
@@ -1308,6 +1312,509 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 
 ---
 
+## 命令 14. `switches` — 模块开关状态出口（**2026-12-15 W238 已实现**）
+
+> **当前实现状态（2026-12-15 W238 实测重校）**：
+> - **`python -m stockgroup switches` 已注册并可用**（`cli/parser.py:353-362`、`cli/commands.py:930-943`、`cli/switches.py` 130 行）。项目根 `switches.json` 九个模块初始全 `legacy`；`config.py:292-467` 新增 `SWITCHES_FILE/SWITCH_MODULES/SWITCH_KINDS/SWITCH_VALUES/_load_switch_config/source_of/_validate_module_keys/switch_report`。
+> - 实跑 §14.8 六条验收（2026-12-15）：`switches | wc -l` = **9**、第二列 `legacy`、第三列 `⊂ {artifact, dead-key, module}`、正常退 **0**、`--set gate legacy` 退 **1**、坏配置（`{"modules":{"scren":"legacy"}}` 或未知键 `bogus`）退 **2**（临时改 `switches.json` 后已用备份还原并 `cmp` 校验）。
+> - 测试：`tests/unit/test_switches.py` **43 条全过**（1.25s）。W238 回执报全量 **759 passed in 183.62s**（基线 716 + 43，0 failed）。
+> - 未提交 git（派工要求）。W238 五条偏差见 `docs/开发/回执_20261215_W238.md` 第五节：`ui` 参数非法退 1 非 2；`switches`/`ui` 不挂公共选项；`config.py` 两行导入；`source_of` 返回注记为 `str` 非 ADR §3.2 的 `Literal`；`OverflowError` 未捕获、文本列宽待拍板。
+> - 本节是**按 `docs/决策/ADR_20261210_模块开关G-03.md` §五 逐字落地的目标契约**，与 ADR 冲突时以 ADR 为准并回头改本节。ADR 自身状态：已拍板（九模块粒度 + 采集类 N=5）。
+> - 本节只定 **CLI 出口形态**；`switches.json` 的配置形态、`config.py` 两个函数、每模块唯一构造点归 ADR §三，本文不重复定义，只引口径。
+
+### 14.1 命令形式
+
+```
+python -m stockgroup switches [--json]
+```
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `--json` | 否 | 输出机器可读形态（字段见 §14.3）；缺省输出下表九行文本 |
+
+**只接受这一个参数。** 不许加 `--set` / `--write` / `--module` / `--force` 之类开关——本命令是**只读状态出口**，改配置只能改 `switches.json` 文件本身（ADR §一.3「开关是一处配置，不是九处布尔」）。一旦允许命令行写，就绕过了「切回旧只需改一处配置」的可回退验收口径。
+
+### 14.2 输出：九行文本，**顺序与列值都固定**
+
+```
+ingest   program  module       # 序1 采集入库
+collect  program  module       # 序2 真采集
+hub      legacy   dead-key     # 序3 派生层
+gate     program  module       # 序4 门禁
+screen   legacy   artifact     # 序5 选股
+trader   legacy   artifact     # 序6 交易员
+ledger   legacy   module       # 序7 记账
+report   legacy   module       # 序8 报告
+run      legacy   module       # 序9 编排
+```
+
+**硬约束（逐条可判）**：
+
+| # | 约束 | 判据 |
+|---|---|---|
+| 1 | **九行齐全、一行不多一行不少** | 行数 = 9；键集合 = `{ingest,collect,hub,gate,screen,trader,ledger,report,run}` |
+| 2 | **顺序固定 = 替换顺序表序 1~9** | 首行键必须是 `ingest`、末行必须是 `run`；**序 1 是 `ingest`、序 2 是 `collect`，不是反的**（ADR §一.1） |
+| 3 | 第二列**只能**是 `legacy` / `program` | 正则 `^(legacy|program)$`；其它值 = 违反 ADR §5.4，须抛 `ContractError` 而不是打一行怪值 |
+| 4 | 第三列**只能**是 `module` / `artifact` / `dead-key` | 同上门禁；三值语义见 §14.4 |
+| 5 | 退出码 `0` | 见 §14.6 |
+
+> **第三列是「该键的开关性质」，不是当前值**：它是**常量表**，不随 `switches.json` 变化。切 `default`/某模块取值只动第二列，第三列永远不动。这样「切到 legacy 后死键仍显示 dead-key」才对——死键根本没有可回退路径，切它不改行为（§14.4）。
+
+### 14.3 `--json` 形态
+
+```json
+{
+  "switches": {
+    "ingest":  {"source": "program", "kind": "module"},
+    "collect": {"source": "program", "kind": "module"},
+    "hub":     {"source": "legacy",  "kind": "dead-key"},
+    "gate":    {"source": "program", "kind": "module"},
+    "screen":  {"source": "legacy",  "kind": "artifact"},
+    "trader":  {"source": "legacy",  "kind": "artifact"},
+    "ledger":  {"source": "legacy",  "kind": "module"},
+    "report":  {"source": "legacy",  "kind": "module"},
+    "run":     {"source": "legacy",  "kind": "module"}
+  },
+  "default_missing": false,
+  "switches_file": "switches.json"
+}
+```
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `switches` | object | 九个键，**顺序同 §14.2**；每项 `source`（`legacy`/`program`）+ `kind`（`module`/`artifact`/`dead-key`） |
+| `default_missing` | bool | `switches.json` 缺 `default` 键时为 `true`（ADR §5.4：用 `program` 兜底，但**必须标注**） |
+| `switches_file` | string | 实际读取的配置文件名，恒为项目根 `switches.json` |
+
+`--json` 与文本输出**必须来自同一次 `switch_report()` 读取**，不许两条路径各读一次文件——否则并发改文件时会打出互相矛盾的两份状态。
+
+### 14.4 第三列三值语义（不许混用，混用等于骗人）
+
+| 值 | 含义 | 属于哪些键 | 切 `legacy` 后**实际**发生什么 |
+|---|---|---|---|
+| `module` | 真开关：换的是「程序做 / 旧做法不做」 | `ingest`、`collect`、`gate`、`ledger`、`report`、`run` | 走另一条真实代码路径，行为不同、可断言（ADR §5.2） |
+| `artifact` | **产物切换**：换的是「读程序产物 / 读 Bot 产物」，**不是模块回退** | `screen`、`trader` | 读 `legacy` 指定目录的 Bot 产物，程序不重算 |
+| `dead-key` | **死键**：不存在可回退路径，切它**不改变任何行为** | `hub` | 无变化（`hub` 两路读同一份 `data_hub`） |
+
+**`ingest` 的归属已裁定（开发经理 2026-12-14，W234）：按真开关处理，第三列 `ingest = module`。** 原 ADR §一.4 与 §四序 1 判「死键」，与 §5.1 样例、§5.2 双侧断言自相矛盾；裁定取后者——`program` 源目录 = `COLLECT_OUT_DIR`、`legacy` 源目录 = `TRADE_DATA_DIR`，两条都是真实可走路径，§5.2 断言表照此。ADR §一.4 / §四序 1 / §5.1 已同步改。**残留事实（不影响裁定）**：`ingest` 的 `legacy` 侧与 `collect` 的 `legacy` 侧同指 `TRADE_DATA_DIR`，但 `collect` legacy 额外要求「不抓数」，两条键行为仍可区分。
+
+### 14.5 键名与取值校验（ADR §5.4 逐条落地）
+
+| 情形 | 必须行为 |
+|---|---|
+| `switches.json` 出现九模块以外的键（拼错，如 `scren`） | 抛 `ContractError`，**不许静默忽略**——静默忽略会让拼错的键看起来"生效了" |
+| 某模块取值不是 `legacy`/`program`（如 `Program`、`true`、`1`） | 抛 `ContractError`；**大小写敏感**，不做归一化 |
+| `default` 缺失 | 用 `program`，**不报错**，但 `switches` 输出必须体现（文本态：末尾加一行说明；JSON 态：`default_missing=true`） |
+| `switches.json` 整个文件不存在 | 同「`default` 缺失」处理（全 `program` + 标注 default 缺省）。**这是唯一允许的缺省路径**，与 §14.6 的「禁止隐式回退」不冲突：缺文件=未开始灰度，不是"配了 legacy 但数据没到" |
+| 文件存在但不是合法 JSON | 抛 `ContractError`，**不许**当"文件不存在"降级成全 `program`——那会掩盖配置损坏 |
+
+**与 ADR §5.3「禁止隐式回退」的分界（必须写清，否则实现方极易做成"没数据就默默用程序数据"）**：本命令**只报状态、不读旧数据**，故 §5.3 的"旧数据不存在必须非 0 退出"**不在 `switches` 命令内判**，而由各模块自己的构造点判（ADR §3.3）。`switches` 的退出码语义见 §14.6。
+
+### 14.6 退出码
+
+| 码 | 触发 |
+|---:|---|
+| `0` | 九行正常打出（含 `default` 缺省、文件不存在两种降级路径） |
+| `1` | 用法错误：未知参数（如 `--set`）、`--json` 之外的参数 |
+| `2` | **配置非法**：九模块外的键名、取值非 `legacy`/`program`、JSON 损坏 |
+
+> **本命令不返回 `3`（数据缺失）**：它不读行情/账本数据，无数据可缺。把 §14.5 的配置非法归到 `2`（附录 B 的「门禁失败」）而不是 `1`（用法错误），理由：命令行用法是对的，坏的是**配置内容**，与「参数非法」不是一类；若归 `1`，CI 里 `1` 既可能是"打错参数"也可能是"配置坏"，无法区分。
+
+### 14.7 待拍板（不许实现方自行决定）
+
+- ~~**`ingest` 的真开关/死键归属**~~ → **已裁定（开发经理 2026-12-14，W234）：按真开关（`module`）处理**，第三列 `ingest = module`；`legacy` = `TRADE_DATA_DIR`、`program` = `COLLECT_OUT_DIR`，§5.2 断言表照此执行。
+- ~~**`ingest` 若为真开关，`legacy` 侧读哪个目录**~~ → 同上已定；两条键 legacy 同指 `TRADE_DATA_DIR` 的事实已在 §14.4 脚注留档，不另设「第三列再区分」。
+- **文本输出的对齐宽度与 `#` 注释是否保留**：§14.2 样例含行尾 `#序N` 注释，但注释是否属于契约（下游会 grep 解析）未定。**建议实现为「grep 只解析前三列、注释属展示」**，但需拍板后才写进契约。
+- **`switches` 是否会成为 `run` 的强前置**：ADR 未说 `run` 起跑前是否必须先打一次 `switches` 做自检。若要求，须同步改命令 9 `run` 的契约，**本轮不动命令 9**。
+
+### 14.8 验收（实现后可直接跑）
+
+```bash
+# 1) 九行齐全、首尾正确
+PYTHONPATH=./vendor python -m stockgroup switches | wc -l        # 期望 9
+PYTHONPATH=./vendor python -m stockgroup switches | head -1      # 期望以 ingest 开头
+PYTHONPATH=./vendor python -m stockgroup switches | tail -1      # 期望以 run 开头
+
+# 2) 第二列取值合法（只允许 legacy/program）
+PYTHONPATH=./vendor python -m stockgroup switches | awk '{print $2}' | sort -u   # 期望 ⊂ {legacy,program}
+
+# 3) 第三列取值合法（只允许 module/artifact/dead-key）
+PYTHONPATH=./vendor python -m stockgroup switches | awk '{print $3}' | sort -u   # 期望 ⊂ {module,artifact,dead-key}
+
+# 4) 退出码 0
+PYTHONPATH=./vendor python -m stockgroup switches > /dev/null; echo $?           # 期望 0
+
+# 5) 未知参数被拒（期望退出码 1）
+PYTHONPATH=./vendor python -m stockgroup switches --set gate legacy; echo $?     # 期望 1
+
+# 6) 坏配置被拒（临时造一份，期望退出码 2，测完删掉）
+#    switches.json 写 {"modules": {"scren": "legacy"}} → 期望 ContractError + 退出码 2
+```
+
+**约束 2/3/4/5 是 ADR §5.1 的原判据；6 是 §5.4 的落地**。全部通过才可宣称「`switches` 命令已实现」——**只测 `program` 侧不算测过**（ADR §5.2 标题原话）。
+
+## 命令 15. `settle-orders` — 执行上一交易日挂单计划（**2026-12-15 W239 已实现**）
+
+> **当前实现状态（2026-12-15 W239 实测重校）**：
+> - **`python -m stockgroup settle-orders` 已注册并实现**：`cli/parser.py:364-381` 注册（`trader_id` choices=三账户、`as_of` type=parse_date、`--commit` default False、`--db`/`--json`）；`cli/commands.py:616-640` 转调 `cli/settle_orders.py`（643 行）与 `cli/settle_orders_fill.py`（526 行）；测试 `tests/unit/test_settle_orders.py`（1159 行，19 条，全过）。
+> - W239 回执报基线 759 → 全量 **778 passed**（0 failed），ruff 全过，mypy 84 源文件无问题。**开发经理独立复跑**：`pytest tests/unit/test_settle_orders.py -q` → `19 passed in 30.69s`；副本库只读 `settle-orders right 2026-12-11 --json` → `data_missing`（缺 `20261210` 的 trader 文件）退 3，快照前后 diff → `OK`（`[0,0,0,0] 60000000` 不变）；`-h` 子命令数实测 **17**。
+> - 本节**只定 CLI 出口形态**（命令名、参数、stdout/JSON、退出码、幂等口径）。**判定语义、承接载体、冲突优先级、事务边界一律归 `ledger-write-contracts.md` §2.4.7**，本文不重复定义，只引口径；两者冲突以 §2.4.7 为准并回头改本节。
+> - 之所以单列一条命令而不是塞进 `trader --commit`：三条理由（输入源不同 / 分层铁律 / `run` 不接 `--commit`）写在 §2.4.7.1，本文不重述。
+> - **已知未决（W239 回执第五节）**：B 类买单仍无产出方；A 类买单口径由实现自定；carry 元素含 `plan` 子对象时非严格 10 键；`settle_orders.py` 643 行超 600 行软指标；文本措辞为自定。
+
+### 15.1 命令形式
+
+```
+python -m stockgroup settle-orders <trader_id> <YYYY-MM-DD> [--db PATH] [--json] [--commit]
+```
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `<trader_id>` | 是 | `config.ACCOUNT_IDS`（`stockgroup/config.py:92` = `rightlong` / `leftlong` / `right`），注册时用 `choices=list(config.ACCOUNT_IDS)`，与命令 6 `trader`（§六入口）、`settle-buys`（`:224`）同一写法 |
+| `<YYYY-MM-DD>` | 是 | **执行日**（判成交那一天），**不是挂单日**；两种书写格式按**附录 A** 由 `type=parse_date` 归一化 |
+| `--db PATH` | 否 | 通用选项（`cli/parser.py:109 _add_common_options`） |
+| `--json` | 否 | 通用选项（`cli/parser.py:110`），形态见 §15.4 |
+| `--commit` | 否 | **缺省 `false`**。不加＝只判不写：库零写入、carry 文件也不写（与命令 6 `--commit`、`settle-buys --commit` 同语义） |
+
+**只接受这五个位置/选项。** 不许加 `--force` / `--allow-duplicate` / `--max-days` / `--price` 之类开关：N 日上限已被 §2.4.6 #2 拍板为「不设」，价格已被 §2.4.6 #2 拍板为「沿用原挂单价」——给它俩开口子等于用命令行绕开拍板。
+
+### 15.2 行为（逐条，语义见 §2.4.7）
+
+1. 取**上一交易日**：复用 `cli/trader_run.py:663 prev_trading_day`，**不许按自然日减一天**（§2.4.7.2）；取不到 → `data_missing`，退出码 3。
+2. 读上一交易日 `data/outputs/<prev 紧凑>/trader_<id>_<prev 紧凑>.json` 的 `orders`（**10 键**，`cli/trader_view.py:146` → `:163-177`）；**文件或 `orders` 键缺失 → `data_missing`，退出码 3**，不许当空集退 0（§2.4.7.3）。
+3. 读历史未结 carry：`data/outputs/<d 紧凑>/orders_carry_<id>_<d 紧凑>.json`，取 `d <= prev` 中最大一份；**允许缺失**，但回执必须打 `carry_from=none`（§2.4.7.3）。
+4. 与当日新 `orders` 同 `(code, side)` 的 carry 条目**作废**，回执打 `superseded=<code>/<side>`（§2.4.7.6）。
+5. 口径变更日拒比（§2.4.5 / §2.4.7.8）→ `gate_failure`，退出码 2，零写入。
+6. 逐条按 A/B 两类判成交：A 类（`is_settleable` 为假）按执行日 `open_cents`；B 类（`is_settleable` 为真）按 `low_cents`（买）/`high_cents`（卖）判触及、成交价恒为挂单价（§2.4.7.4）。停牌（末根 `trade_date` 不等于执行日）→ 顺延。
+7. `--commit` 时先落库（卖走 `settle_sells`、买走 `settle_buys`，两份实现一行不改），库提交成功后再原子写当日 carry（§2.4.7.5、§2.4.7.8）。
+8. 打印回执（文本一行摘要 + 逐条明细；`--json` 见 §15.4）。**不加 `--commit` 时，回执里的 carry 数必须用未来式 `will_carry=`**，不许写 `carried=` 冒充已完成（§2.4.7.7）。
+
+### 15.3 幂等
+
+- **判重仍只有 `ledger-write-contracts.md` §5.1 七元组** `(account_id, code, trade_date, side, qty, price_raw_cents, op_type)` 一条；命中 → `skip` 并**打印一行 `skipped`**，不许静默。
+- 同日重复 `--commit`：已落库的成交被七元组拦下；carry **整份重写为同一内容**，`carried` 数与首次相等。
+- 命令自身**不新增任何表、不新增迁移**（§2.4.6 #5：承接载体＝读文件，不建表）。
+
+### 15.4 `--json` 形态
+
+```json
+{
+  "ok": true,
+  "trader_id": "right",
+  "as_of": "2026-12-11",
+  "committed": false,
+  "prev_trading_day": "2026-12-10",
+  "carry_from": "none",
+  "orders": 0,
+  "filled": [],
+  "untouched": [],
+  "deferred": [],
+  "superseded": [],
+  "will_carry": 0,
+  "skipped": []
+}
+```
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `committed` | bool | 是否真写库（`--commit`） |
+| `prev_trading_day` | string | 上一交易日 `YYYY-MM-DD`（判据 O-3 直接读它） |
+| `carry_from` | string | 实际读的 carry 所属日期；没读过为 `"none"` |
+| `orders` | int | 本次参与判定的挂单条数（上一交易日 orders + carry，去掉被 superseded 的） |
+| `filled` / `untouched` / `deferred` / `superseded` / `skipped` | array | 各自明细；`untouched` 与 `deferred` 的区别：前者是 B 类当日未触及、后者是停牌或 A 类待执行 |
+| `will_carry` | int | 本次结束后仍将顺延的条数。**`committed=false` 时它是「将会」；`committed=true` 时与当日 carry 文件里的 `orders` 长度必须相等** |
+
+- **`ok: false` 时**按**附录 D.2** 出失败形态，`code` 取**附录 D.2 的封闭集合**（本节用 `usage_error`→1 / `gate_failure`→2 / `data_missing`→3），**不新增码值**。
+- 金额字段一律整数分、字段名以 `_cents` 结尾（附录 D.4）；本节的计数类字段（`orders`/`will_carry`）是整数，不加千分位。
+
+### 15.5 退出码
+
+| 退出码 | 条件 |
+|---|---|
+| `0` | 判定完成（含「无可执行挂单」「全部未触及」「全部停牌顺延」三种正常收尾，且 `--commit` 时 carry 已写） |
+| `1` | 参数错误（`conditions: usage_error`）：`trader_id` 不在三值、日期格式非法、未知选项 |
+| `2` | `gate_failure`：口径变更日拒比、carry 内部同 `(code, side)` 重复、买单缺 `plan` 子对象、`sell()` 判不可卖、库已落库但 carry 写失败（`message` 必须写明已落库笔数与 carry 目标路径） |
+| `3` | `data_missing`：库不存在、取不到上一交易日、上一交易日 `trader_<id>_<prev>.json` 缺文件或缺 `orders` 键 |
+
+> **本节没有任何一条返回 `4`**：`internal_error` 是未捕获异常的兜底（附录 D.2 末注），不属于本命令的契约行为。**也不返回 `not_implemented`**——本节是「实现为零」的目标契约，实现前的真实表现是 argparse 的 `invalid choice`，退 `1`（短语属 `usage_error`），与本表不冲突。
+
+### 15.6 验收（实现后可直接跑；完整判据 O-1~O-12 在 `ledger-write-contracts.md` §2.4.7.9）
+
+```bash
+export PYTHONPATH="vendor;."
+PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+
+# 1) 已注册且在 -h 可见（2026-12-15 W242 实测 17：W239 时为 17 = 原 16 + 本条；W242 补 settle-buys/k1 两章不新增注册，仍 17）
+$PY -m stockgroup -h | grep -c "^    [a-z]"
+# W242 实测输出：17
+
+# 2) 只读模式零写入（在副本库上跑，勿对真库 --commit）
+cp data/stockgroup.db tmp/w237copy.db
+SNAP='import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);print([c.execute("select count(*) from "+t).fetchone()[0] for t in ("trade","holding","ratchet","stopcount")], c.execute("select sum(cash_cents) from account").fetchone()[0])'
+$PY -c "$SNAP" tmp/w237copy.db > tmp/w237_before.txt
+$PY -m stockgroup settle-orders right 2026-12-11 --db tmp/w237copy.db
+$PY -c "$SNAP" tmp/w237copy.db > tmp/w237_after.txt
+diff tmp/w237_before.txt tmp/w237_after.txt && echo OK      # 期望 OK
+# ⚠️ 2026-12-15 W242 实测受阻：本机 data/outputs/ 只有 20261204/20261207/20261209/20261211，无 20261210 目录；上两条命令现退 3（stderr：数据缺失：缺上一交易日挂单计划：data/outputs/20261210/trader_right_20261210.json，请先跑对应子命令），拿不到「期望 OK」。须补齐 20261210 的 trader 产物后重跑；在此之前本条记「实测受阻」，不得写成已通过。
+
+# 3) 上一交易日是真交易日（期望 2026-12-10；周一场景用 2026-12-07 → 期望 2026-12-04）
+$PY -m stockgroup settle-orders right 2026-12-11 --json | $PY -c "import json,sys;print(json.load(sys.stdin)['prev_trading_day'])"
+# ⚠️ 2026-12-15 W242 实测受阻：退出码 3、stdout 181 B 为失败形态 {"ok": false, "code": "data_missing", "message": "缺上一交易日挂单计划：data/outputs/20261210/trader_right_20261210.json，请先跑对应子命令", "exit_code": 3}，无 prev_trading_day 键；同上，须补齐 20261210 产物后重跑。
+
+# 4) 上一交易日无挂单产出时必须是 data_missing（期望退出码 3，不是 0）
+$PY -m stockgroup settle-orders right 2026-12-04 --db tmp/w237copy.db; echo $?
+# W242 实测：3（stderr：数据缺失：缺上一交易日挂单计划：data/outputs/20261203/trader_right_20261203.json，请先跑对应子命令）
+```
+
+**上面 4 条全部通过才可宣称「命令 15 已实现」**；只跑通第 1 条不算（那是 argparse 的事，与判定无关）。完整 12 条见 §2.4.7.9。
+
+### 15.7 待确认（不许实现方自行决定）
+
+- **`untouched` 与 `deferred` 的划分是否够用**：本节把「B 类当日未触及」与「停牌或 A 类待执行」分开列。若实现方认为还需要「已作废待覆盖」单独一档，须先回头改本节，不许在代码里加第五个键再倒填。
+- **回执行数形态**：文本模式目前只定「一行摘要 + 逐条明细」，**具体措辞未写死**（JSON 才是判据面）。若要像 `check` 那样逐行定文案，须另立一节。
+- **该命令是否要进 `run`**：**已由 §11.1 P-2 与本节 §15.1 定死「不进」**。若将来要接，必须先改 `plan.md` 的性能预算与 `cli-contracts.md` 命令 9 的七阶段表，不是本命令能自行决定的事。
+
+---
+
+## 命令 16. `settle-buys` — 买入成交计划落库（**2026-12-15 W242 补专章；实现早于本章，见下**）
+
+> **当前实现状态（2026-12-15 W242 实测重校）**：
+> - **`python -m stockgroup settle-buys` 已注册并实现**：`cli/parser.py:221-245` 注册（`trader_id` choices=`config.ACCOUNT_IDS`、`as_of` type=`parse_date`、`--plan` required、`--commit` default `False`、`--db`/`--json`）；`cli/commands.py:597-613` 转调 `cli/trader_run.py:196 settle_buys_run`；落库逻辑在 `account/settle_buys.py:697 settle_buys`（775 行）。测试 `tests/unit/test_settle_buys.py`（21 条 `def test_`，**W242 未跑，不宣称通过**）。
+> - 本节**只定 CLI 出口形态**（命令名、参数、stdout/JSON、退出码、幂等口径）。**字段映射、现金等式、判重键、加仓规则、红线、判据 T-1~T-10 一律归 `ledger-write-contracts.md` §2.3（`:46-321`）与 §十四（`:1296`）**，本文不重复定义，只引口径；两者冲突以 §2.3 为准并回头改本节。
+> - 之所以单列一条命令而不是塞进 `trader --commit`：见 `ledger-write-contracts.md` §2.3.1（`:63`）。
+
+### 16.1 命令形式
+
+```
+python -m stockgroup settle-buys <trader_id> <YYYY-MM-DD> --plan PATH [--commit] [--db PATH] [--json]
+```
+
+（`cli/parser.py:221-245` 实测 `-h` 用法行为 `usage: python -m stockgroup settle-buys [-h] --plan PATH [--commit] [--db PATH] [--json] <trader_id> <YYYY-MM-DD>`；位置参数顺序 `trader_id` 在 `as_of` 前，选项以 argparse 任意顺序挂）
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `<trader_id>` | 是 | 账户标识，`choices=list(config.ACCOUNT_IDS)`（`rightlong` / `leftlong` / `right`，`parser.py:224`）；非法值走 argparse `invalid choice`，退 `1` |
+| `<YYYY-MM-DD>` | 是 | 结算日，`type=parse_date`（`parser.py:227`，两种书写格式见附录 A）；也是现金重放的基准日与 `trade_date` 校验基准 |
+| `--plan PATH` | **是** | 买入计划 JSON 文件（`parser.py:228-236`，`metavar PATH`、`required=True`）。**顶层必须是数组**，元素为 `plan_buy` 的原样返回（形态见 §2.3.2、`ledger-write-contracts.md:82`）；空数组 `[]` 合法。缺本参数时 argparse 报 `the following arguments are required: --plan`，退 `1` |
+| `--commit` | 否 | `action="store_true"`，**缺省 `false`**（`parser.py:237-242`）。不加＝只判不写：库零写入（文本预览，JSON 的 `committed` 为 `action=insert` 的预览项，行尾带「拟写入（未加 --commit）」） |
+| `--db PATH` | 否 | 库文件路径，缺省 `config.DB_PATH`（`data/stockgroup.db`）；文件不存在 → `DataMissingError`，退 `3` |
+| `--json` | 否 | 输出机器可读 JSON（形态见 §16.4） |
+
+### 16.2 行为（逐条，语义见 `ledger-write-contracts.md` §2.3）
+
+1. 读 `--plan` 文件（`trader_run.py:121 load_plan_file`）：不存在 / 读不了 / 非合法 JSON / 顶层非数组 → `UsageError`（退 `1`）。空数组 → 返回 `[]`，后续零笔，`--commit` 时也不写库、退 `0`。
+2. 逐笔 `validate_plan(plan, index)`（`account/settle_buys.py:116`）：元素非对象 / 缺 8 个必填键（`REQUIRED_PLAN_KEYS`：`code,name,qty,price_cents,cost_total_cents,fee_cents,tax_cents,trade_date`）/ 加仓（`is_add_position` 真）缺 3 个合并键（`ADD_POSITION_KEYS`：`qty_new,cost_total_new_cents,cost_px_new_cents`）/ `qty <= 0` → `GateFailure`（退 `2`）。**不校验金额算术**（由生产方 `plan_buy` 保证）。
+3. 结算日校验：`str(plan["trade_date"]) != as_of_text` → `GateFailure`，文案「--plan 第 {i} 个元素 trade_date=… 与命令结算日 … 不一致，拒绝落库（现金按结算日重放）」。
+4. 幂等判重：`buy_trade_exists`（`settle_buys.py:211`）按七元组 `(account_id, code, trade_date, side='买入', qty, price_raw_cents, op_type='买入')` 查 `trade`；命中即跳过该笔（`skip_receipt`，`committed` 项 `action="skip"`），**不校验 `--commit`**（预览模式也报 skip）。
+5. 不加 `--commit`：只调 `plan_receipts(..., applied=False)` 生成预览回执，**不调写库、不查行情**（`_settle_buys_in_db` 只在 `commit` 为真时调 `buy_quotes`），库零写入。
+6. 加 `--commit`：每笔一个 `with db.transaction(conn)`（`BEGIN IMMEDIATE`，`write_one_plan`，`settle_buys.py:637`），按以下顺序落五处（`ledger-write-contracts.md` §2.3.3 `:105`、§2.3.4 `:246`）：
+   - `trade` 插 1 行（`_insert_buy_trade`，`:297`）；
+   - 首批：`holding` 插 1 行（`_insert_holding`，`:359`）；加仓：`holding` 改现有行（`_update_holding`，`:406`），**不新增 `holding` 行**；首批遇已有持仓行 / 加仓无持仓行 → `GateFailure`；
+   - `ratchet` 插 1 行（`_insert_ratchet`，`:451`；买入日收盘价 `<= 0` → `GateFailure`「…没有有效收盘价，棘轮初值无从建立」；ATR14 无值 → `chandelier_cents` 落 `0` fail-closed）；
+   - `stopcount` 插 3 行（`_insert_stopcount`，`:506`；`line_type` = `止损价` / `颈线` / `吊灯`，计数 `0`）；
+   - 最后由 `settle._sync_cash` 按流水重放 `account.cash_cents`（`settle_buys.py:694`；实测 20000000 → 13671102 = 20000000 − 6328898，**现金重放允许为负，不抛异常**）。
+7. 两条结构线按账户分流（`stop_and_neckline`，`settle_buys.py:173-208`）：`right` → `(stop_price_cents=0, neckline_cents=structure_cents)`；`rightlong` → `(structure_cents, 0)`；`leftlong` → `(structure_cents, plan["neckline_cents"])`。键缺失按 `0`（「该线不设」）。
+8. 文本回执：逐条打印 `item["line"]`；未加 `--commit` 时末尾再打「（未加 --commit，以上为预览，未写库）」（`trader_run.py:296-325`）。
+
+### 16.3 幂等
+
+- 判重键 = 七元组（§2.3.5 `:262`）。**对同一计划重复加 `--commit`**：第一次写 1 笔、第二次只回 `skipped  trade  right 600036 2026-12-04 买入 1500 股 @4218 已存在，未重复写入`，五处行数/现金均不变（见 §16.6 第 4 条）。
+- **不加 `--commit` 的预览可任意重跑**：库零写入。
+- `trade` 表零唯一约束，判重键是唯一防线（§2.3.5）；不得以 `INSERT OR IGNORE` 之类替代判重。
+
+### 16.4 `--json` 形态（**与附录 D.2 的差异如实登记，见 §16.7 与附录 D.8**）
+
+- 成功（退 `0`）：stdout **一行 JSON**，`json.dumps(payload, ensure_ascii=False)`。W242 实测顶层 **19 键**，**无 `ok` 键**：
+  `as_of`, `candidate_count`, `candidates`, `cash_cents`, `committed`, `holdings`, `market_value_cents`, `orders`, `principal_cents`, `profit_cum_cents`, `profit_cum_pct`, `profit_day_cents`, `profit_day_pct`, `realized_cents`, `total_asset_cents`, `trader`, `trader_id`, `trades`, `unrealized_cents`。
+  前 18 键与命令 6 `trader --json` 同构（`trader right 2026-12-04 --db <副本库> --json` 实测 18 键）；本命令追加 `committed` 数组。
+- `committed`：数组，元素 4 键 `{"table","action","key","line"}`。`table` ∈ `trade` / `holding` / `ratchet` / `stopcount`；`action` 实测取值集合 `insert` / `update` / `skip`（W242 实跑只见到 `insert` 与 `skip`；`update` 仅在源码 `plan_receipts` 的加仓分支存在、**本机未实跑**，标未实测。预览时 `action` 仍为 `insert`，是否写入由 `line` 末尾「拟写入（未加 --commit）」区分——`action="pending"` 源码与实跑都不存在；**W245 裁定：预览 `action` 不新增 `pending`，属既定口径**（见 §16.7 第 3 条））；`key`：`trade` 为「`{account_id} {code} {trade_date} 买入 {qty} 股 @{price_cents}`」，其余表为 `{account_id} {code}`；`line` 为文本行原文。
+- 首批 4 项（trade/holding/ratchet/stopcount 各 1）、加仓 2 项（trade insert + holding update，**加仓分支本机未实跑**，仅据 `plan_receipts` 源码）、skip 1 项。W242 实测预览 4 项、落库 4 项、重复落库 1 项（skip）。
+- 实测样例（预览，退 `0`，截取 `committed` 首元素）：
+  `{"table": "trade", "action": "insert", "key": "right 600036 2026-12-04 买入 1500 股 @4218", "line": "pending   trade  right 600036 2026-12-04 买入 1500 股 @4218 拟写入（未加 --commit）"}`
+- 实测样例（落库后，退 `0`）：`committed` 为 1 项 `{"table": "trade", "action": "skip", "key": "right 600036 2026-12-04 买入 1500 股 @4218", "line": "skipped  trade  right 600036 2026-12-04 买入 1500 股 @4218 已存在，未重复写入"}`。
+- 失败（退 `2`/`3`，且异常在 handler 内抛出）：**stdout 0 字节**、stderr 打中文原文（如 `门禁失败：--plan 第 1 个元素缺必填键 ['fee_cents']（契约 §2.3.2）`、`数据缺失：数据库文件不存在：…，请先执行 init`），与附录 D.3「带 `--json` 任何退出路径都要出失败 JSON」不一致——见 §16.7 第 2 条与附录 D.8 返工项 R-1。
+- 失败（退 `1`，argparse 阶段，如缺 `--plan`）：stdout 一行四字段 JSON，如 `{"ok": false, "code": "usage_error", "message": "用法错误：the following arguments are required: --plan（用法见 python -m stockgroup --help）", "exit_code": 1}`。
+
+### 16.5 退出码
+
+**退出码**：`0` 成功（含空数组、全部 skip、预览）/ `1` 用法错误（argparse 错、计划文件不存在/读不了/非法 JSON/顶层非数组）/ `2` 门禁失败（`validate_plan` 不过、`trade_date` 与结算日不一致、`--commit` 时持仓行冲突、`trade`/`holding`/`ratchet`/`stopcount`/`account` 表缺或账户行缺、买入日无有效收盘价）/ `3` 数据缺失（库文件不存在）。`4`（`internal_error`）不是本命令的契约行为。
+
+> 退出码与 JSON 的对应关系见附录 D.3；`--json` 与退出码互不影响（附录 D.1 第 4 条）。
+
+### 16.6 验收（**全部在副本库上跑**；真库 `data/stockgroup.db` 不跑 `--commit`）
+
+```bash
+export PYTHONPATH="vendor;."
+PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+E=tmp/w242ev && mkdir -p $E
+cp data/stockgroup.db $E/copy.db
+SNAP='import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);print([c.execute("select count(*) from "+t).fetchone()[0] for t in ("trade","holding","ratchet","stopcount")], c.execute("select cash_cents from account where id=?",(sys.argv[2],)).fetchone()[0])'
+"$PY" -c "$SNAP" $E/copy.db right
+
+# 1) 预览（不加 --commit）：退 0，文本四行 + 末行，库零写入
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan.json --db $E/copy.db
+"$PY" -c "$SNAP" $E/copy.db right        # 期望仍 [0, 0, 0, 0] 20000000
+
+# 2) 预览 --json：退 0，顶层 19 键且无 ok；committed 4 项 action 全 insert
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan.json --db $E/copy.db --json \
+  | "$PY" -c "import json,sys;d=json.load(sys.stdin);print(len(d),'ok' in d,[x['action'] for x in d['committed']])"
+# 期望 19 False ['insert', 'insert', 'insert', 'insert']
+
+# 3) 落库 --commit：退 0，快照变 [1, 1, 1, 3] 13671102
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan.json --db $E/copy.db --commit
+"$PY" -c "$SNAP" $E/copy.db right        # 期望 [1, 1, 1, 3] 13671102
+
+# 4) 幂等：再次 --commit，退 0，仅一行 skip，快照不变
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan.json --db $E/copy.db --commit
+"$PY" -c "$SNAP" $E/copy.db right        # 期望仍 [1, 1, 1, 3] 13671102
+
+# 5) 空数组 --commit --json：退 0，committed 为 []
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan_empty.json --db $E/copy.db --commit --json \
+  | "$PY" -c "import json,sys;d=json.load(sys.stdin);print(d['committed'],d['cash_cents'])"
+# 期望 [] 13671102
+
+# 6) 缺键计划 --commit --json：退 2，stdout 0 字节，stderr 打门禁失败原文
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan_bad.json --db $E/copy.db --commit --json > $E/p6.out; echo $?
+# 期望 2、$E/p6.out 为 0 字节、stderr：门禁失败：--plan 第 1 个元素缺必填键 ['fee_cents']（契约 §2.3.2）
+
+# 7) 计划文件不存在：退 1，stderr：用法错误：--plan 文件不存在：<路径>
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_no_such.json --db $E/copy.db; echo $?
+
+# 8) 库不存在 --json：退 3，stdout 0 字节，stderr：数据缺失：数据库文件不存在：<路径>，请先执行 init
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan.json --db tmp/w242_no_such.db --json; echo $?
+
+# 9) 缺 --plan 带 --json（argparse 阶段）：退 1，stdout 一行四字段 JSON
+"$PY" -m stockgroup settle-buys right 2026-12-04 --db $E/copy.db --json; echo $?
+
+# 10) 非法 trader_id：退 1，stderr：用法错误：argument <trader_id>: invalid choice: 'nobody' (choose from rightlong, leftlong, right)（用法见 python -m stockgroup --help）
+"$PY" -m stockgroup settle-buys nobody 2026-12-04 --plan tmp/w242_plan.json --db $E/copy.db; echo $?
+
+# 11) trade_date 与结算日不一致（--commit）：退 2，stderr：门禁失败：--plan 第 1 个元素 trade_date=2026-12-03 与命令结算日 2026-12-04 不一致，拒绝落库（现金按结算日重放）
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan_datebad.json --db $E/copy.db --commit; echo $?
+
+# 12) 已落库后再 --json --commit：退 0，committed 1 项 action=skip
+"$PY" -m stockgroup settle-buys right 2026-12-04 --plan tmp/w242_plan.json --db $E/copy.db --commit --json \
+  | "$PY" -c "import json,sys;d=json.load(sys.stdin);print([x['action'] for x in d['committed']])"
+# 期望 ['skip']
+```
+
+**上面 12 条全部与期望一致才可宣称「命令 16 的 CLI 出口与契约一致」**；其中第 6/8 条记录的是**当前实现的偏差表现**（stdlib 0 字节），不是期望值（期望见 D.3）。W242 实际执行的输出见 `docs/开发/回执_20261215_W242.md`。
+
+### 16.7 已裁定与待确认（W245 裁定落点，2026-12-15）
+
+- **`--json` 成功形态无 `ok` 键 — 已裁定（W245，2026-12-15 开发经理）**：附录 D.2「成功必有 `ok: true`」保留为**目标契约**，不许改成「契约要求无 ok」；现状（`trader` 18 键、`settle-buys` 19 键均无 `ok`）登记在附录 D.8 第 1 项「现状差异登记」；修实现补 `ok` 属后续统一改造、不在本轮；**§16.4 已验证的 19 键清单不改**。
+- **handler 内异常时 `--json` 不出失败 JSON — 已裁定（W245）**：判为**真实现偏差，返工项 R-1**（附录 D.8 第 2 项）；影响**所有子命令**、不限于 16/17；本轮不进、不改代码，由后端开发工程师另单做。
+- **预览项的 `action` 字段 — 已裁定（W245）：不改契约、不改代码**：`action` 按落库真实性定义（`insert`/`update`/`skip`），预览沿用 `insert` 是现状；**预览 `action` 不新增 `pending`，属既定口径**；写入与否由 `line` 末尾「拟写入（未加 --commit）」体现。
+- **`committed` 的 `key` 对 `holding`/`ratchet`/`stopcount` 只用 `{account_id} {code}`**：对加仓的 `holding update` 与首批 `holding insert` 的 `key` 同形；是否需要 `trade_date` 或批次号区分，待确认。
+- **`validate_plan` 不校验金额算术**（如 `cost_total_cents` 是否等于 `price_cents*qty + fee + tax`）：现由生产方 `plan_buy` 保证；是否在此命令加算术门禁待确认（加了会影响既有 T 判据数字）。
+- **§15.x 与 §16 的已知未决照旧**：本节未改 `§2.3` 红线（不批量建仓、不自动触发建仓等，`ledger-write-contracts.md:292`）。
+
+---
+
+## 命令 17. `k1` — 关卡 1 的八条数据入库判据（**2026-12-15 W242 补专章；实现早于本章，见下**）
+
+> **当前实现状态（2026-12-15 W242 实测重校）**：
+> - **`python -m stockgroup k1` 已注册并实现**：`cli/parser.py:309-329` 注册（`--src PATH`、`--no-ingest`、`--db`/`--json`，**无位置参数**）；`cli/commands.py:933 cmd_k1` 转调 `cli/k1.py:88 run_k1`；判据实现在 `cli/k1_checks.py`（796 行，八条 `check_*`），源扫描 `cli/k1_source.py`（301 行），灌库实测 `cli/k1_ingest.py`（236 行），库访问 `cli/k1_db.py`（184 行）。测试 `tests/unit/test_k1_criteria.py`（13 条 `def test_`，**W242 未跑，不宣称通过**）。
+> - 本节**只定 CLI 出口形态**；**判据语义的权威来源是 `docs/运维/替换顺序表_20261208.md` §二序 1（`:52`）与 §三.1（`:81-92`）**，本文只引并转述，不改判据；冲突以替换顺序表为准并回头改本节。
+> - 该命令**取代**原「`python -m stockgroup ingest --all` 后人工比对」的验收动作（替换顺序表序 1，`:52`）：`k1` 只读库与源，**从不写目标库**（灌库实测在临时库上做，见 §17.2 第 5 条）。
+
+### 17.1 命令形式
+
+```
+python -m stockgroup k1 [--src PATH] [--no-ingest] [--db PATH] [--json]
+```
+
+（`cli/parser.py:309-329` 实测 `-h` 用法行为 `usage: python -m stockgroup k1 [-h] [--src PATH] [--no-ingest] [--db PATH] [--json]`）
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `--src PATH` | 否 | 行情源目录，缺省 `config.TRADE_DATA_DIR`（`= BOT_READONLY_ROOT / "trade_data"`，`config.py:63`）；**只读，不会写入**（`parser.py:312-319`）。非缺省 `--src` 时不实测灌库（见 §17.2 第 5 条） |
+| `--no-ingest` | 否 | `action="store_true"`，缺省 `false`（`parser.py:321-327`）。跳过 K1-5/K1-7 的灌库实测——这两条改记 `WARN` 并写明未测原因 |
+| `--db PATH` | 否 | 库文件路径，缺省 `config.DB_PATH`（`data/stockgroup.db`）。文件不存在 → `DataMissingError`，退 `3` |
+| `--json` | 否 | stdout 一行 JSON（§17.4）；八条判据行与 `SUMMARY` 改写 stderr |
+
+**位置参数**：无（`cli/parser.py:309-329` 只挂三个选项）。
+
+### 17.2 行为（逐条）
+
+1. 解析库路径与源目录（`k1.py:114 _db_path`、`:133 _src_path`）；源目录不是目录 → `DataMissingError`「行情源目录不存在：…」；库不是文件 → `DataMissingError`「数据库文件不存在：…，请先执行 init」（`k1.py:152-210 _run_all`）。
+2. 扫描源目录（`k1_source.scan_source`）；`index.files == 0` → `DataMissingError`「源目录里没有任何 K 线 CSV：…」。
+3. 只读打开库（`open_readonly`）+ `require_bar_table`（`k1_db.py:96-119`）；`bar` 表不存在 → `DataMissingError`「库内没有 bar 表：…，请先执行 init 并灌入行情」，退 `3`。
+4. 依次跑 8 条判据（`k1_checks.py`）：K1-1 `check_per_code`（`:223`）、K1-2 `check_total_rows`（`:277`）、K1-3 `check_unique`（`:305`）、K1-4 `check_day_coverage`（`:345`）、K1-5 `check_idempotent`（`:702`，经 `_run_probe`） 、K1-6 `check_anchor`（`:380`）、K1-7 `check_performance`（`:750`）、K1-8 `check_sample_values`（`:569`）。判据常量：`ANCHOR_DAY="2026-12-04"`（`:53`）、`ANCHOR_ROWS=4602`（`:54`）、`ANCHOR_CAPACITY=636`（`:55`）、`ANCHOR_WARN_MARGIN=60`（`:56`）、`SAMPLE_SEED=20261209`（`:59`）、`SAMPLE_SIZE=20`（`:60`）、`SAMPLE_FORCED=("002731",)`（`:61`）、`SAMPLE_EXCEPTIONS=("002717","301139","603213","603778")`（`:62`）、`MAX_INGEST_SEC=180.0`（`:49`）、`MAX_DB_MB=500.0`（`:50`）。
+5. K1-5/K1-7 的灌库实测（`k1.py:213-247 _run_probe`）：给了 `--no-ingest` → `(None, "给了 --no-ingest，跳过灌库实测")`；`--src` 非默认 → `(None, "store.ingest_all 只读缺省源目录、不支持按 --src 换源，对当前 --src 无法实测")`；否则调 `k1_ingest.probe_ingest()` 在 `tmp/` 建临时库连灌两遍后删除，**不碰目标库**。
+6. 排序输出（`CRITERION_LABELS`，`k1.py:51`）：8 行 `[k1] {label} {name}: {state} — {message}` + 末行 `SUMMARY k1_pass={pass} fail={fail} warn={warn}`（`k1.py:250 _render_lines`）。三态 `PASS`/`WARN`/`FAIL`（`k1_checks.py:43-45`）；WARN **不**令本命令失败（`_payload` 只看 `has_fail`）。
+
+### 17.3 八条判据与退出码
+
+| 编号 | 文本 `name`（实测） | 判据（引替换顺序表 §3.1 `:85-92`） | 判 `FAIL` 的条件 |
+|---|---|---|---|
+| K1-1 | `per_code_rows_and_days` | 逐只双向：每个源 CSV 数据行数 = 库中该 `(code,kind)` 行数；`trade_date` 集合双向相等 | 行数不等、源独有日期、库独有日期任一非零 |
+| K1-2 | `total_rows` | `SELECT COUNT(*) FROM bar` = Σ(各 CSV 数据行数) | 差 ≠ 0 |
+| K1-3 | `unique_key` | `(code, kind, trade_date)` 重复组数 = 0 | 重复组 > 0 |
+| K1-4 | `day_coverage` | `DISTINCT trade_date` 集合 == 源 CSV 全部日期集合（双向） | 缺失 > 0 或 多余 > 0 |
+| K1-5 | `idempotent` | 同一源连灌两次 `ingest --all`，两次 `COUNT(*)` 相同、重复组仍 0 | 实测不幂等（`--no-ingest`/非默认 `--src` 记 `WARN`，不 FAIL） |
+| K1-6 | `history_anchor` | 锚点 `kind='daily' AND trade_date='2026-12-04'` = **4,602**；余量 = 636 −（源中晚于锚点日的交易日数） | 锚点 ≠ 4602 或 余量 ≤ 0；余量 ∈ (0,60] → `WARN`「锚点即将失效」 |
+| K1-7 | `performance` | 耗时 < 180 s、库 < 500 MB | 耗时 ≥ 180 s 或 库 ≥ 500 MB（`--no-ingest` 且体积 ≤ 500 MB 记 `WARN`；体积 > 500 MB 仍 `FAIL`） |
+| K1-8 | `sample_values` | 固定种子抽 20+1 停牌+4 例外共 25 只，逐根比 `close_cents`/`open_cents`/`high_cents`/`low_cents`/`vol` 五列；全库四哨兵（`high<low`、`close<=0`、`high<max(open,close)`、`low>min(open,close)`） | 不一致根数 > 0 或 哨兵违规行 > 0 |
+
+**退出码**：`0` 八条无 `FAIL`（允许 `WARN`，如 `--no-ingest`、余量告警）/ `1` 用法错误（未知参数、缺少值的选项）/ `2` 任一判据 `FAIL`（`gate_failure`）/ `3` 数据缺失（库文件不存在、无 `bar` 表、源目录不存在、源目录无 CSV）。`4`（`internal_error`）不是本命令的契约行为。
+
+> **`WARN` 不挡过关、也不改退出码**：W242 实测 `--no-ingest` 情况下 K1-5、K1-7 为 `WARN`，退出码只由 FAIL 决定（K1-1/K1-2 FAIL → 退 2）。
+> **真库现状（替换顺序表 `:123-125`，2026-12-14 实测）**：冻结源 `data/collect` 对真库跑 `k1 --src data/collect --no-ingest` → `K1-1 FAIL / K1-2 FAIL / K1-5 WARN / K1-7 WARN / 余下 PASS`（`k1_pass=4 fail=2 warn=2`），根因是库里多出滚出 640 根窗口的旧行；**用户 12-14 20:16 定真库停在 12-11，12-15 00:18 定不再重建、序 1 按现有冻结库跑一次记档**（`:118-119`）。W242 在副本库上复现了同一组结果（§17.6 第 1 条），属已知基线，不算实现缺陷。
+
+### 17.4 `--json` 形态
+
+- 文本模式下八条判据行与 `SUMMARY` 写 **stdout**；`--json` 模式下它们改写 **stderr**（`k1.py:341-365 _print_result`），**stdout 只有一行 JSON**（附录 D.1 第 1 条）。
+- 顶层键（`k1.py:301-337 _payload` 实测）：`ok`（bool）、`exit_code`（int，与进程退出码相等）、`summary`（`{"pass":N,"fail":N,"warn":N,"total":8}`）、`checks`（数组，8 项，按 `CRITERION_LABELS` 序）。**有 `FAIL` 时**追加 `code="gate_failure"`、`message="以下判据 FAIL：…"`（顿号连接编号，如「K1-1、K1-2」）；**全无 FAIL 时无 `code`/`message` 键**。
+- `checks[]` 元素固定 5 键：`label`（`K1-1`…）、`name`（§17.3 表内文本名）、`state`（`PASS`/`WARN`/`FAIL`，不折成布尔）、`message`、`detail`（自由字典，逐条结构不同；W242 未逐键定义，标「待确认」）。
+- W242 实测（冻结源、副本库、`--no-ingest`，退 `2`、stdout 4,292 B 一行）：顶层键 `['checks','code','exit_code','message','ok','summary']`，`ok=False`、`code="gate_failure"`、`exit_code=2`、`message="以下判据 FAIL：K1-1、K1-2"`、`summary={'pass': 4, 'fail': 2, 'warn': 2, 'total': 8}`；状态：K1-1 FAIL、K1-2 FAIL、K1-3 PASS、K1-4 PASS、K1-5 WARN、K1-6 PASS、K1-7 WARN、K1-8 PASS。
+- 失败（退 `3`，handler 内异常、带 `--json`）：**stdout 0 字节**、stderr 打中文原文（与 §16.4 同一实现偏差，见附录 D.8 返工项 R-1）。
+- 失败（退 `1`，argparse 阶段，带 `--json`）：stdout 一行四字段 JSON，如 `{"ok": false, "code": "usage_error", "message": "用法错误：unrecognized arguments: --bogus（用法见 python -m stockgroup --help）", "exit_code": 1}`。
+
+### 17.5 验收（**在副本库上跑**；`k1` 本身不写目标库）
+
+```bash
+export PYTHONPATH="vendor;."
+PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+E=tmp/w242ev && mkdir -p $E
+cp data/stockgroup.db $E/copy.db
+
+# 1) 文本模式（冻结源、副本库、--no-ingest）：退 2（因真库含窗口外旧行的已知基线，替换顺序表 :123-125）
+"$PY" -m stockgroup k1 --db $E/copy.db --src data/collect --no-ingest; echo $?
+# 期望（2026-12-15 W242 实测，截 3 行）：
+# [k1] K1-1 per_code_rows_and_days: FAIL — 不一致 4456 只 = 0（行数不等 4456 只、源独有日期 0 只、库独有日期 4456 只）；例：daily/000001(源640库642，库独有2024-04-22,2024-04-23)、… 等 4456 处
+# [k1] K1-2 total_rows: FAIL — 库 2916227 - 源 2907316 = 8911，差值 = 0
+# SUMMARY k1_pass=4 fail=2 warn=2
+
+# 2) --json 形态：退 2，stdout 一行，6 顶层键，summary.total=8，8 个 checks 各 5 键
+"$PY" -m stockgroup k1 --db $E/copy.db --src data/collect --no-ingest --json > $E/k1.json; echo $?
+"$PY" -c "import json,sys;d=json.load(open(sys.argv[1],encoding='utf-8'));print(sorted(d),d['ok'],d['code'],d['summary']);print([(c['label'],c['state']) for c in d['checks']])" $E/k1.json
+# 期望 ['checks', 'code', 'exit_code', 'message', 'ok', 'summary'] False gate_failure {'pass': 4, 'fail': 2, 'warn': 2, 'total': 8}
+# 期望 [('K1-1', 'FAIL'), ('K1-2', 'FAIL'), ('K1-3', 'PASS'), ('K1-4', 'PASS'), ('K1-5', 'WARN'), ('K1-6', 'PASS'), ('K1-7', 'WARN'), ('K1-8', 'PASS')]
+
+# 3) 库不存在 --json：退 3，stdout 0 字节，stderr：数据缺失：数据库文件不存在：tmp/w242_no_such.db，请先执行 init
+"$PY" -m stockgroup k1 --db tmp/w242_no_such.db --src data/collect --no-ingest --json > $E/k1m.out; echo $?
+
+# 4) 源不存在：退 3，stderr：数据缺失：行情源目录不存在：tmp/w242_no_src
+"$PY" -m stockgroup k1 --db $E/copy.db --src tmp/w242_no_src --no-ingest; echo $?
+
+# 5) 未知参数带 --json（argparse 阶段）：退 1，stdout 一行四字段 JSON
+"$PY" -m stockgroup k1 --bogus --json; echo $?
+```
+
+**上面 5 条与期望一致才可宣称「命令 17 的 CLI 出口与契约一致」**；第 3 条记录的是当前实现的偏差表现（stdout 0 字节），不是期望值。W242 实际执行的输出见 `docs/开发/回执_20261215_W242.md`。
+
+### 17.6 待确认（不许实现方自行决定）
+
+- **`detail` 元素的键结构 — 已收口（W245 裁定，2026-12-15）**：**不定稿，保持自由字典**（`K1Result` docstring 明说「硬套统一键会把信息压掉」，`k1_checks.py:96-97`）。**下游只按 `label`/`state`/`message` 做机器判据，`detail` 仅供人读、不作机器判据**；若未来要按 `detail` 做机器判据，再单独立项定义键。
+- **`--src` 非默认时不实测灌库**：`store.ingest_all` 只读缺省源目录，故 `k1 --src <非默认>` 的 K1-5/K1-7 恒 `WARN`（`k1.py:213-247`）。要否扩展 `ingest_all` 支持换源，属实现行为变更，须开发经理定。
+- **`--no-ingest` 下 K1-7 的「体积不过则 FAIL」**：`check_performance` 在 `probe is None` 时仍查库体积（实测 `k1_checks.py:750` 语义），即 `--no-ingest` 不豁免体积判据。是否与「`--no-ingest` 只跳过灌库实测」的直觉一致，待确认。
+- **`k1_pass=4 fail=2 warn=2` 的真库基线与 §17.3 注脚**：替换顺序表 `:123-125` 已记档为「库待重建/已知基线」；要不要在 `k1` 退出码里区分「已知基线 FAIL」，属判据改动，不在本节范围。
+- **`--json` 的 handler 内异常不出失败 JSON**（同 §16.7 第 2 条）：已登记为附录 D.8 返工项 R-1，影响所有子命令、本轮不改代码。
+- **成功形态（无 FAIL）未实跑**：`k1.py:301-337 _payload` 源码恒写 `"ok": not has_fail`（成功即 `true`，且无 `code`/`message`）；W242 只实跑了有 FAIL 的退 2 形态，全 PASS 形态的字段与退 0 未实跑，标「待确认」。另：`settle-buys`/`trader` 成功形态无 `ok`（见 §16.7 第 1 条），与本命令不同。
+
+---
+
 ## 附录 A 日期参数统一规则（全命令适用）
 
 **必须同时接受两种格式并在入口归一化**：
@@ -1344,7 +1851,7 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 - `trader` 默认不写库（只读复盘），是否可接受？还是要求复盘即入库？（Q-14）
 - `run` 的 25 分钟上限是否需要更严（现 collector 实测 514s 已占 8.6 分钟）？（Q-15）
 - ~~`ingest` 需要 `--all` 全量历史灌入与 `ingest-hub` 子命令吗？~~ → **已定**：用户 2026-12-05 拍板「历史数据全量迁移」，两个入口均采纳，见命令 3 与命令 4。
-- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令（命令 3、命令 4），理由是两层数据结构与门禁不同（行情 vs 11 类数据集），合并会重演 12-03 两层混写。该决策作出时尚只有 9 条命令，加上后来补入的 `init` 与 `account init`、2026-12-06 补入的 `collect`、2026-12-11 补入的 `ui` 后**当前契约共 13 条命令**（见文首命令清单）。（Q-26）
+- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令（命令 3、命令 4），理由是两层数据结构与门禁不同（行情 vs 11 类数据集），合并会重演 12-03 两层混写。该决策作出时尚只有 9 条命令，加上后来补入的 `init` 与 `account init`、2026-12-06 补入的 `collect`、2026-12-11 补入的 `ui`、2026-12-14 补入的 `switches`、2026-12-15 补入的 `settle-orders`/`settle-buys`/`k1` 后**当前契约共 17 章**（见文首命令清单）。（Q-26）
 - **文本模式要不要也加退出码 `4`（未预期异常）**：附录 D 已把 `internal_error` / `4` 定义为**仅 `--json` 下**的兜底；文本模式保持现有行为（未捕获异常冒泡打栈）。两条路各有利弊——统一加 `4` 可让 shell 侧也区分「程序崩了」与「数据不对」，但会改现有 `main()` 行为、影响已写的 4 条退出码断言。（Q-34）
 
 ---
@@ -1473,7 +1980,7 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 
 > **进度（2026-12-10）**：命令 4 `ingest-hub` 与命令 5 `check` 的字段**已定稿**（W139），不再标「待定稿」；其余 5 条（`screen`/`report`/`run`/`caliber-diff`/`bench`）仍待定稿。
 
-> 这 **7** 条（`ingest-hub` / `check` / `screen` / `report` / `run` / `caliber-diff` / `bench`）当前一律 `raise NotImplementedError`。~~原写「8 条」，已实测订正为 7 条——`trader` 已实现，见本小节命令 6~~。下表**只给已能确定的字段名与语义**；标 `(未实现)` 表示字段集可能随实现增补。**凡标注「待实现时定稿」的，实现前必须先回来改本节，不许先写代码再倒填文档。**
+> 这 **7** 条（`ingest-hub` / `check` / `screen` / `report` / `run` / `caliber-diff` / `bench`）当前一律 `raise NotImplementedError`。**命令 15 `settle-orders` 不在本小节的 7 条里，也不在 D.5 任何字段表中**——它的 `--json` 字段表直接写在命令 15 §15.4（2026-12-15 W237 定稿，**2026-12-15 W239 已实现**），其字段也不进本节的「待实现时定稿」清单，避免两处各写一套。**命令 16 `settle-buys` 与命令 17 `k1` 同样不进 D.5**（2026-12-15 W242 补专章）：它们的 `--json` 形态分别写在 §16.4 与 §17.4（实测值），字段也不在 D.5 的 7 条里。~~原写「8 条」，已实测订正为 7 条——`trader` 已实现，见本小节命令 6~~。下表**只给已能确定的字段名与语义**；标 `(未实现)` 表示字段集可能随实现增补。**凡标注「待实现时定稿」的，实现前必须先回来改本节，不许先写代码再倒填文档。**
 
 **命令 4 `ingest-hub`**（**字段已定稿**，W139 于 2026-12-10；实现仍未写）
 
@@ -1722,27 +2229,27 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 
 | 编号 | 判据 | 复核命令 |
 |---|---|---|
-| J-01 | 13 条命令的签名块都在 | `grep -c "^python -m stockgroup " contracts/cli-contracts.md` = `13` |
+| J-01 | **17** 条命令的签名块都在（2026-12-15 W242 补命令 16 `settle-buys`、17 `k1` 后实测 `grep -c "^python -m stockgroup "` = `17`） | `grep -c "^python -m stockgroup " contracts/cli-contracts.md` = `17` |
 | J-02 | 每条命令都能解析 JSON | `python -m stockgroup <cmd> ... --json \| python -c "import json,sys;d=json.load(sys.stdin);assert 'ok' in d"` |
 | J-03 | 失败形态字段齐 | `python -m stockgroup collect 2026-12-09 --workers 1 --json` → `ok=false`、`code="usage_error"`、`exit_code=1`，且 stdout 只有一行 |
 | J-04 | 退出码与 `exit_code` 相等 | `python -m stockgroup ingest 2026-99-99 --json; echo $?`，与 JSON 的 `exit_code` 比对 |
-| J-05 | 未加 `--json` 时文本输出逐字不变 | 跑命令 1~13 各自的期望输出块，逐行比对 |
+| J-05 | 未加 `--json` 时文本输出逐字不变 | 跑命令 1~17 各自的期望输出块，逐行比对（命令 14 `switches` 已于 2026-12-15 W238 实现，命令 15 `settle-orders` 已于 2026-12-15 W239 实现，命令 16 `settle-buys` 与命令 17 `k1` 已于 2026-12-15 W242 补专章与验收，分别按 §14.7 / §15.7 / §16.6 / §17.5 处理） |
 | J-06 | 金额字段无浮点 | 逐字段核对 `_cents` 结尾者类型为 `int` |
 
 **这六条的实测结果（2026-12-10，技术架构师 W108）：只有 J-01 与 J-03 当前通过，J-02 / J-04 / J-05 / J-06 因命令未实现而无法整体通过。** 逐条：
 
 | 编号 | 实测 | 结论 |
 |---|---|---|
-| J-01 | `grep -c "^python -m stockgroup "` = **13**（2026-12-11 补命令 13 `ui` 后重测；补前为 12） | **PASS** |
+| J-01 | `grep -c "^python -m stockgroup "` = **17**（2026-12-15 W242 补命令 16 `settle-buys`、17 `k1` 后重测；此前 12-15 W237 为 15、12-14 W232 为 14、12-11 为 13） | **PASS** |
 | J-02 | `init`（50 B）/`account init`（86 B）/`ingest`（110 B）三命令 `--json` 输出均为纯文本、`json.loads` 全失败；`collect`（538 B 一行、22 键）与 `trader`（356 B 一行）可解析 | **部分通过（2/5 已实现命令）**；三条空壳未实现 |
 | J-03 | `collect 2026-12-09 --workers 1 --json` → `exit=1`、stdout **109 B 一行** `{"ok": false, "code": "usage_error", "message": "collect 的 --workers 只能是 2~32，收到 1", "exit_code": 1}`、stderr 0 B | **PASS** |
 | J-04 | `ingest 2026-99-99 --json` → `exit=1`、stdout **0 B**（无 JSON 可比 `exit_code`） | **FAIL**：J-04 的前提是「有 JSON」，`ingest` 尚无 JSON，`--json` 预扫亦未实现（见 D.3 末注与 §D.7.3 第 2 项）。**该判据在 `--json` 落地前无法执行，不算实现方违规** |
-| J-05 | 13 条里 7 条为 `NotImplementedError`，无「期望输出块」可比 | **无法执行**（依赖未实现命令先落地） |
+| J-05 | 17 条里多条为 `NotImplementedError` 或未注册（`ui`、`switches`、`settle-orders`；原文写于命令 14/15 实现前），无「期望输出块」可比 | **无法执行**（依赖未实现命令先落地；2026-12-15 W242 重测：命令 14/15/16/17 已补专章，该行结论为 12-10 历史实测，条数已由 15 改 17） |
 | J-06 | 已实现命令中 `_cents` 字段（`trader` 的 7 个、`collect` 无金额字段）实测类型均为 `int`；`collect` 的 `db_size_mb` 是 float 且 8 位小数（不属 `_cents`，属 D.5.3 的 `db_size_mb` 项） | **已实现部分 PASS**；`db_size_mb` 另计（见 §D.7.3 第 5 项） |
 
-> **J-02 的判据 `grep ... = 12` 与本节命令数一致，已实测确认为 12**（不是先定 12 再凑）。
+> **J-02 的判据 `grep ... = 12` 是 2026-12-10 时点的数字**（当时本节命令数即 12）；2026-12-15 W237 实测签名块已 **15** 条（12-14 W232 为 14、12-11 为 13），该判据数字不再是本文命令数，**以 J-01 行的 15 为准**。
 
-> **J-01 的 `12` 是判据型数字**：它数的是本文里真实存在的命令签名块。`grep` 数出来是几就写几，**不是**先定 12 再让 grep 去凑。
+> **J-01 的 `14` 是判据型数字**：它数的是本文里真实存在的命令签名块。`grep` 数出来是几就写几，**不是**先定数字再让 grep 去凑。
 
 ### D.7 实现现状与本节的差距（**2026-12-10 全量实测重写**，取代 12-06 版）
 
@@ -1908,5 +2415,17 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 >
 > **本节的重写依据**：全部条目均来自 2026-12-10 本机实测（命令与真实输出见 §D.7.2），未按记忆或推断填写；凡未实跑过的项（例如 `init` 重复执行的幂等输出形态）都标注「未实测」，不作结论。
 
+---
 
+### D.8 现状差异登记与返工项（**2026-12-15 开发经理裁定 W245**）
 
+> 本节登记「附录 D 目标契约」与「当前实现」的已知差异；**D.2/D.3 的契约口径不改**，差异按裁定逐条列处理方式。
+
+| # | 差异 | 目标契约（不改） | 实测现状（2026-12-15 W242） | 裁定与处理 |
+|:-:|---|---|---|---|
+| 1 | `--json` 成功形态缺 `ok` 键 | D.2「成功（退出码 0）必有 `"ok": true`」 | `trader right 2026-12-04 --json` 顶层 **18 键无 `ok`**（键集：`as_of candidate_count candidates cash_cents holdings market_value_cents orders principal_cents profit_cum_cents profit_cum_pct profit_day_cents profit_day_pct realized_cents total_asset_cents trader trader_id trades unrealized_cents`）；`settle-buys --json` 顶层 **19 键无 `ok`**（同 18 键 + `committed`）；`report 2026-12-04 --json` 实测**有** `ok: true`（含 `exit_code: 0`） | **W245 裁定**：D.2 保留为**目标契约**，不许改成「契约要求无 ok」；现状差异在本节登记即可；**修实现补 `ok` 属后续统一改造，不在本轮**；§16.4 已验证的 19 键清单不改。返工建议：由后端开发工程师在统一 `--json` 出口时补 `ok: true`（本轮不改代码） |
+| 2 | handler 内异常带 `--json` 不出失败 JSON | D.3「只要带了 `--json`，任何退出路径都要输出失败形态 JSON」 | `UsageError`/`GateFailure`/`DataMissingError` 在 handler 内抛出时 `cli/__init__.py` 只打 stderr、stdout 0 字节（带 `--json` 亦然）；仅 argparse 阶段出四字段 JSON（如 `trader --db 不存在 --json` 实测 stdout 0 B） | **判为真实现偏差 → 返工项 R-1**：影响**所有子命令**，不限于命令 16/17；**本轮不进、不改代码**，由后端开发工程师另单做。<br>**实现已交付（W247），待独立验证**（`stockgroup/cli/__init__.py:117-154` 新增 `_report_known_failure`，`:298-336` 六类异常改走它；`tests/unit/test_cli_json_failure.py` 8 条；W247 自报全量 786 passed / 0 failed，见 `docs/开发/回执_20261215_W247.md`；本架构师未复跑 pytest，D.8 条目保留、未写成已验收） |
+| 3 | 预览时 `committed[].action` 为 `insert` 而非 `pending` | —（契约无 pending 要求） | 预览 `action` 沿用 `insert`；写入与否由 `line` 末尾「拟写入（未加 --commit）」体现 | **W245 裁定：不改契约、不改代码**。`action` 按落库真实性定义（`insert`/`update`/`skip`），**不新增 `pending`，属既定口径**（见 §16.4 与 §16.7 第 3 条） |
+| 4 | `k1` 的 `checks[].detail` 键结构未定义 | —（D.2 只要求 `details` 元素内部结构待该命令定稿） | 自由字典，逐条判据结构不同 | **W245 裁定：不定稿，保持自由字典**；下游只按 `label`/`state`/`message` 做机器判据，`detail` 仅供人读、**不作机器判据**；未来要机器判据再单独立项定义键（见 §17.6） |
+
+**与 `ledger-write-contracts.md` 的同步（W245）**：该文件 `:74` 的「顶层 16 键 + `"committed"` 数组」已订正为「顶层 18 个视图键 + `"committed"` 数组 = 19 键（W242 实测）」。

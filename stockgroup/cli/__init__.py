@@ -114,45 +114,51 @@ def _emit_failure_json(code: str, message: str, exit_code: int) -> int:
     return exit_code
 
 
-def _report_integrity_failure(namespace: object, err: Exception) -> int:
-    """把 `sqlite3.IntegrityError` 报成「门禁失败」并返回 2。
+def _report_known_failure(
+    namespace: object, code: str, prefix: str, err: Exception, exit_code: int
+) -> int:
+    """把 handler 内抛出的已知业务异常按模式报出并返回退出码。
 
     功能：
-        两条出口，取决于调用方是否要机器可读结果：
+        两条出口，取决于调用方是否要机器可读结果（契约附录 D.3「只要带了
+        `--json`，任何退出路径都要输出失败形态 JSON」）：
 
-        - 文本模式：标准错误打一行 `门禁失败：<原文>`，**不打 traceback**。
-          补齐前 Python 的默认行为是把 23 行 traceback 全打到 stderr 并退 1，
-          调用方只能靠翻 traceback 才知道是约束违反。
-        - `--json` 模式：标准输出只打一行四字段 JSON
-          `{"ok": false, "code": "gate_failure", "message": ..., "exit_code": 2}`
-          （契约 `cli-contracts.md:224` 要求退 2；四字段与 `bench` 的
-          `code`/`exit_code` 同名同义，调用方可用同一套解析）。
+        - `--json` 模式：标准输出打一行四字段 JSON
+          `{"ok": false, "code": ..., "message": ..., "exit_code": ...}`
+          （走 `_emit_failure_json`，键序固定，`exit_code` 与进程退出码相等）；
+          **标准错误不打任何东西**。
+        - 文本模式：标准错误打一行 `<前缀>：<原文>`，标准输出保持 0 字节，
+          与补齐前逐字节一致。
 
-        只给这一支做 JSON：其余既有的四类异常保持原样，不加 `--json` 分支，
-        以免顺带改掉它们已经稳定下来的输出形态。
+        `message` 两种模式同源，都是 `f"{prefix}：{err}"`：文本模式本来就带前缀，
+        JSON 模式沿用同一句，人读与机器读对得上（既有 `IntegrityError` 一支
+        也是带 `门禁失败：` 前缀，口径一致）。
 
     参数：
-        namespace: 解析结果，用来读 `json_output`。
-        err: 原始 `IntegrityError`。
+        namespace: 解析结果，用来读 `json_output`（没有该属性时按文本模式）。
+        code: 契约附录 D.2 封闭集合里的失败码。
+        prefix: 中文前缀，如 `门禁失败`、`数据缺失`。
+        err: 原始异常。
+        exit_code: 与 `code` 配对的退出码，原样作为返回值。
 
-    返回：2。
+    返回：`exit_code` 原值。
 
     异常：无。
 
-    副作用：向标准输出或标准错误写一行。
+    副作用：向标准输出（json）或标准错误（文本）写一行。
     """
-    message = f"门禁失败：{err}"
+    message = f"{prefix}：{err}"
     if getattr(namespace, "json_output", False):
-        return _emit_failure_json("gate_failure", message, 2)
+        return _emit_failure_json(code, message, exit_code)
     print(message, file=sys.stderr)
-    return 2
+    return exit_code
 
 
 def main(argv: list[str] | None = None) -> int:
     """程序入口：解析参数、分发子命令、把异常翻成退出码。
 
     功能：
-        把五类异常各自映射到契约里的退出码，任何一条路径都不静默吞掉：
+        把六类异常各自映射到契约里的退出码，任何一条路径都不静默吞掉：
         `UsageError` → 1、`MigrationError` / `GateFailure` → 2、
         `DataMissingError` → 3；`sqlite3.IntegrityError` 也走 2。
         未实现子命令暂时退 1 并打印「尚未实现」，便于在流水线里区分
@@ -290,13 +296,18 @@ def _dispatch(handler: object, namespace: argparse.Namespace) -> int:
 
 
 def _dispatch_known(handler: object, namespace: argparse.Namespace) -> int:
-    """调用子命令处理函数，把已定义的五类异常翻成契约退出码。
+    """调用子命令处理函数，把已定义的六类异常翻成契约退出码。
 
     功能：
-        五类异常各一支，顺序有意义：`sqlite3.IntegrityError` 必须排在
+        六类异常各一支，顺序有意义：`sqlite3.IntegrityError` 必须排在
         `GateFailure` 之后而不是包成它（映射点就在这一层，契约 `cli-contracts.md:224`）。
         这里**不**兜 `Exception`——未预期异常留给 `_dispatch` 在 `--json` 下处理，
         文本模式则原样冒泡。
+
+        `--json` 模式下六类已知异常一律经 `_report_known_failure` 打四字段失败
+        JSON（`usage_error`→1 / `migration_error`→2 / `gate_failure`→2 /
+        `data_missing`→3 / `not_implemented`→1），标准错误留空；文本模式仍只
+        往标准错误打中文原文，标准输出 0 字节（契约附录 D.3、D.8 返工项 R-1）。
 
     参数：
         handler: 子命令处理函数（可调用对象）。
@@ -306,25 +317,20 @@ def _dispatch_known(handler: object, namespace: argparse.Namespace) -> int:
 
     异常：未预期异常原样抛出（由 `_dispatch` 按模式处置）。
 
-    副作用：失败时向标准输出/标准错误写一行。
+    副作用：失败时向标准输出（json）或标准错误（文本）写一行。
     """
     try:
         return int(handler(namespace))  # type: ignore[operator]
     except UsageError as err:
-        print(f"用法错误：{err}", file=sys.stderr)
-        return 1
+        return _report_known_failure(namespace, "usage_error", "用法错误", err, 1)
     except db.MigrationError as err:
-        print(f"迁移失败：{err}", file=sys.stderr)
-        return 2
+        return _report_known_failure(namespace, "migration_error", "迁移失败", err, 2)
     except GateFailure as err:
-        print(f"门禁失败：{err}", file=sys.stderr)
-        return 2
+        return _report_known_failure(namespace, "gate_failure", "门禁失败", err, 2)
     except sqlite3.IntegrityError as err:
         # CHECK / FK / NOT NULL 违反：数据在但不对，按契约走门禁失败（退 2）
-        return _report_integrity_failure(namespace, err)
+        return _report_known_failure(namespace, "gate_failure", "门禁失败", err, 2)
     except DataMissingError as err:
-        print(f"数据缺失：{err}", file=sys.stderr)
-        return 3
+        return _report_known_failure(namespace, "data_missing", "数据缺失", err, 3)
     except NotImplementedError as err:
-        print(f"尚未实现：{err}", file=sys.stderr)
-        return 1
+        return _report_known_failure(namespace, "not_implemented", "尚未实现", err, 1)

@@ -12,8 +12,8 @@
 |---|---|
 | 本契约管什么 | `trader <trader_id> <date> --commit` 一次调用内对五处持久状态的写入：`trade`（成交流水）、`holding`（持仓物化）、`ratchet`（棘轮峰值）、`stopcount`（三线计数）、`account.cash_cents`（现金快照） |
 | 本契约不管什么 | 决策怎么算（归 `trader-contracts.md`）、表怎么建（归 `data-model.md` + migrations）、stdout 怎么排版（归 `cli-contracts.md` 命令 6）、复盘四段文本（归 `report/`） |
-| 当前实现状态 | **卖出侧已实现，买入侧零实现**（2026-12-13 实测）。卖出：`stockgroup/account/settle.py:364` `INSERT INTO trade`、`:432` `DELETE FROM holding` 已落地，`--commit` 可跑（L-2~L-4 全绿）。买入：`INSERT INTO holding` / `INSERT INTO ratchet` / `INSERT INTO stopcount` **全仓零命中**，`TraderBase.buy`（`traders/base.py:420`）**零调用方**，顶层 12 个子命令**没有任何建仓入口**（`python -m stockgroup settle-buys -h` -> `invalid choice`）。真库 `data/stockgroup.db` 实测 trade/holding/ratchet/stopcount **仍各 0 行**（bar 2,916,227 行、410.6 MB）。买入契约见 §2.3 |
-| 入口位置（要实现的三处） | `stockgroup/cli/parser.py:190-194` 挂 `--commit`；`stockgroup/cli/commands.py:544 cmd_trader` 决定读还是写；`stockgroup/cli/trader_run.py:49 run_trader` 在 `build_payload`（`:417`）之后追加落库段 |
+| 当前实现状态 | **卖出侧已实现，买入侧已实现（2026-12-14 W232 订正：旧句「买入侧零实现」作废）**。卖出：`stockgroup/account/settle.py:364` `INSERT INTO trade`、`:432` `DELETE FROM holding` 已落地，`--commit` 可跑（L-2~L-4 全绿）。买入：`stockgroup/account/settle_buys.py:697 def settle_buys`，四表写入点 `:334 INSERT INTO trade`、`:387 INSERT INTO holding`、`:491 INSERT INTO ratchet`、`:533 INSERT INTO stopcount`；入口 `cli/parser.py:220-244`（已注册子命令 `settle-buys`，`SUBCOMMAND_PURPOSE` 见 `:53`）、`cli/commands.py:597 cmd_settle_buys`、`cli/trader_run.py:196 settle_buys_run`；提交 **`62b726c`**（`feat(settle): 买入落库 settle-buys + 部分卖出 + 上周旧账本重放 golden`）。~~旧句「`INSERT INTO holding`/`ratchet`/`stopcount` 全仓零命中」「顶层 12 个子命令没有任何建仓入口（`settle-buys` -> `invalid choice`）」均已过期~~——现 `python -m stockgroup -h` 列 **14 个子命令**（含 `settle-buys`、`k1`）。真库各行数本轮未复测，不作判据。买入契约见 §2.3 |
+| 入口位置（`--commit` 三处 + `settle-buys` 三处） | `stockgroup/cli/parser.py:190-194` 挂 `--commit`；`stockgroup/cli/commands.py:544 cmd_trader` 决定读还是写；`stockgroup/cli/trader_run.py:49 run_trader` 在 `build_payload`（`:417`）之后追加落库段。**买入侧另有三处**：`cli/parser.py:220-244`（子命令注册）、`cli/commands.py:597 cmd_settle_buys`、`cli/trader_run.py:196 settle_buys_run` |
 | 分层铁律 | 落库代码**不得** import `csv`、不得写文件、不得重算决策。输入只有两样：`build_payload` 的返回 dict + 调用方给的成交计划 dict（形态即 `plan_buy` 的两处 return，`buy.py:112` / `buy.py:149`） |
 | 金额单位 | **一律整数分**。任何金额列都不许出现浮点或 `Decimal`，`Decimal` 只允许出现在取整的那一行（`ROUND_HALF_UP`） |
 
@@ -40,9 +40,14 @@
 
 对 `orders` 里每一条，满足 **`price_cents is not None and deferred is False`** 才落库；其余进「次日挂单计划」，不写任何表。这条判据必须写成代码里的显式 if，不许用 `try/except IntegrityError` 兜。
 
-### 2.3 买入侧：契约已定（本节即 §十一 P-4 的正文），实现为零
+> **「次日挂单计划」到底落在哪里——见 §2.4（2026-12-14 W232 新增）**。原句「不写任何表」说的是「本次 `--commit` 不写」，**不是**「全仓没有承接载体」。§2.4 把两类挂单语义分开，并给出承接载体与次日执行判据。
+> **判定函数**：`account/settle.py:55 def is_settleable(order)`（`:73 if order.get("price_cents") is None: return False`、`:75 return order.get("deferred") is False`）就是本条判据的唯一实现，重写即违约。
 
-**现状实测**（2026-12-13，工作目录 `D:\AI文档\软件开发`）：
+### 2.3 买入侧：契约已定，**已实现**（2026-12-14 W232 订正）
+
+> **本节原状态「实现为零」已作废**。2026-12-14 实测：`stockgroup/account/settle_buys.py:697 def settle_buys` 已落地，四表写入点 `:334 INSERT INTO trade`、`:387 INSERT INTO holding`、`:491 INSERT INTO ratchet`、`:533 INSERT INTO stopcount`；子命令 `settle-buys` 已注册（`cli/parser.py:220-244`，`SUBCOMMAND_PURPOSE` `:53`），入口 `cli/commands.py:597 cmd_settle_buys`、`cli/trader_run.py:196 settle_buys_run`；提交 `62b726c`。**下面 2.3 的探测表是 2026-12-13 的历史基线，只作追溯、不得当现状引用**（其中「零命中」「invalid choice」「12 个顶层子命令」三类结论均已过期）；§2.3.1~§2.3.9 的形态、字段、判据**仍然有效**，是实现方要照的那份契约。
+
+**历史基线（2026-12-13，仅追溯）**：
 
 | 探测命令 | 真实输出 | 含义 |
 |---|---|---|
@@ -66,7 +71,7 @@ python -m stockgroup settle-buys <trader_id> <YYYY-MM-DD> --plan PATH [--db PATH
 - `<trader_id>` 用 `config.ACCOUNT_IDS` 做 `choices`，与 `trader` 子命令一致（`parser.py:201` 同写法）。
 - `--plan PATH` **必填**：一个 JSON 文件，内容是买入计划数组（形态见 §2.3.2）。**读文件在 CLI 层做，不进 `account/` 层**——§一「分层铁律」不改，落库函数形参仍是 `list[dict]`。
 - `--commit` **缺省 False**，与 `trader` 同语义（不加则只打印「打算写什么」，一行都不写）。
-- `--json` 沿用 `_add_common_options`（`parser.py:92`）；输出结构与 `trader --json --commit` 同构：顶层 16 键 + `"committed"` 数组（§5.3 的四键四值）。
+- `--json` 沿用 `_add_common_options`（`parser.py:92`）；输出结构与 `trader --json --commit` 同构：顶层 18 个视图键 + `"committed"` 数组 = 19 键（§5.3 的四键四值；2026-12-15 W242 实测 `trader --json` 18 键、`settle-buys --json` 19 键，原写「顶层 16 键」已过时，W245 订正）。
 
 **为什么是独立子命令，不塞进 `trader --commit`**：
 
@@ -312,6 +317,297 @@ right     cash=196500（1965 元） -> None（一手 421800 分买不起）
 - `position.position_limit(Decimal("205173.27")) = 68391.09`。
 - **`leftlong` 现金只有 81175 分（811.75 元），买不起任何一手**——加仓判据（T-4）必须自造种子（把 `leftlong` 的 `account.cash_cents` 改成 `20000000` 再用副本库），不许直接用 seed 原样跑。
 - seed `bar` 只有 7 行（`000000 2026-12-03 close=0`；`002155/600036/600362/600941/601398/603659` 均为 `2026-12-04`，close 依次 `1725/4218/2896/10351/916/1746`），**不足 15 根，`_atr14` 必返回 0** → 依赖 ATR 的判据（T-6）必须自造 bar。
+
+---
+
+### 2.4 次日挂单计划：两类语义、承接载体与次日执行判据（2026-12-14 W232 新增；**2026-12-15 00:09 五项已拍板，见 §2.4.6**）
+
+> **本节状态**：§2.4.1~§2.4.5 是实现口径（已定稿）；§2.4.6 原为「待拍板」，**用户 2026-12-15 00:09 已对 5 项逐一拍板**，现为拍板记录。实现方不得再以「需求原文未写」为由另立口径。
+
+> **§2.4.7 另定「执行入口与跨日承接」**（2026-12-15 W237 新增）：§2.4.1~§2.4.6 是判据语义（谁该在什么条件下成交、按什么价），§2.4.7 是「**哪个命令执行它、未触及的计划怎么活到下一交易日**」。实现前必须两节一起读——只读上面五小节，会把「次日挂单计划」误当成已有命令承接。
+
+> **为什么新增本节**：§2.2 只写「其余进次日挂单计划，不写任何表」，但全仓**没有任何模块承接这份计划**——`migrations/` 实测 001~014 共 14 个文件，`grep -rlni "pending_order\|order_plan\|CREATE TABLE.*order"` **零命中**，`data-model.md:1500-1509` 只有 §4.2 挂单状态机的文字图；FR-061/FR-062/FR-063（`spec.md:193-195`，原文 `docs/需求/股票投资组程序化_需求文档_v1.md:404-406`）在代码里**无落点**。本节把缺口写成契约，实施时照此做。
+
+#### 2.4.1 先分清两类语义（混为一谈是主要出错源）
+
+| 类 | 来源 | 挂单时 `price_cents` | `deferred` | 次日如何判成交 | 需要的行情列 |
+|---|---|---|---|---|---|
+| **A 市价（次日开盘价成交）** | 甲三条结构线（止损价 / 颈线 / 吊灯）、右交移动止盈（Q-32）、左长 8.4（`ADR_20261210_左长84离场落点.md`）、插件 `should_exit()` 给出的同类决策 | **`None`**（`traders/types.py:84-85` 逐字「None 表示取次日开盘价」；甲在 `base.py:360 deferred=True`） | `True` | **不需要 high/low**：次日只要该票有 bar，就按**次日 `open_cents`** 成交，无「未触及」概念 | `bar.open_cents`（`kind='daily'`） |
+| **B 限价挂单（价已定，按日内 high/low 判触及）** | FR-061 买单 / FR-062 卖单 / FR-063 未触及作废重挂 | **有值**（挂单时已定价） | `False` | 买单：`low_cents <= 挂单价` → 按**挂单价**成交（**开盘已低于挂单价同样按挂单价**，见铁律 2）；卖单：`high_cents >= 挂单价` → 按**挂单价**成交；否则作废、次日重挂（**沿用原挂单价**，见 §2.4.6 #2） | `bar.low_cents`（买）/ `bar.high_cents`（卖） |
+
+**两条铁律（可直接写死，无需拍板）**：
+
+1. **A 类绝不许用 high/low 判**，也绝不许「未触及」；同理 **B 类绝不许用 `open_cents` 成交**（需求原文只认挂单价）。把 A 类当 B 类会出现「次日最低价没碰到开盘价就判未成交」的荒谬结果——A 类根本不存在挂单价。
+2. **B 类的成交价恒为挂单价**，不是 `open_cents`、不是 `close_cents`，**无例外**——**买单开盘即低于挂单价时，仍按挂单价成交**（用户 2026-12-15 00:09 拍板，§2.4.6 #3 已关闭；原「需求原文未写、待拍板」表述作废）。**不得**照抄乙的 `min(five_line, open_cents)`——那是乙的口径、不是挂单口径。
+3. **判定必须用当日 high/low，不能用 close**（`data-model.md:1509` 已写死，本节引用不重定义）。
+
+#### 2.4.2 承接载体（**已拍板：选路线 ①**，读上一交易日 JSON 的 `orders`；路线 ② 作废）
+
+现状事实（实测，两条路线都成立，差别在可查性与口径风险）：
+
+- **路线 ①（用户 2026-12-15 00:09 拍板选用）**「**读上一交易日 `trader_<id>_<d>.json` 的 `orders`**」：该 JSON 由 `pipeline/runner.py:871 def _write_trader_payload` 写、`:892 target = out_dir / f"trader_{trader_id}_{as_of_compact}.json"`（UTF-8 / `indent=2` / LF），`orders` 数组的元素形状即 `cli/trader_view.py:146 def orders_payload` 的 9 键（`code, side, source, op_type, price_cents, exec_date, deferred, reason, close_reason`）。**不需要新表、不需要新迁移**；缺点是文件不在库里，历史挂单只能靠目录里的产物文件，且 `out_dir` 归档策略会决定可回溯多久。
+- **路线 ②（未选，作废）**「**新增挂单表**」：需新迁移（下一可用编号 **`015`**，`001`~`014` 已占用）+ `data-model.md` 补表定义。优点是可在库内按日查询、可写状态机（`[计划]→[挂出]→[成交@挂单价]/[作废]`），缺点是**方案层改动**（新表要过 `data-model.md` 与迁移编号分配）。
+
+**已拍板（用户 2026-12-15 00:09，见 §2.4.6 #1）：选路线 ①，路线 ② 作废**——**不建新表、不改 `data-model.md` 的表清单、不用迁移 `015`**（`015` 仍空闲，留给其它需求；§2.4.4 的路线 ② 判重键问题随之一并不适用）。**且无论走哪条路线「写哪些表」完全相同**——见 §2.4.3：挂单计划本身**不改动 trade/holding/ratchet/stopcount/account 任何一处**，成交才写。
+
+#### 2.4.3 成交后写哪些表（可直接写死，与 §2.3/§三/§四/§五 同源）
+
+挂单计划**本身不落任何业务表**（§2.2「不写任何表」在本节仍成立，指的是挂单动作）。一旦次日判为成交，落库路径与当日成交**完全同一份实现**，不许另写一套：
+
+| 方向 | 落库入口 | 写的表 | 依据 |
+|---|---|---|---|
+| 卖出成交 | `account/settle.py:78 def settle_sells(...)`（经 `cli/trader_run.py::_commit_sells`，`pipeline/runner.py:808` 复用同一条） | `trade`、`holding`、`account.cash_cents`（+ `ratchet`/`stopcount` 按 §三/§六 的既有规则） | §2.2、§3、§4、§5 |
+| 买入成交 | `account/settle_buys.py:697 def settle_buys(...)` | `trade`、`holding`、`ratchet`、`stopcount`、`account.cash_cents` | §2.3、§十四 T-1~T-10 |
+
+**与 `--commit` 的关系（写死）**：**没有 `--commit` 一律零写入**——挂单生成、挂单判定、成交判定全部可以是纯读；只有真正落库那一步必须带 `--commit`（`cli/parser.py:190-194` 挂标志、`cli/commands.py:544 cmd_trader` 分流）。**禁止**做成「判定到成交就顺手写」，那会让一次只读复跑改动账本（T-7 已按此立判据）。
+
+#### 2.4.4 幂等判重（**全部写死**：路线 ② 已作废，原「待拍板部分」不适用）
+
+- **写死**：成交落库的判重键仍是 §5.1 的七元组 `(account_id, code, trade_date, side, qty, price_raw_cents, op_type)`，`action` 取 `skip`、不静默、必打一行 `skipped`（§5.2）。挂单**重挂**不得产生第二行 trade——重挂只是「同一条计划换到下一交易日再判」，不是新的成交意图。
+- **不适用（未选路线 ②）**：原「表内判重键取什么」「作废重挂是原地改状态还是新插一行」两个问题随路线 ② 作废（用户 2026-12-15 00:09 拍板，§2.4.6 #5）——**没有新表，就没有表内状态机**：挂单计划只存在于 `trader_<id>_<d>.json` 的 `orders` 里，重挂只是下一交易日的 `orders` 里再出现同一条计划，不产生第二行 `trade`（判重仍按 §5.1 七元组）。
+
+#### 2.4.5 跨日口径纪律（写死，照现有规矩）
+
+- 挂单日与执行日**必须同一前复权基准**（项目统一前复权，见 `plan.md` 技术栈与 `caliber` 表）。执行日已发生口径变更（`caliber` 表在变更日有行）时，**拒绝跨变更日比较**，按 Q-06 的回放纪律处理：变更日之前按旧口径、之后按新口径，**两者不得相减、不得同表比较**。
+- 停牌日：该票无 bar（`kind='daily'` 无当日行）时**不得用前一日收盘价凑**（同 Q-38 §4.3 的停牌降级原则）。**执行日停牌时挂单顺延到下一交易日**（不作废、不按前一日收盘凑，视同当日未触及；用户 2026-12-15 00:09 拍板，§2.4.6 #4）。
+
+#### 2.4.6 五项已全部拍板（用户 2026-12-15 00:09；原「待拍板」表转为拍板记录）
+
+> 本节原为「待拍板、本节不代决」。**2026-12-15 00:09 用户已对 5 项逐一拍板**，实现方照下表执行，不得再自行选型、不得再以「需求原文未写」为由另立口径。
+
+| # | 事项 | **拍板结果（用户 2026-12-15 00:09）** | 对实现的约束 |
+|---|---|---|---|
+| 1 | 承接载体选哪条路线 | **选路线 ①**：读上一交易日 `trader_<id>_<d>.json` 的 `orders`（9 键）。**路线 ②（新表）作废** | **不建新表、不改 `data-model.md` 表清单、不用迁移 `015`**。§2.4.2 路线② 段与 §2.4.4 的「待拍板」问句一并作废 |
+| 2 | 未触及重挂的具体行为 | **沿用原挂单价**，**不按新一日重算**；**不设 N 日上限**——每日顺延，直到成交或被新决策覆盖（用户未明示 N 日上限，按契约默认：不设上限、逐日顺延） | FR-063 的「作废、次日重挂」= 当日 `orders` 继续携带**同一条**计划、`price_cents` 不变；禁止按执行日行情重新定价 |
+| 3 | B 类买单开盘即低于挂单价时按哪个价成交 | **按挂单价**（「成交价恒为挂单价」升为**无例外**铁律），**不按开盘价** | 落库 `trade.price_raw_cents` 恒等于挂单价；不得出现「开盘价成交」分支。§2.4.1 铁律 2 已据此改写 |
+| 4 | 执行日停牌时挂单如何处置 | **顺延**（不作废、不按前一日收盘凑，等同未触及） | 停牌日不动 `orders` 的 `price_cents`、不落库；下一有 bar 交易日继续判。§2.4.5 已据此改写 |
+| 5 | 若走路线 ②：表内判重键与「作废重挂」改状态还是插新行 | **不适用**（未选路线 ②，无线表、无表状态机） | 判重仍只有 §5.1 七元组一条；重挂不产生第二行 `trade` |
+
+#### 2.4.7 执行与跨日承接（2026-12-15 W237 新增：入口、判定、承接、幂等、验收）
+
+> **本节补的是 §2.4.1~§2.4.6 之外缺的那一段**：上面五小节定了「语义与判据」，但全仓没有任何命令承接「读上一交易日挂单计划 → 按 A/B 两类判成交 → 输出成交/未触及/顺延」。2026-12-15 实测三条：① `grep -rn "settle-orders\|settle_orders" stockgroup/ specs/ docs/` = **0 命中**；② `python -m stockgroup -h` 列 **14** 个子命令（`init/account/ingest/collect/ingest-hub/check/trader/settle-buys/screen/report/run/caliber-diff/bench/k1`），无一承接挂单执行；③ 实跑 `python -m stockgroup settle-orders right 2026-12-11` → `用法错误：argument <子命令>: invalid choice: 'settle-orders'`。本节把入口、判定、承接、幂等与验收写死。
+
+##### 2.4.7.1 触发入口：新增顶层子命令 `settle-orders`
+
+形态（实现单照此挂，**不许自创别名、不许塞进 `trader --commit`**）：
+
+```
+python -m stockgroup settle-orders <trader_id> <YYYY-MM-DD> [--db PATH] [--json] [--commit]
+```
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `<trader_id>` | 是 | `config.ACCOUNT_IDS` 三值之一（`stockgroup/config.py:92` = `("rightlong","leftlong","right")`），写法与 `cli/parser.py:203`、`:224` 一致（`choices=list(config.ACCOUNT_IDS)`） |
+| `<YYYY-MM-DD>` | 是 | **执行日**（判成交的那一天），**不是挂单日**；两种书写格式按 `cli-contracts.md` 附录 A 由 `type=parse_date` 归一化 |
+| `--db PATH` | 否 | 沿用 `_add_common_options`（`cli/parser.py:109`） |
+| `--json` | 否 | 同上（`cli/parser.py:110`） |
+| `--commit` | 否 | **缺省 `false`**：只判不写，库与 carry 文件一行都不写（§2.4.3 末段铁律） |
+
+**为什么是独立子命令**（与 §2.3.1 的三条理由同构）：
+
+1. **输入源不同**：`trader` 的输入是当日 `build_payload` 的返回 dict；本命令的输入是**磁盘上上一交易日的两份文件**（`trader_<id>_<prev>.json` 与 `orders_carry_<id>_<*.json>`）。塞进 `trader` 就得给 `run_trader` 加第二种输入形态。
+2. **分层铁律不破**：读文件在 CLI 层；落库段（`account/settle.py` / `account/settle_buys.py`）仍只收 `list[dict]`，形参一个不加（§一）。
+3. **`run` 不接**：§11.1 **P-2** 已拍板 `run` 不接 `--commit`、`pipeline/runner.py:697` 一行不改。本命令**同样不进 `run` 的七阶段编排**（`cli-contracts.md` 命令 9）——否则等于绕道把落库接进 `run`，P-2 当场作废。
+
+##### 2.4.7.2 上一交易日如何确定（**只许复用一处实现**）
+
+**禁止用「执行日减一天」**——周一减一天是周日，那天没有行情，会把承接文件指向一个不存在的交易日。
+
+**写死：复用 `stockgroup/cli/trader_run.py:663 def prev_trading_day(conn, as_of_text) -> str | None`**，其 SQL 为 `SELECT max(trade_date) FROM bar WHERE kind = 'daily' AND trade_date < ?`（`:685-688`）。**不许另写第二份**——同一语义若有两处实现，两处必然先后漂移（该函数 docstring `:666-673` 已写明「不按 code 过滤」，按 code 过滤会把停牌标的的日历算短）。
+
+实测（2026-12-15，真库 `data/stockgroup.db`）：
+
+```bash
+$ python -c "import sqlite3;c=sqlite3.connect('data/stockgroup.db');print(c.execute(\"select max(trade_date) from bar where kind='daily' and trade_date < '2026-12-11'\").fetchone())"
+('2026-12-10',)
+```
+
+返回 `None`（库里没有更早的行情）→ `DataMissingError`，退出码 **3**。
+
+##### 2.4.7.3 输入：两个来源，缺一不可（但各自缺失的处置不同）
+
+| # | 来源 | 路径 | 缺失时的行为 | 退出码 |
+|---|---|---|---|---|
+| 1 | 上一交易日的新挂单计划 | `data/outputs/<prev 紧凑>/trader_<trader_id>_<prev 紧凑>.json` 的 `orders` 数组（**10 键**，`cli/trader_view.py:146 def orders_payload` → `:163-177` 字典字面量逐字：`code, side, source, op_type, price_cents, exec_date, deferred, reason, close_reason, qty`；`qty` 为 W233 新增，docstring `:151-152` 原文「不破坏既有 9 键」） | **必须报错**：该日没有产出挂单计划，就没有可执行对象；**不许静默当空集退 0**（那会把「流水线某天没跑」伪装成「那天没有挂单」） | **3**（`data_missing`） |
+| 2 | 历史未结的顺延计划 | `data/outputs/<d 紧凑>/orders_carry_<trader_id>_<d 紧凑>.json`，取 **`d <= prev` 中日期最大的一份** | **允许缺失**：视为空集，**但必须在回执里打一行 `carry_from=none`**（不许静默） | 不影响退出码 |
+
+- 路径根一律 `config.OUTPUTS_DIR / <紧凑日期>`（`stockgroup/config.py:46 OUTPUTS_DIR = DATA_DIR / "outputs"`、`:78 DATE_FORMAT_COMPACT = "%Y%m%d"`），与 `pipeline/runner.py:127 out_dir = config.OUTPUTS_DIR / as_of_compact` 同一套。
+- **`carry_from` 必须出现在回执里**（文本模式一行、`--json` 一个字段）：它记录实际读的是哪一天的 carry，`none` 表示没读到。**这是唯一能事后判定「顺延链有没有断」的证据**。
+- `orders` 为空数组是**正常**：2026-12-15 实测 `data/outputs/20261211/` 三份 `trader_*_20261211.json` 的 `orders` 长度**均为 0**（三账户空仓、无离场决策），此时退 **0** 并打 `orders=0 carried=0`。
+
+##### 2.4.7.4 判定（A/B 两类的唯一分派判据 = 复用 `is_settleable`）
+
+**分派判据不许新写**：`stockgroup/account/settle.py:55 def is_settleable(order) -> bool` 的实现是 `price_cents is not None and deferred is False`（`:73-75`）。它恰好就是 **B 类**判定；其**补集即 A 类**。
+
+| 类 | 判据（`order` 字段） | 执行日成交价 | 需要的行情列 | 停牌处置 |
+|---|---|---|---|---|
+| **A 市价** | `is_settleable(order) is False`（即 `price_cents is None` **或** `deferred is True`） | **执行日 `open_cents`** | `bar.open_cents` | 顺延 |
+| **B 限价** | `is_settleable(order) is True` | **恒等于 `order["price_cents"]`（挂单价，无例外）** | 买：`bar.low_cents`；卖：`bar.high_cents` | 顺延 |
+
+- **B 类买单：`low_cents <= price_cents` → 按挂单价成交**，即使开盘已低于挂单价也不改价（§2.4.6 #3、§2.4.1 铁律 2，**无例外**）。**不得**照抄乙的 `min(five_line, open_cents)`（`stockgroup/traders/base.py:325`）——那是乙的口径。
+- **B 类卖单：`high_cents >= price_cents` → 按挂单价成交。**
+- **A 类绝不用 high/low 判、绝无「未触及」**；**B 类绝不用 `open_cents` 成交**（§2.4.1 铁律 1，本条不重定义）。
+- **停牌识别的具体写法（实现坑，必须照抄）**：`HubDataPort.bars(code, day, 1)`（`stockgroup/data/port_impl.py:373`）的查询条件是 `trade_date <= as_of`，**停牌日会返回更早的一根而不是空列表**（docstring `:378-380` 逐字「停牌日没有 K 线，所以末根的 `trade_date` 可能早于 `as_of`——**不许补空行**」）。所以**判停牌必须比末根的 `trade_date` 是否等于执行日**，不能拿「列表为空」当停牌。
+- **停牌 → 顺延**（§2.4.6 #4）：不动 `price_cents`、不落库、不写任何表；该计划进 carry。
+
+##### 2.4.7.5 落库：走既有两份实现，`settle.py` / `settle_buys.py` 一行不改
+
+| 方向 | 落库入口 | 需要的输入形态 | 本命令只做两件事 |
+|---|---|---|---|
+| **卖出成交** | `stockgroup/account/settle.py:78 def settle_sells(conn, account, holdings, orders, trader, as_of, as_of_text, now_utc)`（经 `cli/trader_run.py:327 _commit_sells`） | `orders` 必须是**已定价**单（`is_settleable` 为真），否则被 `:185` 过滤掉 | ①把 A 类的 `price_cents` 填成执行日 `open_cents`、`deferred` 置 `False`；②其余原样传入 |
+| **买入成交** | `stockgroup/account/settle_buys.py:697 def settle_buys(conn, account, plans, display_name, as_of_text, now_utc, quotes, commit)` | `plans` 必须是 `plan_buy` 的原样返回（§2.3.2 的键集 + 加仓四键） | ①按 `low_cents <= price_cents` 判触及；②把 `plan["trade_date"]` 置**执行日**，其余原样 |
+
+**关键契约点（A 类必须先转成已定价单）**：`settle_sells` 的 `:185 if not is_settleable(order): continue` 会把 `price_cents=None` 的 A 类**直接过滤掉**。所以 A 类的「按开盘价成交」**必须在执行层先落成具体价格**再交过去——这一步不改 `settle.py` 一个字符，正是本命令存在的理由。**禁止**改 `is_settleable` 去兼容 A 类——那会同时放开 `trader --commit` 的写入范围，违反 §2.2。
+
+**`trade_date` 取执行日**：`settle_sells` 内部 `trader.sell(...)` 的 `trade_date` 取传入的 `as_of`（`stockgroup/traders/base.py:533 "trade_date": as_of_text`），所以把**执行日**作为 `as_of` 传入，落库日期自然正确；`order["exec_date"]`（首次挂出日）**只作溯源、不参与落库**。
+
+**B 类买单的形态缺口（如实登记，不许实现方自行补算）**：`orders_payload` 产出的 10 键里**没有** `plan_buy` 形态所需的 `name/cost_total_cents/fee_cents/tax_cents`（`qty` 有、但 `order["qty"]` 是离场语义的「卖多少股」，**不是买入股数**，不可挪用），而 `settle_buys` 要求 `plan_buy` 原样形态（§2.3.2 表，缺键即 `GateFailure`）。故写死：
+
+- B 类买单的挂单单据**必须带 `plan` 子对象**（`plan_buy` 原样，含 `code/name/qty/price_cents/cost_total_cents/fee_cents/tax_cents/trade_date`），形态 = `{"code","side":"买入","price_cents","exec_date","deferred":false,"plan":{...}}`。
+- `settle-orders` 收到买单 order **缺 `plan` 或 `plan` 缺键** → `GateFailure`（退出码 **2**）。**禁止**执行层按账户预算现算 `qty`、现算费率——那会把「挂单时已定数量与价格」偷换成「执行时按行情现算」，与 §2.4.6 #2「不按新一日重算」直接冲突。
+- **现状事实（必须如实登记，不许写成已可用）**：全仓**没有任何代码产出 B 类买单挂单**。2026-12-15 实测 `grep -rn '"side": "买入"' stockgroup/ --include=*.py` = **0 命中**；`cli/trader_view.py` 里 `side` 字面量只有两处——`:133 str(row["side"])`（读历史成交行）与 `:166 "side": "卖出"`（`orders_payload` 写死卖出）。`orders_payload` 的入参是 `trader.apply_stops()` 的离场决策（`cli/trader_run.py:818`），**只产离场、不产买入**。故 **B 类分支当前无输入，属「为未来产出者预留」**；其验收必须自造挂单文件（见 §2.4.7.9 的 O-6/O-10）。
+
+##### 2.4.7.6 跨日承接（本节要补的核心缺口：未触及的计划怎么活到下一交易日）
+
+**载体：独立文件，不与 `trader_<id>_<d>.json` 混写。**
+
+```
+data/outputs/<执行日紧凑>/orders_carry_<trader_id>_<执行日紧凑>.json
+```
+
+顶层是**对象**（不是数组；`trader_<id>` 的 `orders` 是数组，两者不同，读时别混）：
+
+```json
+{
+  "trader_id": "right",
+  "as_of": "2026-12-11",
+  "carry_from": "2026-12-10",
+  "orders": []
+}
+```
+
+| 条目 | 写死的内容 |
+|---|---|
+| **谁写** | **只有 `settle-orders --commit` 写**。`trader` / `settle-buys` / `run` / `report` **一律不写**这个文件（写者唯一，才能事后判定谁改过） |
+| **为什么独立** | `trader_<id>_<d>.json` 由 `pipeline/runner.py:871 def _write_trader_payload` 唯一写（`:892 target = out_dir / f"trader_{trader_id}_{as_of_compact}.json"`，紧随其后 `target.write_text(...)` **整份覆盖**）。若让 `settle-orders` 往里追写顺延单，就变成两个写者写同一文件，且结果取决于「先跑 `trader` 还是先跑 `settle-orders`」——顺序一变结果就变 |
+| **`orders` 元素形态** | 与 `trader_<id>` 的 `orders` 元素**逐键同构**（10 键，不增不减）。**`exec_date` 保持首次挂出日不变**（它是溯源键，不是执行日）；重挂**不动 `price_cents`**（§2.4.6 #2，沿用原挂单价、不按新一日重算） |
+| **累积还是增量** | **累积**：每次 `--commit` 写出的是「执行日结束后仍未结的全部计划」的完整集合（当日新未触及的 + 历史 carry 里仍未结的），**整份覆盖**；上一个 carry 文件不删（按日归档，历史可回溯） |
+| **本日全部结清时** | 写一个 `"orders": []` 的文件（**照写**，不删文件）——「一个空 carry」与「没有 carry」是两件事：前者证明那天跑过并判完，后者只说明没读过 |
+| **读取口径** | 下次执行时读 **`d <= prev` 中日期最大的一份**（不是硬编码 prev 当天）。prev 当天没有就往前找，并在回执打印实际取的 `carry_from`；一份都没有 → `carry_from=none` |
+
+**与当日新决策冲突（同 `code` 同 `side`）时谁优先——写死：当日新决策优先，旧计划作废。**
+
+| 情形 | 处置 | 理由 |
+|---|---|---|
+| 当日新 `orders` 与 carry 里存在**同 `code` 同 `side`** 的两条 | **保留当日新决策**，carry 那条**丢弃**（不判、不落库、不进新 carry），回执打一行 `superseded=<code>/<side>` | 新决策是当日信息作出的；旧计划的价格与理由都是历史值。反过来让旧计划否决新决策，等于「昨天的判断压过今天的判断」，且 §2.4.6 #2 的「不重算」会被误读成「旧计划永远赢」 |
+| 同 `code` **不同 `side`** | **不冲突**，各自判各自 | 冲突维度是 `(code, side)`，不是 `code` |
+| carry 内部同 `code` 同 `side` 出现**两条** | `GateFailure`（退出码 **2**） | 累积写保证一条计划一行；出现两行说明 carry 被外部改过或写入有 bug，不能替它选一条 |
+| 承接计划指向的账户已不允许执行（持仓已不在 / T+1 未到 / 禁买期 / 满仓） | **不另立规则**，按既有校验处理：`sell()` 返回 `None` → `GateFailure`（`account/settle.py:251-254`）；买入由 `settle_buys` 自己的键校验与现金等式判 | §2.3/§五 已定，本命令不新增第二套判据 |
+
+**不设 N 日上限**（§2.4.6 #2）：逐日顺延直到成交或被新决策覆盖。**禁止**实现成「顺延 5 日作废」——用户未给上限，契约默认即不设。
+
+##### 2.4.7.7 幂等与重跑
+
+- 判重仍只有 **§5.1 七元组** `(account_id, code, trade_date, side, qty, price_raw_cents, op_type)` 一条；命中即 `skip`，**打印一行 `skipped`，不许静默**（§5.2）。
+- **同日重跑（带 `--commit`）**：已落库的成交被七元组拦下 → `skip`；carry 文件**整份重写为同一内容**（幂等，不追加）。回执里 `carried` 数必须与首次相同。
+- **同日重跑（不带 `--commit`）**：零写入，carry 不写。此时回执里的数必须用未来式（`will_carry=`），**不许**用已完成式冒充（同 §2.4.3 末段）。
+- 重跑不得产生第二行 `trade`（§2.4.4 已写死，本命令不破例）。
+
+##### 2.4.7.8 跨日口径纪律与事务边界
+
+- **口径变更日拒比**（§2.4.5，照抄不重定义）：`caliber` 表在**挂单日之后、执行日之前**存在任何一行（`effective_date > <prev> AND effective_date <= <执行日>`）→ **拒绝执行判定**，`GateFailure`，退出码 **2**，`message` 逐项点明变更的 `item` 与 `effective_date`。
+  实测（2026-12-15，真库）该区间当前为空，故判据可跑：
+
+  ```bash
+  $ python -c "import sqlite3;c=sqlite3.connect('data/stockgroup.db');print(c.execute(\"select effective_date,item from caliber where effective_date > '2026-12-10' and effective_date <= '2026-12-11'\").fetchall())"
+  []
+  ```
+
+- **事务边界**：`--commit` 时**先在一个事务里写库**（卖出走 `settle_sells` 自己的 `BEGIN IMMEDIATE`；买入走 `settle_buys` 的**逐笔独立事务**，P-6），**库提交成功后**再原子写 carry（先写 `*.tmp` 再 `os.replace`）。**carry 写失败不回滚库**：已提交的成交是真实成交，回滚它等于伪造账本；此时退 **2**，`message` 必须写明「库已落库 N 笔、carry 未写，需补写」并给出 carry 目标路径。
+- `settle_sells` 一次一个事务（§4.1「一个账户一个事务」），`settle_buys` 逐笔一个事务（P-6）——两者语义不同，**本命令不统一它们**。
+
+##### 2.4.7.9 验收判据 O-1~O-12（可执行命令 + 期望输出）
+
+> 前置：真库副本（**不得**在 `data/stockgroup.db` 上跑 `--commit`；团队规范「测试与验证不得写真实的 `data/outputs/` 或 `data/collect/`」，故 `cp` 到 `tmp/` 再用 `--db` 指过去）。
+> 变量：`PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"`、`PYTHONPATH="vendor;."`。
+
+**O-1（现状基线：入口不存在，实现前先跑）**
+
+```bash
+grep -rn "settle-orders\|settle_orders" stockgroup/ specs/ docs/ | wc -l   # 期望 0（实现前）
+$PY -m stockgroup settle-orders right 2026-12-11                            # 期望「用法错误：…invalid choice: 'settle-orders'」
+```
+
+**O-2（命令已注册且 `-h` 可见）**
+
+```bash
+$PY -m stockgroup -h | grep -c "^    [a-z]"                   # 期望 17（W238 新增 ui/switches，原「期望 15（现 14，新增本条后 +1）」已过期；2026-12-15 W249 实测 17）
+$PY -m stockgroup settle-orders -h | grep -c "commit"         # 期望 ≥ 1
+```
+
+**O-3（上一交易日取真交易日，不是减一天）**
+
+```bash
+$PY -m stockgroup settle-orders right 2026-12-11 --json | $PY -c "import json,sys;d=json.load(sys.stdin);print(d['prev_trading_day'])"   # 期望 2026-12-10
+$PY -m stockgroup settle-orders right 2026-12-07 --json | $PY -c "import json,sys;d=json.load(sys.stdin);print(d['prev_trading_day'])"   # 期望 2026-12-04（周一链路）；自然日减一天会得 2026-12-06（周日、库里无行情），二者必须区分开
+```
+
+**O-4（只读模式零写入）**
+
+```bash
+cp data/stockgroup.db tmp/w237copy.db
+SNAP='import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);print([c.execute("select count(*) from "+t).fetchone()[0] for t in ("trade","holding","ratchet","stopcount")], c.execute("select sum(cash_cents) from account").fetchone()[0])'
+$PY -c "$SNAP" tmp/w237copy.db > tmp/w237_before.txt           # 四表行数 + account.cash_cents 合计
+$PY -m stockgroup settle-orders right 2026-12-11 --db tmp/w237copy.db
+$PY -c "$SNAP" tmp/w237copy.db > tmp/w237_after.txt
+diff tmp/w237_before.txt tmp/w237_after.txt && echo OK          # 期望 OK；且 data/outputs/20261211/ 下不新增 orders_carry_*
+```
+
+**O-5（A 类按执行日开盘价成交）**
+
+造样本：`tmp/w237_prev.json` 里一条 A 类卖单（`price_cents=null`、`deferred=true`），执行日该票 `open_cents=1234`。
+期望：`--commit` 后 `trade` 新增 1 行，`price_raw_cents=1234`、`trade_date=2026-12-11`、`side='卖出'`；`--json` 的 `filled[0].price_cents=1234`。
+
+**O-6（B 类买单：开盘低于挂单价，仍按挂单价成交）**
+
+样本：买单 `price_cents=1000`，执行日该票 `open_cents=950`、`low_cents=940`。
+期望：`trade.price_raw_cents == 1000`（**不是 950、不是 940**）、`side='买入'`。
+
+**O-7（B 类卖单：最高价触及即成交，临界两侧各测一次）**
+
+样本：卖单 `price_cents=2000`，执行日 `high_cents=2000` → 期望**成交**；`high_cents=1999` → 期望**不成交**。
+
+**O-8（停牌顺延：不作废、不改价）**
+
+样本：某 code 执行日无 `bar` 行（末根 `trade_date` 早于执行日）。
+期望：不落库、退 0；carry 里该条 `price_cents` **与原值逐字相等**；`--json` 的 `deferred` 数组长度为 1（**2026-12-15 开发经理裁定**：原写 `deferred_count=1` 与 `cli-contracts.md` §15.4 的 13 键形态冲突，该键不存在；以 §15.4 的 `deferred` 明细数组为判据面，不另增计数键）。
+
+**O-9（未触及 → 重挂原价，且不设 N 日上限）**
+
+样本：B 类买单 `price_cents=1000`，执行日 `low_cents=1001`（未触及）。
+期望：carry 里该条 `price_cents` 仍为 `1000`；连续造 6 个交易日都未触及，第 7 日该条仍在 carry 里（**证明没有 N 日上限**）。
+
+**O-10（B 类买单缺 `plan` 子对象 → 拒，2）**
+
+样本：买单 order **不带** `plan` 键。
+期望：退出码 **2**、`--json` 的 `code="gate_failure"`、`message` 点明缺 `plan`。**不许**退 0 静默跳过、**不许**现算 qty。
+
+**O-11（口径变更日拒比 → 2）**
+
+```bash
+# 先在副本库里插一行 caliber（effective_date='2026-12-11'），再跑
+$PY -m stockgroup settle-orders right 2026-12-11 --db tmp/w237copy.db --json; echo $?   # 期望 2
+```
+期望：`code="gate_failure"`、`message` 含该 `item` 与 `effective_date`；且**零写入**。
+
+**O-12（换行符自查）**
+
+```bash
+grep -c $'\r' specs/001-stockgroup-pipeline/contracts/ledger-write-contracts.md specs/001-stockgroup-pipeline/contracts/cli-contracts.md
+```
+期望：全部 `0`（无匹配时退出码 1 属正常）。
+
+**O 判据与 L/T 的分界**：O 判据只管「跨日执行与承接」，L-1~L-12（卖出侧、只读行为）与 T-1~T-10（买入侧）**一条都不改**。三者共同前置是建种子库；**L-11（全量 pytest 不退化）仍是总闸**，实现后必须重跑并按团队规范 E-02 同时报基线失败条数。
 
 ---
 
@@ -823,6 +1119,8 @@ grep -c $'\r' <本次改动的每个文件>
 > 本章 2026-12-13 按开发经理转达的用户拍板改写。**P-1 / P-2 / P-4 / P-5 / P-6 / P-7 已是定论，不再是「待确认」**，不再接受「建议」式表述。只有 P-3 仍待拍板。
 
 ### 11.1 已拍板（照此执行，不得再讨论）
+
+> **另有一组不在 P 编号内的拍板**：§2.4.6 的 5 项（次日挂单计划的承接载体与执行判据）已于**用户 2026-12-15 00:09** 全部拍板关闭，编号沿用 §2.4.6 表内 #1~#5，**不另立 P 编号**，故不在本表重复。
 
 | 编号 | 事项 | 拍板结果 | 对本契约的约束 |
 |---|---|---|---|
