@@ -26,7 +26,11 @@
        为兼顾 `ports.py:74` 的措辞，每行额外带一个计算出来的 `tradable` 字段
        （0/1），需要严格 4,424 行的调用方可以自行按它过滤。
 
-    2. **`valuation()` 向前回退到「不晚于 as_of 的最近一份」`pct_local_<d>.csv`。**
+    2. **`valuation()` 按「A 源优先、B 源兜底」取 5 年估值分位，两源都回退到「不晚于 as_of 的最近一份」。**
+       A 源是 `pct_local_<d>.csv`（本地名次法，只有 pe_reliable='1' 的 PE 分位采信）；
+       A 源没有可用 PE 分位时才回退到 B 源 `pct_watchlist_<d>.csv`（Wind 名单表，
+       PE/PB/PS 三套分位都有），并在返回值里用 `pct_src` 标 `'A'`/`'B'`
+       （W262，12-11 复盘口径：601069 由 B 源补入，左长候选 214 只）。
        12-03 当日**没有** `pct_local_20261203.csv`（缺口，`cli-contracts.md:162`
        已登记）。12-03 的真实交付就是用回退口径跑的：`复盘简报_20261203.md:198`
        逐字写着「A 源 `pct_local_latest.csv`（东财本地名次法 n=1212）as_of **12-01**」。
@@ -85,6 +89,7 @@ from stockgroup.data.contracts import (
     INDICATORS_COLUMNS,
     MONEYFLOW_COLUMNS,
     PCT_LOCAL_COLUMNS,
+    PCT_WATCHLIST_COLUMNS,
     SNAPSHOT_COLUMNS,
     UNIVERSE_DAILY_COLUMNS,
 )
@@ -110,6 +115,7 @@ POOL_PREFIX: str = "universe_"
 SNAPSHOT_PREFIX: str = "snapshot_"
 MONEYFLOW_PREFIX: str = "moneyflow_"
 PCT_LOCAL_PREFIX: str = "pct_local_"
+PCT_WATCHLIST_PREFIX: str = "pct_watchlist_"
 INDICATORS_PREFIX: str = "indicators_"
 
 # 财务派生表的固定文件名（按报告期分，最新一份由数据整理员刷新到 latest）
@@ -627,49 +633,71 @@ class HubDataPort:
         """取某只股票的 5 年估值分位。
 
         功能：
-            读 `估值/pct_local_<d>.csv`（9 列），按「不晚于 as_of 的最近一份」回退
-            （见模块 docstring 第 2 条）。返回值里：
-            `pe_pct_5y` 是该股 PE 的近 5 年分位（0~100 的百分数）；
-            `pb_pct_5y` / `ps_pct_5y` **恒为空串**——本地名次法只算得出 PE 分位，
-            PB/PS 分位只有 Wind 名单表有（`估值/README.md` 明写「PB/PS 分位不在
-            本表」）。左长 `_min_valuation_pct` 对空值跳过而不是当 0，所以
-            三套里实际参与比较的只有 PE 一套，这与 12-03 的实跑口径一致
-            （233 只里 `pct_src` 全为 `A`）。
+            取该股的 5 年估值分位，两源按「A 源优先、B 源兜底」合并（口径对齐
+            股票投资组左侧长期持有 12-11 旧脚本 `ls_scan_20261211.py:52-55`）：
+            - A 源：`估值/pct_local_<d>.csv`（不晚于 as_of 的最近一份）。只有
+              `pe_reliable == '1'` 且 `pe_pct_5y` 非空才采信；PB/PS 分位本地名次法
+              算不出，保持空串（左长 `_min_valuation_pct` 对空值跳过而不是当 0）。
+            - B 源：仅当 A 源没有可用的 PE 分位时才回退到
+              `估值/pct_watchlist_<d>.csv`（不晚于 as_of 的最近一份），直接给出
+              `pe_pct_5y` / `pb_pct_5y` / `ps_pct_5y` 三套 5 年分位（Wind 名单表）。
+
+            返回值里 `pct_src` 标记实际采信的是哪一源：`'A'` / `'B'`；两源都
+            取不到可用分位时为空串。`source_date` 是实际取到那一份的文件名日期。
+            12-11 实测 `601069` 西部黄金在 A 源 `pe_reliable=0`、PE 分位置空，由
+            B 源给出 `pe_pct_5y=2.1298` 才进入左长①门（复盘 214 只含它，213≠214）。
 
         参数：
             code: 6 位股票代码。
             as_of: 交易日 `'YYYY-MM-DD'`。
 
         返回：
-            估值字典（9 列原值 + 补空的两列 + 实际取到的日期）；没有任何可用
-            日期份或该股不在表内返回 None。
+            估值字典（A 源 9 列原值 + 补空的 PB/PS，或 B 源 15 列原值，再加上
+            `source_date` / `pct_src`）；两源都取不到该股时返回 None。
 
         异常：
             `ContractError`: 文件存在但列不符契约。
 
         副作用：读该 CSV（首次访问时）。
         """
-        path = self._latest_csv_at_or_before(VALUATION_SUBDIR, PCT_LOCAL_PREFIX, as_of)
-        if path is None:
-            return None
-        index = self._load_indexed("pct_local", path, PCT_LOCAL_COLUMNS)
-        raw = index.get(code)
-        if raw is None:
-            return None
-        payload: dict[str, Any] = dict(raw)
-        # 本地名次法只有 pe_reliable='1' 才采信（原脚本 `ls_scan_20261203.py:44`：
-        # `if r.get('pe_reliable') != '1': continue`）。不可信的 PE 分位当**缺失**处理，
-        # 即置空串让 `_min_valuation_pct` 跳过这一套；不置 0（会把缺数据的票假通过），
-        # 也不整只跳过（PB/PS 仍可能有值，只是本表不提供）。
-        # 12-03 实测 `pct_local_latest.csv` 共 4,606 行：pe_reliable=1 有 2,216 只、
-        # =0 有 2,390 只，故这一条会砍掉过半的 PE 分位来源。
-        if str(payload.get("pe_reliable", "")).strip() != "1":
-            payload["pe_pct_5y"] = ""
-        # 本地名次法没有 PB/PS 分位，补空串而不是补 0（补 0 会让缺数据的票假通过）
-        payload.setdefault("pb_pct_5y", "")
-        payload.setdefault("ps_pct_5y", "")
-        # 实际取到的是哪一天的分位：文件名里的日期比行内 as_of_date 更可信
-        payload["source_date"] = path.stem[len(PCT_LOCAL_PREFIX):]
+        payload: dict[str, Any] | None = None
+        source_date = ""
+        # A 源：本地名次法的 PE 分位，pe_reliable='1' 才采信
+        path_a = self._latest_csv_at_or_before(VALUATION_SUBDIR, PCT_LOCAL_PREFIX, as_of)
+        if path_a is not None:
+            index_a = self._load_indexed("pct_local", path_a, PCT_LOCAL_COLUMNS)
+            raw_a = index_a.get(code)
+            if raw_a is not None:
+                payload = dict(raw_a)
+                # 不采信时置空串而不是置 0：置 0 会让缺数据的票假通过①门
+                if str(payload.get("pe_reliable", "")).strip() != "1":
+                    payload["pe_pct_5y"] = ""
+                if not str(payload.get("pe_pct_5y", "")).strip():
+                    payload["pe_pct_5y"] = ""
+                # 本地名次法没有 PB/PS 分位，补空串而不是补 0
+                payload.setdefault("pb_pct_5y", "")
+                payload.setdefault("ps_pct_5y", "")
+                source_date = path_a.stem[len(PCT_LOCAL_PREFIX):]
+                payload["source_date"] = source_date
+                payload["pct_src"] = "A" if str(payload.get("pe_pct_5y", "")).strip() else ""
+            else:
+                payload = None
+        # B 源兜底：只在 A 源没有可用 PE 分位时才读 Wind 名单表
+        if payload is None or not str(payload.get("pe_pct_5y", "")).strip():
+            path_b = self._latest_csv_at_or_before(VALUATION_SUBDIR, PCT_WATCHLIST_PREFIX, as_of)
+            raw_b: dict[str, Any] | None = None
+            if path_b is not None:
+                index_b = self._load_indexed("pct_watchlist", path_b, PCT_WATCHLIST_COLUMNS)
+                raw_b = index_b.get(code)
+            if raw_b is not None and path_b is not None:
+                payload = dict(raw_b)
+                source_date = path_b.stem[len(PCT_WATCHLIST_PREFIX):]
+                payload["source_date"] = source_date
+                payload["pct_src"] = "B"
+            elif payload is not None:
+                # A 源有行但 PE 分位不可用、B 源也没有该股：保留 A 源行，分位全空
+                payload["source_date"] = source_date
+                payload["pct_src"] = ""
         return payload
 
     def hi_lo_52w(self, code: str, as_of: str) -> tuple[int, int] | None:

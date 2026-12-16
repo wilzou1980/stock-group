@@ -1,10 +1,13 @@
 """右侧长期持有交易员：突破 + 量能确认 + 不追高。
 
 功能：
-    按 `trader-contracts.md` §三（`RightLongTrader`）逐条实现五道门：
-    ①剔除科创板/北交所/退市/ST；②日 K 不足 130 根剔除；③`dist = last/hi52 − 1`，
-    `dist < −0.03` 剔除（即要求距 52 周高点不超过 3%）；④近 120~6 根里的最高价作
-    `brk`，最近 3 根最高价全部 ≥ `brk` 才算有效突破；⑤量比 `volr` 降序排序。
+    按 `spec.md` FR-069~FR-080 逐条实现筛选链：
+    ①剔除科创板/北交所/退市/ST；②PE 缺失或 ≤ 0 剔除；③日 K 不足 130 根剔除；
+    ④`dist = last/hi52 − 1`，`dist < −0.03` 剔除（即要求距 52 周高点不超过 3%）；
+    ⑤近 120~6 根里的最高价作 `brk`，最近 3 根最高价全部 ≥ `brk` 才算有效突破，
+    并从末根倒推连续 `high >= brk` 的最早一根作突破首日 `bday`（回溯上限
+    `max(len−60, 20)`，`bday` 找不到即剔除）；⑥量比 `volr = bday 当日量 / 前 5 根均量`，
+    按 `volr` 降序输出。
     另按"收盘价高于 5 日均线 5 个百分点以上"标追高警示，但**不剔除**——只进理由文本
     供人工复核。本插件只实现 `scan_candidates` 与 `should_exit`，其余一律继承基类
     （`test_plugin_boundary.py` 按 `vars(cls)` 逐项检查，类体里所以不能带类型注解，
@@ -15,7 +18,7 @@
 异常：无（数据缺失的个股静默跳过，不猜）。
 副作用：无（只读 DataPort，不写库）。
 
-依据：`trader-contracts.md` §三 ①、`spec.md` FR-020~FR-030。
+依据：`trader-contracts.md` §3.1、`spec.md` FR-069~FR-080。
 """
 
 from __future__ import annotations
@@ -139,34 +142,77 @@ def _breakout_days_recent(bars: list[dict[str, Any]], brk_cents: int) -> int:
     return sum(1 for bar in tail if int(bar["high_cents"]) >= brk_cents)
 
 
-def _volume_ratio(bars: list[dict[str, Any]]) -> Decimal:
+def _volume_ratio(bars: list[dict[str, Any]], brk_cents: int) -> Decimal | None:
     """算突破日的量比。
 
     功能：
-        量比 = 突破日成交量 / 其前 5 根均量；突破日索引上限 `max(len − 60, 20)`
-        （契约 `bday` 回溯上限），避免刚上市不久的票把索引算到负数。
+        按 FR-075/FR-077：突破首日 `bday` 从末根倒推连续 `high >= brk` 的最早一根，
+        回溯下限 `max(len − 60, 20)`（倒推过程中不越下限）；`bday` 找不到返回 None 由
+        调用方剔除。量比 = `bday` 当日成交量 / 其前 5 根均量（不足 5 根按实际根数取均；
+        均量为 0 时返回 0，与旧脚本 `volr = k[bday]['vol']/avg5 if avg5 else 0` 一致）。
 
     参数：
         bars: 日 K 升序列表。
+        brk_cents: 突破位（分），倒推连续站上它的那一段。
 
-    返回：量比（小数，保留 4 位）；分母为 0 或根数不足返回 0。
+    返回：量比（小数，保留 4 位）；`bday` 找不到返回 None。
 
     异常：无。
 
     副作用：无。
     """
     floor_index = max(len(bars) - 60, 20)
-    bday = min(floor_index, len(bars) - 1)
+    bday: int | None = None
+    i = len(bars) - 1
+    # 倒推连续 high >= brk 的最早一根作突破首日；i 只允许停在 floor_index 之上
+    while i > floor_index and int(bars[i]["high_cents"]) >= brk_cents:
+        bday = i
+        i -= 1
+    if bday is None:
+        return None
     if bday < VOL_BASE_BARS:
         return Decimal(0)
-    base_bars = bars[bday - VOL_BASE_BARS : bday]
+    # bday 的索引下限是 20，故往前 5 根必然存在；仍按旧脚本 max(bday-5, 0) 兜底
+    base_bars = bars[max(bday - VOL_BASE_BARS, 0) : bday]
     base_sum = sum(int(bar["vol"]) for bar in base_bars)
     if base_sum <= 0:
         return Decimal(0)
-    base_avg = Decimal(base_sum) / Decimal(VOL_BASE_BARS)
+    base_avg = Decimal(base_sum) / Decimal(max(len(base_bars), 1))
     return (Decimal(int(bars[bday]["vol"])) / base_avg).quantize(
         Decimal("0.0001"), rounding=ROUND_HALF_UP
     )
+
+
+def _pe_positive(indicators: dict[str, Any] | None) -> bool:
+    """判断财务指标里的 PE(TTM) 是否为正数。
+
+    功能：
+        按 FR-069 的池过滤链「剔 PE 缺失或 PE ≤ 0」：取 `indicators()` 返回的
+        `pe_ttm` 原值，空串 / None / 非数字 / 非有限值 / 非正数都判为不合格（剔除）。
+        不读 `pct_local` 的 `pe_reliable` 列——该列只约束估值分位可信度，
+        不约束 PE 正负；PE 正负以 `indicators_<d>.csv` 的 `pe_ttm` 为准。
+
+    参数：
+        indicators: `DataPort.indicators()` 的返回值；None 表示当日无该股指标。
+
+    返回：True 表示 PE 为正可保留；False 表示应剔除。
+
+    异常：无（解析失败按缺失处理）。
+
+    副作用：无。
+    """
+    if not indicators:
+        return False
+    raw = indicators.get("pe_ttm")
+    if raw is None or str(raw).strip() == "":
+        return False
+    try:
+        value = Decimal(str(raw).strip())
+    except (ArithmeticError, ValueError):
+        return False
+    if not value.is_finite():
+        return False
+    return value > 0
 
 
 def _ma(bars: list[dict[str, Any]], window: int) -> Decimal:
@@ -210,8 +256,9 @@ class RightLongTrader(TraderBase):
         """挑出当日右长候选。
 
         功能：
-            五道门依次过滤：板块前缀 → 日 K 根数 → 距 52 周高点距离 → 突破确认天数
-            → 量比排序。追高只标不剔，写进理由文本。
+            按 FR-069~FR-080 依次过滤：板块前缀 → ST → 退市整理 → PE 缺失或 ≤ 0
+            → 日 K 根数 → 距 52 周高点距离 → 突破确认天数 → 突破首日 bday → 量比排序。
+            追高只标不剔，写进理由文本。
 
         参数：
             as_of: 交易日。
@@ -237,6 +284,12 @@ class RightLongTrader(TraderBase):
             delist_flag = str(item.get("delist_phase", "") or "").strip()
             if delist_flag not in ("", "0"):
                 continue
+            # 简称以「退」结尾同样按退市整理剔除（FR-069 的西半个条件）
+            if name.strip().endswith("退"):
+                continue
+            # PE 缺失或 ≤ 0 的票不进右长池（FR-069）；取值来源为财务指标表的 pe_ttm
+            if not _pe_positive(data.indicators(code, as_of_text)):
+                continue
             bars = data.bars(code, as_of_text, config.RIGHTLONG_MIN_BARS + 60)
             if len(bars) < config.RIGHTLONG_MIN_BARS:
                 continue
@@ -259,7 +312,9 @@ class RightLongTrader(TraderBase):
             brk_cents = max(int(bar["high_cents"]) for bar in window)
             if _breakout_days_recent(bars, brk_cents) < config.RIGHTLONG_BREAK_DAYS:
                 continue
-            volr = _volume_ratio(bars)
+            volr = _volume_ratio(bars, brk_cents)
+            if volr is None:
+                continue
             atr_cents = _atr14(bars)
             if atr_cents <= 0:
                 continue

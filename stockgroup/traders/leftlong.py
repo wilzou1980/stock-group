@@ -123,6 +123,37 @@ def _min_valuation_pct(valuation: dict[str, Any] | None) -> Decimal | None:
     return min(values)
 
 
+def _snapshot_amount(snapshot: dict[str, Any] | None) -> Decimal:
+    """取当日收盘快照里的成交额（保留 2 位小数的正数，取不到按 0）。
+
+    功能：
+        左长候选排序第二键是「成交额降序」（复盘口径：①分位升序 → 成交额降序）。
+        `snapshot()` 的 `amount` 是原始字符串，空值或不可解析一律按 0 处理
+        （缺数据的票排在后面，而不是让整次排序抛异常）。
+
+    参数：
+        snapshot: `DataPort.snapshot()` 的返回值，None 表示当日无该股快照。
+
+    返回：成交额（非负 Decimal）；取不到或不可解析返回 0。
+
+    异常：无。
+
+    副作用：无。
+    """
+    if not snapshot:
+        return Decimal(0)
+    raw = snapshot.get("amount")
+    if raw is None or str(raw).strip() == "":
+        return Decimal(0)
+    try:
+        value = Decimal(str(raw).strip())
+    except (ArithmeticError, ValueError):
+        return Decimal(0)
+    if not value.is_finite() or value < 0:
+        return Decimal(0)
+    return value
+
+
 def _drop_from_top(bars: list[dict[str, Any]]) -> Decimal | None:
     """算当日收盘相对历史最高收盘价的回撤幅度。
 
@@ -463,7 +494,7 @@ class LeftLongTrader(TraderBase):
 
     功能：
         在可交易池里找"估值低位 + 大幅回撤 + 缩量 + 止跌"的票。
-        五门全部通过才进候选，按回撤深度降序（回撤越深越优先，等幅震荡的票后置）。
+        五门全部通过才进候选，按「①估值分位升序 → 当日成交额降序」排（与 12-11 复盘一致）。
 
     参数：无。
     返回：无。
@@ -477,20 +508,21 @@ class LeftLongTrader(TraderBase):
     def scan_candidates(self, as_of: date, data: DataPort) -> list[Candidate]:
         """挑出当日左长候选。
 
-        功能：五门依次过滤，任一不过即跳过该只；通过者按回撤深度降序返回。
+        功能：五门依次过滤，任一不过即跳过该只；通过者按「①估值分位升序 →
+        当日成交额降序」排序返回（第二键取 `DataPort.snapshot().amount`，缺失按 0）。
 
         参数：
             as_of: 交易日。
             data: 只读数据端口。
 
-        返回：候选列表，按回撤深度降序；全部不合格返回空列表。
+        返回：候选列表，按①分位升序 → 成交额降序；全部不合格返回空列表。
 
         异常：无（个股数据缺失即跳过）。
 
         副作用：无（只读）。
         """
         as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
-        rows: list[tuple[Decimal, Candidate]] = []
+        rows: list[tuple[Decimal, Decimal, Candidate]] = []
         for item in data.pool(as_of_text):
             if _skipped_pool_item(item):
                 continue
@@ -528,9 +560,11 @@ class LeftLongTrader(TraderBase):
                 f"估值分位 {min_pct}%（≤{config.LEFTLONG_PCT_LIMIT}%），回撤 {drop * Decimal(100)}%，"
                 f"距顶 {_days_since_top(bars)} 个自然日，缩量比 {s4a}/{s4b}"
             )
-            rows.append((drop, _candidate_of(code, name, bars, reason)))
-        rows.sort(key=lambda pair: pair[0])
-        return [candidate for _, candidate in rows]
+            amount = _snapshot_amount(data.snapshot(code, as_of_text))
+            rows.append((min_pct, -amount, _candidate_of(code, name, bars, reason)))
+        # 排序口径对齐 12-11 复盘：①估值分位升序 → 当日成交额降序
+        rows.sort(key=lambda triple: (triple[0], triple[1]))
+        return [candidate for _, _, candidate in rows]
 
     def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
         """左长 8.4 时间止损（持仓满 12 个月浮亏减半 / 满 15 个月浮亏清仓）。

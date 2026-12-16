@@ -166,18 +166,19 @@ class PoolData:
         return None
 
     def indicators(self, code: str, as_of: str) -> dict[str, Any] | None:
-        """假实现：选股段不消费技术指标。
+        """返回构造的正数 PE(TTM)。
 
-        功能：满足协议。
+        功能：右长池过滤链含「剔 PE 缺失或 PE ≤ 0」（FR-069），本假端口
+              返回正数 `pe_ttm`，使候选数量只反映池过滤的结果。
         参数：
             code: 股票代码。
-            as_of: 复盘日。
+            as_of: 复盘日（未使用）。
         返回：
-            None。
+            含 `pe_ttm` 的指标字典。
         异常：无。
         副作用：无。
         """
-        return None
+        return {"pe_ttm": "10"}
 
     def moneyflow(self, code: str, as_of: str) -> dict[str, Any] | None:
         """假实现：选股段不消费资金流。
