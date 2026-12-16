@@ -154,8 +154,9 @@ def run_pipeline(args: argparse.Namespace) -> int:
     started = time.monotonic()
     progress = RunProgress(out_dir=out_dir, as_of_text=as_of_text)
     try:
-        # 第一版进度必须写在采集之前（契约 §9.1），此时 current_stage 已是「采集行情」
-        progress.flush()
+        # 第一版进度必须写在采集之前（契约 §9.1）：先 begin 把「采集行情」置为
+        # RUNNING 并落盘（begin 内部即 flush），current_stage 与该项 status 才一致
+        progress.begin(STAGE_COLLECT, "抓全池前复权日K与当日快照")
         _log(args, f"[run] {as_of_text} lock acquired pid={os.getpid()}")
 
         outcome = _drive(progress, args, as_of, as_of_text, as_of_compact, out_dir)
@@ -504,9 +505,9 @@ def _stage_collect(
 
     异常：无。
 
-    副作用：抓数、落盘、写 `bar` 表、写进度。
+    副作用：抓数、落盘、写 `bar` 表、写进度（首版 `begin` 已由 `run_pipeline`
+        在取锁后、进本阶段前写好，这里只负责 `end`）。
     """
-    progress.begin(STAGE_COLLECT, "抓全池前复权日K与当日快照")
     collect_args = argparse.Namespace(
         as_of=None,
         workers=COLLECT_WORKERS,

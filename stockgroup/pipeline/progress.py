@@ -181,9 +181,11 @@ class RunProgress:
         """构造时预置一份「刚取到锁」的进度。
 
         功能：
-            契约 §9.1 要求取锁成功后**立刻**写第一版：`overall_status="RUNNING"`、
-            `current_stage="采集行情"`、该项 `RUNNING`、其余六项 `PENDING`。
-            预置放在构造里，调用方拿到对象就是可写状态，不必自己拼字段。
+            构造时填满字段全集：`overall_status="RUNNING"`、`current_stage="采集行情"`、
+            七个阶段先全部预置为 `PENDING`。按契约 §9.1，取锁后的第一版进度须是
+            「采集行情」为 `RUNNING`、其余六项 `PENDING`，故调用方必须在首版落盘前
+            先调 `begin(STAGE_COLLECT, …)`（`run_pipeline` 即如此）；只调 `flush()`
+            会写出 `current_stage` 指向 `PENDING` 项的不一致快照。
 
         参数：无。
 
