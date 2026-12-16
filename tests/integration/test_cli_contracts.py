@@ -61,6 +61,68 @@ def _run(args: list[str], *, timeout: int = 300) -> subprocess.CompletedProcess[
     )
 
 
+_SANDBOXED_CLI_CODE = (
+    "import sys\n"
+    "from pathlib import Path\n"
+    "from stockgroup import config\n"
+    "out_dir, tmp_dir, collect_dir = (Path(p) for p in sys.argv[1:4])\n"
+    "config.OUTPUTS_DIR = out_dir\n"
+    "config.TMP_DIR = tmp_dir\n"
+    "config.COLLECT_OUT_DIR = collect_dir\n"
+    "from stockgroup.cli import main\n"
+    "raise SystemExit(main(sys.argv[4:]))\n"
+)
+
+
+def _run_sandboxed(
+    args: list[str],
+    *,
+    outputs_dir: Path,
+    tmp_dir: Path,
+    collect_dir: Path,
+    timeout: int = 600,
+) -> subprocess.CompletedProcess[str]:
+    """以子进程运行 CLI，但把三个落盘目录改到 tmp 副本目录。
+
+    功能：`screen` 固定写 `config.OUTPUTS_DIR/<日期>/`，子进程无法用命令行参数改它；
+          这里在子进程导入 CLI 前把 `OUTPUTS_DIR` / `TMP_DIR` / `COLLECT_OUT_DIR`
+          指到用例独占目录，既保留真实子进程的退出码与 stdout，又不写真实产物目录。
+    参数：
+        args: 传给 stockgroup 的参数列表，不含解释器与模块名。
+        outputs_dir: 本次用例独占的 outputs 根目录。
+        tmp_dir: 本次用例独占的 tmp 根目录。
+        collect_dir: 本次用例独占的 collect 根目录。
+        timeout: 超时秒数。
+    返回：
+        CompletedProcess，含 returncode / stdout / stderr。
+    异常：
+        subprocess.TimeoutExpired: 超过 timeout 未结束时抛出。
+    副作用：启动子进程；只在调用方给的三个临时目录下写文件。
+    """
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(PROJECT_ROOT / "vendor")
+    env["PYTHONIOENCODING"] = "utf-8"
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _SANDBOXED_CLI_CODE,
+            str(outputs_dir),
+            str(tmp_dir),
+            str(collect_dir),
+            *args,
+        ],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=timeout,
+        check=False,
+    )
+
+
 def test_module_entrypoint_is_invocable() -> None:
     """`python -m stockgroup` 必须能被调用（无参数时给用法提示）。
 
@@ -155,16 +217,23 @@ def test_check_summary_line_format() -> None:
         )
 
 
-def test_screen_output_declares_two_calibers_and_m1_mode() -> None:
+def test_screen_output_declares_two_calibers_and_m1_mode(tmp_path: Path) -> None:
     """`screen` 必须同时打印两套口径与 m1_mode 三态。
 
     功能：cli-contracts.md §4 要求主口径与对照口径都打印且都闭合，不许只打一套。
-    参数：无。
+    参数：
+        tmp_path: 用例临时目录（承载被重定向的 outputs 落盘目录）。
     返回：无。
     异常：缺任一口径或 m1_mode 行即断言失败。
-    副作用：启动子进程，读数据库。
+    副作用：启动子进程，读数据库；产物只写 tmp_path 下，不写真实 data/outputs。
     """
-    result = _run(["screen", "2026-12-04"], timeout=600)
+    result = _run_sandboxed(
+        ["screen", "2026-12-04"],
+        outputs_dir=tmp_path / "outputs",
+        tmp_dir=tmp_path / "tmp",
+        collect_dir=tmp_path / "collect",
+        timeout=600,
+    )
     if result.returncode == EXIT_DATA_MISSING:
         pytest.fail(f"screen 返回 3（数据缺失），需先灌库。stderr={result.stderr!r}")
     out = result.stdout
