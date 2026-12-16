@@ -2,13 +2,13 @@
   "default": "legacy",
   "modules": {
     "ingest": "legacy",
-    "collect": "legacy",
+    "collect": "program",
     "hub": "legacy",
-    "gate": "legacy",
-    "screen": "legacy",
-    "trader": "legacy",
-    "ledger": "legacy",
-    "report": "legacy",
-    "run": "legacy"
+    "gate": "program",
+    "screen": "program",
+    "trader": "program",
+    "ledger": "program",
+    "report": "program",
+    "run": "program"
   }
 }

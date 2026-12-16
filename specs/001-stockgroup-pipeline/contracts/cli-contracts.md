@@ -1315,12 +1315,13 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 ## 命令 14. `switches` — 模块开关状态出口（**2026-12-15 W238 已实现**）
 
 > **当前实现状态（2026-12-15 W238 实测重校）**：
-> - **`python -m stockgroup switches` 已注册并可用**（`cli/parser.py:353-362`、`cli/commands.py:930-943`、`cli/switches.py` 130 行）。项目根 `switches.json` 九个模块初始全 `legacy`；`config.py:292-467` 新增 `SWITCHES_FILE/SWITCH_MODULES/SWITCH_KINDS/SWITCH_VALUES/_load_switch_config/source_of/_validate_module_keys/switch_report`。
+> - **`python -m stockgroup switches` 已注册并可用**（`cli/parser.py:353-362`、`cli/commands.py:930-943`、`cli/switches.py` 130 行）。项目根 `switches.json` 九个模块初始全 `legacy`（接入接线后的初始取值见 §14.9.1；文件现值未改）；`config.py:292-467` 新增 `SWITCHES_FILE/SWITCH_MODULES/SWITCH_KINDS/SWITCH_VALUES/_load_switch_config/source_of/_validate_module_keys/switch_report`。
 > - 实跑 §14.8 六条验收（2026-12-15）：`switches | wc -l` = **9**、第二列 `legacy`、第三列 `⊂ {artifact, dead-key, module}`、正常退 **0**、`--set gate legacy` 退 **1**、坏配置（`{"modules":{"scren":"legacy"}}` 或未知键 `bogus`）退 **2**（临时改 `switches.json` 后已用备份还原并 `cmp` 校验）。
 > - 测试：`tests/unit/test_switches.py` **43 条全过**（1.25s）。W238 回执报全量 **759 passed in 183.62s**（基线 716 + 43，0 failed）。
 > - 未提交 git（派工要求）。W238 五条偏差见 `docs/开发/回执_20261215_W238.md` 第五节：`ui` 参数非法退 1 非 2；`switches`/`ui` 不挂公共选项；`config.py` 两行导入；`source_of` 返回注记为 `str` 非 ADR §3.2 的 `Literal`；`OverflowError` 未捕获、文本列宽待拍板。
 > - 本节是**按 `docs/决策/ADR_20261210_模块开关G-03.md` §五 逐字落地的目标契约**，与 ADR 冲突时以 ADR 为准并回头改本节。ADR 自身状态：已拍板（九模块粒度 + 采集类 N=5）。
-> - 本节只定 **CLI 出口形态**；`switches.json` 的配置形态、`config.py` 两个函数、每模块唯一构造点归 ADR §三，本文不重复定义，只引口径。
+> - **接线状态（2026-12-16 W251 实测）**：`source_of` 仍无任何生产调用方（`grep -rn "source_of(" stockgroup --include=*.py | grep -v "def source_of"` → 0 行）；上方「已实现」只指命令出口。逐模块接线点、Q-3/Q-4 裁定与行为断言见 §14.9~§14.12；**接线与 `switches.json` 初始取值尚未落地**。
+> - §14.1~§14.8 定 CLI 出口形态；§14.9~§14.12（W251）补接线点与初始取值裁定；`switches.json` 的配置形态、`config.py` 两个函数仍归 ADR §三。
 
 ### 14.1 命令形式
 
@@ -1422,6 +1423,8 @@ run      legacy   module       # 序9 编排
 
 ### 14.7 待拍板（不许实现方自行决定）
 
+- ~~**`switches.json` 初始取值（ADR Q-3）**~~ → **已裁定（W251，2026-12-16）**：逐键按现行为等价取——`ingest=legacy`、`hub=legacy`（死键）、其余七键 `program`；`default` 保留 `legacy`。见 §14.9.1。
+- ~~**序 5 / 序 6 legacy 目录路径与文件名（ADR Q-4）**~~ → **已裁定（W251）**：见 §14.9.2；内容字段映射已定稿（W256，见 §14.13）。
 - ~~**`ingest` 的真开关/死键归属**~~ → **已裁定（开发经理 2026-12-14，W234）：按真开关（`module`）处理**，第三列 `ingest = module`；`legacy` = `TRADE_DATA_DIR`、`program` = `COLLECT_OUT_DIR`，§5.2 断言表照此执行。
 - ~~**`ingest` 若为真开关，`legacy` 侧读哪个目录**~~ → 同上已定；两条键 legacy 同指 `TRADE_DATA_DIR` 的事实已在 §14.4 脚注留档，不另设「第三列再区分」。
 - **文本输出的对齐宽度与 `#` 注释是否保留**：§14.2 样例含行尾 `#序N` 注释，但注释是否属于契约（下游会 grep 解析）未定。**建议实现为「grep 只解析前三列、注释属展示」**，但需拍板后才写进契约。
@@ -1452,6 +1455,192 @@ PYTHONPATH=./vendor python -m stockgroup switches --set gate legacy; echo $?    
 ```
 
 **约束 2/3/4/5 是 ADR §5.1 的原判据；6 是 §5.4 的落地**。全部通过才可宣称「`switches` 命令已实现」——**只测 `program` 侧不算测过**（ADR §5.2 标题原话）。
+
+### 14.9 接线定稿与 ADR Q-3 / Q-4 裁定（**2026-12-16 W251**）
+
+> 本节与 §14.10~§14.12 由技术架构师 W251 写入，把 ADR §3.3 / §八 的「设计」落成可实现的接线与判据；**接线尚未实现**（实测 `source_of` 无生产调用方）。完整依据见 `docs/架构/G-03模块开关接线定稿_20261216.md`。本节所有行号实测于当前工作树（HEAD `0da383f`；含未提交的 `pipeline/runner.py`、`pipeline/progress.py` 小改），以符号为准。
+
+#### 14.9.1 Q-3：初始取值逐键按「现行为等价」
+
+实测：`switches.json` 现为 `default="legacy"` + 九键全 `legacy`，但 `source_of()` 无任何生产调用方（`grep -rn "source_of(" stockgroup --include=*.py | grep -v "def source_of"` → 0 行），故文件现值不决定行为；每键真正跑的是代码里写死的那条路径。
+
+| 键 | 现码实际行为（锚点） | 等价取值 | 接线后初始值 |
+|---|---|---|---|
+| `ingest` | `commands.py:217` 恒 `TRADE_DATA_DIR` | `legacy` | **`legacy`** |
+| `collect` | `commands.py:1157` 恒 `fetch.collect_all(out_dir)` 写 `COLLECT_OUT_DIR` | `program` | **`program`** |
+| `hub` | `commands.py:361` / `:522` 恒 `DATA_HUB_DIR`（死键） | 两值等价 | **`legacy`** |
+| `gate` | `commands.py:526` 恒 `check.run_check` | `program` | **`program`** |
+| `screen` | `commands.py:694` 恒程序 `screener.tier.screen` | `program` | **`program`** |
+| `trader` | `trader_run.py:736 build_payload` 恒程序算法 | `program` | **`program`** |
+| `ledger` | `--commit` 恒写四表（`settle.py:78` / `settle_buys.py:697`） | `program` | **`program`** |
+| `report` | `report_run.py:114 run_report` 恒写四产物 | `program` | **`program`** |
+| `run` | `runner.py:102 run_pipeline` 恒七阶段 | `program` | **`program`** |
+
+- **裁定**：接入接线后 `switches.json` 应写成 `default="legacy"`，`modules` = `{"ingest":"legacy","collect":"program","hub":"legacy","gate":"program","screen":"program","trader":"program","ledger":"program","report":"program","run":"program"}`。`default` 保留 `legacy`（九键全部显式写出，`default` 只作缺键兜底；缺键兜底到旧路是 fail-closed 偏保守）。
+- **ADR 原文「全 legacy（等价于当前行为）」不成立**：实测 9 键中 7 键现行为已是 `program`（第 2 列）。
+- 逐键核对：**没有任何键在两种取值下都改变现网行为**——每键恰有一侧等于现行为（上表）。
+
+#### 14.9.2 Q-4：序 5 / 序 6 legacy 目录与文件名
+
+前缀 `D:\AI文档\BOT\groups\股票投资组\`（只读；路径/命名取自工作区文档，W251 未在 BOT 实测）。
+
+| 键 | legacy 目录（具体） | 文件名（`<YYYYMMDD>` 紧凑日） |
+|---|---|---|
+| `screen` | `股票筛选员\data\` | `tiered_<YYYYMMDD>.json` |
+| `trader` | `右侧长期持有交易员\output\`（`rightlong`）<br>`左侧长期持有交易员\output\`（`leftlong`）<br>`右侧交易员\output\`（`right`） | `右侧长期持有_复盘与挂单_<YYYYMMDD>.md`<br>`左侧长期持有_复盘_<YYYYMMDD>.md`<br>`右侧交易员_复盘与挂单_<YYYYMMDD>.md` |
+
+**内容映射已定稿（N-1，2026-12-16 W256，样本 20261211 实测）**：
+
+- `tiered_*.json` → 程序 `screen_<d>.json`（`ScreenResult`）/ `全量明细_<d>.csv` 与三份 md → trader payload（含 `legacy_artifact: true`）的字段级映射见 **§14.13** 及 `docs/架构/legacy产物字段映射定稿_20261216.md`；原「待确认（内容映射，不猜）」三项作废。
+- `screen=legacy` / `trader=legacy`：**缺件仍退 3（`DataMissingError`）**；有件按映射适配、退 0；解析失败 / 必需字段缺失 / 一致性校验不过 / 样本未覆盖的真实成交行 → **退 2（`GateFailure`）**；不得回落 `program`、不得写半成品。A-13 / A-16 正向断言生效（见 §14.11）。
+
+#### 14.9.3 旧行号对照（ADR §3.3 2026-12-10 表 → 现码锚点）
+
+| ADR 旧锚点 | 现码锚点（2026-12-16 工作树） |
+|---|---|
+| `commands.py:574` `out_dir`（collect） | `commands.py:1142`（在 `_collect_impl` `:1117`） |
+| `commands.py:209` `source_root`（ingest） | `commands.py:217`（在 `cmd_ingest` `:175`） |
+| `commands.py:315` `cmd_ingest_hub` | `commands.py:323`；读点 `:361` |
+| `commands.py:329` `cmd_check` | `commands.py:492`；读点 `:522` |
+| `commands.py:357` `cmd_screen` | `commands.py:644`；`:686 out_dir`、`:694 port` |
+| `cli/trader_run.py:83` `HubDataPort(db_path)` | 裁决点改为 `cli/trader_run.py:736 build_payload`（端口构造仍约 `:83`，只作端口不做裁决） |
+| `commands.py:371` `cmd_report` | `cli/report_run.py:114 run_report`（`cmd_report` 在 `commands.py:838` 仅转调） |
+| `commands.py:385` `cmd_run` | `pipeline/runner.py:102 run_pipeline`（`cmd_run` 在 `commands.py:856` 仅转调） |
+| `account/` 写入链路（当时「新写」） | 已存在：`account/settle.py:78 settle_sells`、`account/settle_buys.py:697 settle_buys`；新增 `account/ledger.py:require_ledger_writable()` |
+
+ADR 文件正文未改（非本人创建，遵守 C-01），以本节与定稿文档为准；回写 ADR 由创建者执行（§14.12 N-4）。
+
+### 14.10 逐模块唯一接线点（重写 ADR §3.3 的契约版）
+
+**总原则**：每个键**只在一处**读 `config.source_of("<键>")`（下表「唯一裁决点」列）；其余代码只消费裁决结果（路径/分支/异常），不得再读 `source_of`。`hub` 是死键：**不读 `source_of("hub")`**，`switch_report` 仍报 `dead-key`。
+
+| 键 | 唯一裁决点（全仓唯一读 `source_of` 处） | `program` 侧行为 | `legacy` 侧行为 |
+|---|---|---|---|
+| `ingest` | `cli/commands.py:175 cmd_ingest`，读点 `:217 source_root` | `source_root = config.COLLECT_OUT_DIR`，store 调用必须包 `with _source_root(source_root):`（`csvio.dataset_dir` 读 `config.TRADE_DATA_DIR`，只改局部变量无效） | `source_root = config.TRADE_DATA_DIR`（现状） |
+| `collect` | `cli/commands.py:1117 _collect_impl`，分支在 `:1142` 取 `out_dir` 之前 | 现状：`:1157 fetch.collect_all(out_dir)` → `:1177 with _source_root(out_dir): store.ingest_since(...)` | 不调 `fetch.collect_all`、不写 `COLLECT_OUT_DIR`；`with _source_root(config.TRADE_DATA_DIR): store.ingest_all(conn)`；`--out` 不生效 |
+| `hub` | **无**（死键） | `commands.py:361` / `:522` 恒 `config.DATA_HUB_DIR` | 同 `program` |
+| `gate` | 新增 `data/check.py:gate_enabled()`（紧邻 `:1299 run_check` 之前；唯一读 `source_of("gate")`）。调用点：`commands.py:492 cmd_check`（`:526` 调 `run_check` 前）、`pipeline/runner.py:548 _stage_check`（`:577` 调 `cmd_check` 前）、`:1126 _stage_gates`、`:1239 _stage_gates_recheck`（经 `:1297 _call_gates`） | 现状：四处照跑 `run_check` / `run_gates` | 四处全跳过、阶段记 OK；`_stage_check` 不调 `cmd_check`；`_stage_gates` / `_stage_gates_recheck` 不调 `run_gates` |
+| `screen` | `cli/commands.py:644 cmd_screen`，分支在 `:650` 打开库之前 | 现状：`:694` 端口 → `screener.tier.screen`（`:123`）→ `self_check` → 写 `screen_<d>.json` + `全量明细_<d>.csv` | 读 legacy `tiered_<d>.json` → 适配器转同形 → 写同名一对产物；**不调** `screener.tier.screen`；缺件退 3、不可适配退 2；不回落 |
+| `trader` | `cli/trader_run.py:736 build_payload`（首行读 `source_of("trader")`） | 现状程序算法；消费方 `trader_run.py:99/:274`、`runner.py:937`、`report_run.py:311` 不改 | 读 legacy 三份 md → 同形 payload 并附 `"legacy_artifact": true`；缺件退 3、不可适配退 2；不回落 |
+| `ledger` | 新增 `account/ledger.py:require_ledger_writable()`（唯一读 `source_of("ledger")`）。调用点：`account/settle.py:78 settle_sells` 入口第一行、`account/settle_buys.py:697 settle_buys` 入口第一行 | 现状：`--commit` 写四表 + `account.cash_cents` | 抛 `GateFailure` 退 2；四表与 `account.cash_cents` 零写入；不加 `--commit` 的预览照常退 0 |
+| `report` | `cli/report_run.py:114 run_report`（首行分支） | 现状四产物 + 两镜像 + 自检（`:142` 起） | 立即退 0、不读输入、零文件；文本 `[report] report=legacy：跳过程序报告（不产出文件）`；JSON 单行 `{"ok": true, "exit_code": 0, "legacy": true, "skipped": true, "skip_reason": "report=legacy"}` |
+| `run` | `pipeline/runner.py:102 run_pipeline`（开头、取锁之前） | 现状七阶段 | `raise GateFailure("run=legacy：程序编排已停用；请把 switches.json 的 run 改回 program，或按模块分步执行")` → 退 **2**；不取锁、不写进度/flag、不调任何阶段 |
+
+**legacy 侧补充输出规格（可判）**：
+
+| 键 | 补充规格 |
+|---|---|
+| `collect=legacy` | JSON 同 D.5.3 键集并加 `"legacy": true`：`stocks=etf=index=fail=wind_got=tencent_fallback=files=0`、`fetch_sec=0.0`、`suspended/gaps` 为 `{"count":0,"codes":[]}`、`rows_inserted/bad_rows` 取自 `IngestStat`（`data/store.py:88`）、`first_day=last_day=""`、`out_dir=str(config.TRADE_DATA_DIR)`；`as_of` 为 args.as_of 文本，run 阶段传 None 时 `null`。文本三行：`[collect] legacy as_of=<args.as_of 或 ->` / `[collect] snapshot skipped source=<TRADE_DATA_DIR>` / `[collect] rows=<N> inserted, elapsed=<x.xx>s, db=<x.x>MB` |
+| `gate=legacy` | `cmd_check` 文本一行 `[check] gate=legacy：跳过程序门禁（check.run_check 未调用）`；`--json` 单行 `{"ok": true, "exit_code": 0, "as_of": "<date>", "skipped": true, "skip_reason": "gate=legacy"}`；不读 `DATA_HUB_DIR`、缺目录不报 3 |
+| `trader=legacy` | payload 多一键 `"legacy_artifact": true`（`program` 侧没有此键）。`trader_run.run_trader`、`runner._run_one_trader`（`commit` 为真且标记为真）→ `GateFailure("trader=legacy：旧 Bot 交易员产物不得落程序账本（--commit 被拒绝）")`；`settle-orders` 读到前日 `trader_<id>_<d>.json` 含该标记（含只预览）→ `GateFailure("trader=legacy：旧 Bot 产物不进入程序执行链")` |
+| `ledger=legacy` | `require_ledger_writable()` 为 `settle_sells` / `settle_buys` 入口第一行调用；`trader` / `settle-orders` / `settle-buys` / `run` 任何 `--commit` 走到写函数均 `GateFailure` 退 2、零写入 |
+| `report=legacy` 在 run | 阶段 6 `_stage_report` 认 stdout `skipped` 记 OK「report=legacy，跳过报告」；阶段 7 `_stage_gates_recheck` 整段跳过记 OK「report=legacy，跳过报告补算与复检」；阶段 8 `_stage_mail`（`:1350`）跳过记 OK「report=legacy，跳过发信」 |
+| `run=legacy` | 拒绝发生在 `run_pipeline` 取锁之前；`--json` 走 R-1 失败形态（单行四字段 `ok=false, code=gate_failure, message, exit_code=2`） |
+
+**落地时序约束**：`switches.json` 现值九键全 `legacy`（未改）。接线实现后、`switches.json` 按 §14.9.1 改前，只要实现里 `program` 成为生效值，行为即改变（如 collect 会去抓数）——**接线与 §14.9.1 初始取值必须同一次提交/同一批交付一起落地**，等价性才成立。
+
+### 14.11 验收断言（27 条；命令 + 期望输出）
+
+**命令**（项目解释器 + vendor；测试文件 `tests/integration/test_switch_wiring.py` 由实现方新增）：
+
+```bash
+PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+PYTHONPATH=./vendor "$PY" -m pytest tests/integration/test_switch_wiring.py -q
+# 期望输出末行：27 passed（0 failed）；每条测试名带下表断言 ID（如 test_a01_collect_program）
+```
+
+**测试约定（硬约束）**：全部用 `tmp_path` 沙箱 + `monkeypatch` 改 `config.SWITCHES_FILE` / `TRADE_DATA_DIR` / `COLLECT_OUT_DIR` / `DATA_HUB_DIR` / `OUTPUTS_DIR` / `DB_PATH`；**不得写真实 `data/outputs/`、`data/collect/` 或 `D:\AI文档\BOT`**；不得为迁就测试改生产代码。所有非 0 的 `--json` 断言额外要求：stdout 单行四字段 `{"ok": false, "code": ..., "message": ..., "exit_code": <进程码>}`（R-1 / D.3），stderr 0 字节（形态以 `tests/unit/test_cli_json_failure.py` 为准）。
+
+**计数口径**：A-13、A-16 自 2026-12-16 W256（N-1 映射定稿，样本 20261211 实测）起按上表正向描述断言；测试条数不变（仍 **27 passed**）。
+
+| ID | 键 / 取值 | 断言（操作 → 期望输出） |
+|---|---|---|
+| A-01 | collect=program | `cmd_collect` → `fetch.collect_all` 被调 1 次且 `out_dir == config.COLLECT_OUT_DIR`；退出 0 |
+| A-02 | collect=legacy | `fetch.collect_all` 0 次；`COLLECT_OUT_DIR` 无新增文件；`store.ingest_all` 调用期间未换源；退出 0；`--json` 含 `"legacy": true`、`"fetch_sec": 0.0`、`"stocks": 0` |
+| A-03 | collect=legacy 缺源 | fixture `TRADE_DATA_DIR` 缺 `daily/` → 退出 3（`data_missing`），`fetch.collect_all` 0 次，不读/不写 `COLLECT_OUT_DIR` |
+| A-04 | ingest=program | `store.ingest_all` 调用期间 `config.TRADE_DATA_DIR` 指向 fixture `COLLECT_OUT_DIR`（`_source_root` 生效）且行数来自该 fixture |
+| A-05 | ingest=legacy | `store.ingest_all` 调用期间 `config.TRADE_DATA_DIR` 指向 fixture legacy 目录；退出 0 |
+| A-06 | ingest=program 缺数据 | fixture `COLLECT_OUT_DIR` 无 K 线 CSV 而 legacy 目录有 → 退出 3（`data_missing`），`store.ingest_*` 0 次（不回落 legacy） |
+| A-07 | hub（死键） | `grep -rn 'source_of("hub")' stockgroup --include=*.py` → 0 行；`switches` 输出 hub 第三列恒 `dead-key`；两取值下 `cmd_ingest_hub` 源目录恒 `config.DATA_HUB_DIR` |
+| A-08 | gate=program | `cmd_check` 调 `check.run_check` 1 次；按可控 `CheckResult` 桩退 0 或 2 |
+| A-09 | gate=legacy | `cmd_check` 退 0、`check.run_check` 0 次；stdout 文本含 `gate=legacy`；`--json` 为 `{"ok": true, "exit_code": 0, "as_of": "...", "skipped": true, "skip_reason": "gate=legacy"}`；缺 `DATA_HUB_DIR` 也退 0 |
+| A-10 | gate=legacy 在 run | `_stage_check` 不调 `cmd_check`；`_stage_gates` / `_stage_gates_recheck` 不调 `run_gates`；两阶段状态 OK、message 含 `gate=legacy` |
+| A-11 | screen=program | `screener.tier.screen` 1 次；`OUTPUTS_DIR/<d>/` 生成 `screen_<d>.json` 与 `全量明细_<d>.csv`；退 0 |
+| A-12 | screen=legacy 缺件 | legacy `tiered_<d>.json` 不存在 → 退 3（`data_missing`），message 含 `screen=legacy` 与该路径；`screener.tier.screen` 0 次；产物零写入（不回落 program） |
+| A-13 | screen=legacy 有件（N-1 已定稿） | fixture `tiered_20261211.json`（样本副本）经适配器 → 退 0；`screener.tier.screen` 0 次；`OUTPUTS_DIR/20261211/screen_20261211.json`：`pool=4422`、`main={35,87,22,4278,sum 4422}`、`east={4,28,10,4380,sum 4422}`、`m1_mode={full 3965,lite 455,none 2,none_suspended 2,none_no_source 0}`、`board_other=0`；`全量明细_20261211.csv` 23 列、4,422 数据行、`is_limit_up=1` 56 行、`is_limit_down=1` 6 行、`missing` 列全空 |
+| A-14 | trader=program | `build_payload` 返回程序载荷；顶层**不含** `legacy_artifact` 键 |
+| A-15 | trader=legacy 缺件 | 对应 md 不存在 → `build_payload` 抛 `DataMissingError`（CLI 退 3）；程序策略类实例化 0 次；不回落 |
+| A-16 | trader=legacy 有件（N-1 已定稿） | 三份 fixture md 经适配器 → payload 含 `"legacy_artifact": true` 与同形键；程序策略计算 0 次；退 0。逐项期望：`rightlong` total 20454558 / cash 7257458 / mv 13197100 / holdings 2 / orders 2 / trades 0 / candidates 0、count 0；`leftlong` total 18226875 / cash 81175 / mv 18145700 / holdings 3 / orders 0 / trades 0 / candidates 16、count 214；`right` total 20000000 / cash 20000000 / mv 0 / holdings 0 / orders 1 / trades 0 / candidates 1、count 1（600930 tier A structure_cents 414） |
+| A-17 | trader=legacy + `--commit` | `trader <id> <d> --commit` → 退 2（`gate_failure`，message 含 `trader=legacy`）；四表与 `account.cash_cents` 零变化 |
+| A-18 | settle-orders 遇 legacy 产物 | 上一交易日 `trader_<id>_<prev>.json` 含 `"legacy_artifact": true`（含只预览、不带 `--commit`）→ 退 2，message 含 `trader=legacy`；四表零变化 |
+| A-19 | ledger=program | tmp 库 `settle-buys right <d> --plan ... --commit` → 退 0；`trade/holding/ratchet/stopcount` 行数增加、`account.cash_cents` 更新（与 W242 实测 `[1,1,1,3]` 同形） |
+| A-20 | ledger=legacy | 同一命令 `--commit` → 退 2（`gate_failure`，message 含 `ledger=legacy`）；四表与 `account.cash_cents` 零变化 |
+| A-21 | ledger=legacy 预览 | 同命令不加 `--commit` → 退 0、零写入；回执与 ledger=program 预览**逐行相同** |
+| A-22 | report=program | fixture 输入齐备的 tmp `OUTPUTS_DIR` → `run_report` 退 0；四产物 + 两镜像存在、自检通过 |
+| A-23 | report=legacy | `run_report` 退 0；`OUTPUTS_DIR` 零新增文件；文本含 `report=legacy`；`--json` 为 `{"ok": true, "exit_code": 0, "legacy": true, "skipped": true, "skip_reason": "report=legacy"}` |
+| A-24 | report=legacy 在 run | 阶段 6 状态 OK、message 含 `report=legacy`；阶段 7 不调 `run_gates`；阶段 8 不调 `_stage_mail`（桩计数 0）；均记 OK |
+| A-25 | run=program | 基线：其余键全 program、`run_pipeline` 七阶段全部经桩调用、退 0；进度末态正常 |
+| A-26 | run=legacy | `run <d> --force --json` → 退 2（`gate_failure`，message 含 `run=legacy`）；取锁 0 次、进度/flag 文件零写入、各阶段 0 次调用 |
+| A-27 | 出口不被接线改变 | 接线后 `-m stockgroup switches --json` 退 0；九键齐全、`kind` 与 §14.4 常量一致；`source` 随 `switches.json` 变化（`collect` 一次 legacy、一次 program 各验一次）；`default_missing` 与 `switches_file` 照旧 |
+
+**与 ADR §5.2 九键双侧断言对照**：collect A-01/A-02；ingest A-04/A-05；gate A-08/A-09（+A-10）；ledger A-19/A-20（+A-21）；report A-22/A-23（+A-24）；run A-25/A-26；hub A-07；screen A-11/A-12（+A-13）；trader A-14/A-15（+A-16）。**ADR §5.3 禁止隐式回退**：A-03、A-06、A-12、A-15 是四组「缺数据必须非 0、不得拿另一侧顶替」的判据。
+
+### 14.12 未决问题与组合约束（2026-12-16 W251）
+
+**组合约束（实现判据）**：
+
+1. **`run=legacy` 一票否决**：不论其它八键取值，退 2、不取锁、不写任何文件、不调任何阶段（A-26）。
+2. **`report=legacy` 且 `run=program`**：阶段 6 跳过记 OK；阶段 7 复检与阶段 8 发信一并跳过记 OK（§14.10 末表）。`run --json` 的阶段 message 必须如实写「report=legacy，跳过…」，不得写「4 份产物已落盘」「已发信」。
+3. **`ledger=legacy`**：任何命令的 `--commit` 走到 `settle_sells`/`settle_buys` 即退 2、零写入（含 `account.cash_cents`）；只读预览（不带 `--commit`）照常可跑且回执与 program 侧一致（A-21）。
+4. **`trader=legacy` 的产物不得进入程序执行链**：`trader --commit` 与 `settle-orders`（任何形态）遇 `legacy_artifact: true` 一律退 2（A-17、A-18）。
+5. **`trader=legacy` 且 `gate=program`**（`run=program` 时）：阶段 5 门禁会对适配载荷照常跑等式/停损等判据，载荷缺键或不满足等式时按门禁 FAIL 非 0 退出——预期 fail-closed；该组合是否允许（或规定灰度时 trader 与 gate 必须同侧）**待开发经理拍板**（N-3）。
+6. **`screen=legacy` 且 `trader=program`**：`trader` / `report` 读的必是 `data/outputs/<d>/screen_<d>.json`（适配器写出的同名同形产物）；该文件缺失/格式坏由下游按既有数据缺失/门禁失败口径退出，不隐式找回 `program` 结果。反之 `screen=program` 也不读 Bot 产物。
+
+**未决 / 新增问题清单**：
+
+| # | 问题 | 证据缺口 / 现状 | 需要谁定 |
+|---|---|---|---|
+| N-1 | `screen` / `trader` 的 legacy 内容字段映射（`tiered_*.json` / 三份 md → 程序产物） | **N-1 已定稿（2026-12-16 W256，样本 20261211 实测）**：逐字段映射见 §14.13 与 `docs/架构/legacy产物字段映射定稿_20261216.md`；A-13 / A-16 正向断言生效；真实成交行/右长通过名单等样本未覆盖项仍 fail-closed 退 2 | **已完成（技术架构师 W256，样本由开发经理复制到 `docs/需求/legacy样本/20261211/`；原「待用户复制后再定」阻塞解除）** |
+| N-2 | `gate=legacy` 在 `run` 中跳过阶段 2/5/7 是否批准 | ADR §5.2 只写「`cmd_check` 一次都没被调用」；本定稿扩展为 run 内三处全跳过（否则门禁只关一半是假开关） | **已批准（开发经理 2026-12-16）：四处全跳过、各记 OK，阶段 message 含 `gate=legacy`** |
+| N-3 | `trader=legacy` + `gate=program` 组合是否允许 | 组合下阶段 5 门禁可能对适配载荷 FAIL；允许并接受 FAIL，或禁止组合，都需拍板 | **已裁定（开发经理 2026-12-16）：允许组合、不禁止；门禁照常对适配载荷计算，FAIL 即预期 fail-closed、不加特殊处理** |
+| N-4 | 回写 `ADR_20261210_模块开关G-03.md` §3.3 与 §八 Q-3/Q-4 | ADR 非本人创建（C-01 不直接改）；定稿在本文 §14.9~§14.12 与 `docs/架构/G-03模块开关接线定稿_20261216.md` | **已完成（开发经理 2026-12-16 回写 ADR §3.3 与 §八 Q-3/Q-4）** |
+| N-5 | §14.9.1 初始取值的落地时机与执行人 | `switches.json` 现值九键全 `legacy`（未改）；接线与取值必须同批落地，否则等价性不成立（§14.10 末） | **已落地（开发经理 2026-12-16 改 `switches.json` 为 Q-3 取值：ingest/hub=legacy，其余七键 program；已用 `switches --json` 实测退 0）** |
+| N-6 | `switches.json` 缺 `default` 时兜底 `program` 与「缺键偏保守用 legacy」并存 | 实现未改（仍按 §14.5 回退 `program`）；本定稿只要求九个键显式写出，不改缺省语义 | 无需拍板，记录口径 |
+
+### 14.13 legacy 产物字段映射定稿（N-1，**2026-12-16 W256，样本 20261211 实测**）
+
+> 完整定稿：`docs/架构/legacy产物字段映射定稿_20261216.md`（含 148 字段实测统计、原文片段、正则、逐项期望）。样本 `docs/需求/legacy样本/20261211/` 四文件只读未改。**A-13 / A-16 自本节起按正向断言执行**。
+
+**screen：`tiered_<YYYYMMDD>.json`（裸数组，4,422 条 × 148 键）→ `screen_<d>.json` + `全量明细_<d>.csv`**
+
+| 程序产物字段 | 映射 |
+|---|---|
+| `as_of` | 命令日期；文件名日期必须等于 as_of |
+| `pool` | `len(records)`=4422（= `main.sum` = `east.sum`；不使用 DB `tradable_pool`） |
+| `main` / `east` | 逐条 `tier` / `tier_east` 计数：main A35/B87/C22/D4278，east A4/B28/C10/D4380（已用程序 `grade()` 复算 0 不一致） |
+| `m1_mode` | 逐条 `m1_mode`：full3965/lite455/none2（none 且 is_suspended=1.0 → none_suspended=2，none_no_source=0） |
+| `board_other` | `board` ∉ {沪主板,深主板,创业板} → 0（用规范化 `board`，302132 的 board_raw=其他 不算） |
+| `detail_csv` | 同 program（给定 --detail-csv 则填显示路径，否则 null） |
+| CSV 23 列 | `code,name,board`；`close_cents`=close×100；`m1_known`=`M1 is not None`；`f1..f4`=F 的 bool→1/0；`m1..m3`=true→1/false→0/None→空串；`p1..p3`；`m_pass`=`int(M1 is True)+int(M2)+int(M3)`；`p_any`；`tier_main/tier_east`；`is_limit_up/down` 用 `contracts.limit_prices()`+`board_price_limit_pct()` 复算（涨停 56 / 跌停 6，与 legacy md 一致）；`missing` **无法重建 → 空串** |
+
+**trader：三份 md → payload（program 18 键 + `legacy_artifact: true`）**
+
+| 程序 payload 字段 | 映射（右长/左长/右交） |
+|---|---|
+| `trader_id` / `trader` / `as_of` / `principal_cents` | 命令参数 / DB `account.trader` / 命令日期（须等于 md 第一行标题日期）/ DB `account.principal_cents` |
+| `cash_cents` / `market_value_cents` / `total_asset_cents` / `profit_cum_cents` / `profit_cum_pct` / `profit_day_cents` / `profit_day_pct` / `realized_cents` / `unrealized_cents` | 从总结区取（右交在文首引用块+第一段）：`可用资金`（右交 `现金`）、`持仓金额`（右交 `持仓市值`）、`总资产`、`总盈亏`+百分比、`当日盈亏`分+百分比、`累计已实现/已实现`、`持仓浮盈/浮盈亏`；金额×100 精确整分；百分数取字面值；右交无百分比且当日盈亏=0 → 0.0；右交已实现/浮盈仅 0 成交且空仓 → 0，否则退 2 |
+| `holdings` | 右长/左长：「持有」行，`名称(代码)` 拆 code/name，`数量`→qty，`买入单价`→`cost_px_cents`（×100 ROUND_HALF_UP），`持仓金额`→`market_value_cents`（精确），`last_cents`=市值÷qty 四舍五入，`stop_price_cents`=`止损或止盈价格` 格第一个数值×100 ROUND_HALF_UP，`buy_date=null`；右交按表头列 `买入日期/买入价（含费）/收盘价/市值/止损价（5%线）` 取，占位行→`[]` |
+| `trades` | 三份样本均无成交 → `[]`；**任一份出现真实成交行 → 退 2**（字段不可完整映射、样本未覆盖） |
+| `orders` | 次日计划表 `买入/卖出` 行（跳过 `代码=—`/`名称含无挂单` 占位行）：`code/name/side/qty`；`price_cents`=`挂单价`（右交 `参考价` 去尾部括号）×100 ROUND_HALF_UP；`exec_date`=章节标题的下个交易日（右长 `12-14` 补年、左长/右交 `2026-12-14`），必须 > as_of；`deferred=false`；`reason`=`触发条件`（右交 `触发依据`）；`source`=`依据`（右交买入 `挂单方式`）；`close_reason=""`；`op_type`：买入→`买入`，卖出按行文含 `止盈` 且不含止损关键词→`止盈`，否则 `止损`；`name` 为 legacy 扩展键 |
+| `candidates` / `candidate_count` | 右长：`通过 0` → `[]`/0（`通过 N>0` → 退 2）；左长：候选池表 16 行 → `candidates`（`tier=""`、`reason` 行文本机械重渲染、`structure_cents` 仅 3 只备选取「采用止损」×100，其余 null），`candidate_count`=标题 `共 214 只`；右交：`今日 A 级（1 只）` 的 `**代码 名称**｜` 粗体行 → 1 个（`tier="A"`、`structure_cents`=颈线×100），`candidate_count`=标题数字。`len(candidates)` 可 < `candidate_count`（左长 16<214），消费方以 `candidate_count` 为准 |
+
+**不可适配 → 退 2（`GateFailure`，message 含 `trader=legacy`/`screen=legacy`，产物零写入、不回落）**：标量正则未命中、金额非整分、标题日期 ≠ as_of、章节/表头缺失、`名称(代码)` 不匹配、真实成交行、右长 `通过 N>0`、左长 `共 N 只` 与 `仅列前 M` 行数不等、右交 A 级标题 N ≠ 粗体行数、一致性校验不过（`cash+market_value==total`、`realized+unrealized==profit_cum`、`Σholdings.market_value==market_value`）。**缺件仍退 3（`DataMissingError`）**。**程序策略计算 0 次。**
+
+**样本 20261211 正向期望（A-13 / A-16 断言值）**：
+- screen：`main 35/87/22/4278`、`east 4/28/10/4380`、`m1_mode 3965/455/2(none_suspended 2)`、`board_other 0`、CSV 4,422 数据行、涨停 56 / 跌停 6、`missing` 全空、退 0。
+- trader：`rightlong` total 20454558、cash 7257458、mv 13197100、holdings 2、orders 2、trades 0、candidates 0/count 0；`leftlong` total 18226875、cash 81175、mv 18145700、holdings 3、orders 0、trades 0、candidates 16/count 214；`right` total 20000000、cash 20000000、mv 0、holdings 0、orders 1、trades 0、candidates 1/count 1（600930 tier A structure_cents 414）；三份均 `legacy_artifact: true`、退 0。
+
+---
 
 ## 命令 15. `settle-orders` — 执行上一交易日挂单计划（**2026-12-15 W239 已实现**）
 
@@ -2424,7 +2613,7 @@ cp data/stockgroup.db $E/copy.db
 | # | 差异 | 目标契约（不改） | 实测现状（2026-12-15 W242） | 裁定与处理 |
 |:-:|---|---|---|---|
 | 1 | `--json` 成功形态缺 `ok` 键 | D.2「成功（退出码 0）必有 `"ok": true`」 | `trader right 2026-12-04 --json` 顶层 **18 键无 `ok`**（键集：`as_of candidate_count candidates cash_cents holdings market_value_cents orders principal_cents profit_cum_cents profit_cum_pct profit_day_cents profit_day_pct realized_cents total_asset_cents trader trader_id trades unrealized_cents`）；`settle-buys --json` 顶层 **19 键无 `ok`**（同 18 键 + `committed`）；`report 2026-12-04 --json` 实测**有** `ok: true`（含 `exit_code: 0`） | **W245 裁定**：D.2 保留为**目标契约**，不许改成「契约要求无 ok」；现状差异在本节登记即可；**修实现补 `ok` 属后续统一改造，不在本轮**；§16.4 已验证的 19 键清单不改。返工建议：由后端开发工程师在统一 `--json` 出口时补 `ok: true`（本轮不改代码） |
-| 2 | handler 内异常带 `--json` 不出失败 JSON | D.3「只要带了 `--json`，任何退出路径都要输出失败形态 JSON」 | `UsageError`/`GateFailure`/`DataMissingError` 在 handler 内抛出时 `cli/__init__.py` 只打 stderr、stdout 0 字节（带 `--json` 亦然）；仅 argparse 阶段出四字段 JSON（如 `trader --db 不存在 --json` 实测 stdout 0 B） | **判为真实现偏差 → 返工项 R-1**：影响**所有子命令**，不限于命令 16/17；**本轮不进、不改代码**，由后端开发工程师另单做。<br>**实现已交付（W247），待独立验证**（`stockgroup/cli/__init__.py:117-154` 新增 `_report_known_failure`，`:298-336` 六类异常改走它；`tests/unit/test_cli_json_failure.py` 8 条；W247 自报全量 786 passed / 0 failed，见 `docs/开发/回执_20261215_W247.md`；本架构师未复跑 pytest，D.8 条目保留、未写成已验收） |
+| 2 | handler 内异常带 `--json` 不出失败 JSON | D.3「只要带了 `--json`，任何退出路径都要输出失败形态 JSON」 | `UsageError`/`GateFailure`/`DataMissingError` 在 handler 内抛出时 `cli/__init__.py` 只打 stderr、stdout 0 字节（带 `--json` 亦然）；仅 argparse 阶段出四字段 JSON（如 `trader --db 不存在 --json` 实测 stdout 0 B） | **判为真实现偏差 → 返工项 R-1**：影响**所有子命令**，不限于命令 16/17；**本轮不进、不改代码**，由后端开发工程师另单做。<br>**实现已交付（W247），待独立验证**（`stockgroup/cli/__init__.py:117-154` 新增 `_report_known_failure`，`:298-336` 六类异常改走它；`tests/unit/test_cli_json_failure.py` 8 条；W247 自报全量 786 passed / 0 failed，见 `docs/开发/回执_20261215_W247.md`；本架构师未复跑 pytest，D.8 条目保留、未写成已验收）<br>**独立验收通过（W250，2026-12-16）**：J-1~J-7 全满足——六类异常 `--json` 均出单行四字段失败 JSON（键序 `ok/code/message/exit_code`、stderr 0 字节、`exit_code` 与进程码及文本模式一致）、文本模式零回归、反证 A 6/6 转红+反证 B 转红、基线 786 passed / 0 failed，见 `docs/测试/回执_20261216_W250.md` |
 | 3 | 预览时 `committed[].action` 为 `insert` 而非 `pending` | —（契约无 pending 要求） | 预览 `action` 沿用 `insert`；写入与否由 `line` 末尾「拟写入（未加 --commit）」体现 | **W245 裁定：不改契约、不改代码**。`action` 按落库真实性定义（`insert`/`update`/`skip`），**不新增 `pending`，属既定口径**（见 §16.4 与 §16.7 第 3 条） |
 | 4 | `k1` 的 `checks[].detail` 键结构未定义 | —（D.2 只要求 `details` 元素内部结构待该命令定稿） | 自由字典，逐条判据结构不同 | **W245 裁定：不定稿，保持自由字典**；下游只按 `label`/`state`/`message` 做机器判据，`detail` 仅供人读、**不作机器判据**；未来要机器判据再单独立项定义键（见 §17.6） |
 

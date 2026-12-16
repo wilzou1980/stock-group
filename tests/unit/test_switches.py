@@ -542,8 +542,8 @@ def test_switches_contract_error_json_four_fields(
 def test_real_switches_json_shape() -> None:
     """仓库根真实 `switches.json` 必须九模块齐全、取值合法、无自造键。
 
-    功能：覆盖派工「新建项目根 switches.json：九模块、初始一律 legacy、
-        不要自造其他键」；该用例只读，不修改真实文件。
+    功能：覆盖 G-03 定稿 §二 初始取值：default=legacy，collect/gate/screen/
+        trader/ledger/report/run=program，ingest/hub=legacy；该用例只读，不修改真实文件。
     参数：无。
     返回：无。
     异常：断言失败即不符合契约。
@@ -556,7 +556,17 @@ def test_real_switches_json_shape() -> None:
     assert payload["default"] == "legacy"
     modules = payload["modules"]
     assert list(modules) == list(EXPECTED_ORDER)
-    assert set(modules.values()) == {"legacy"}
+    assert modules == {
+        "ingest": "legacy",
+        "collect": "program",
+        "hub": "legacy",
+        "gate": "program",
+        "screen": "program",
+        "trader": "program",
+        "ledger": "program",
+        "report": "program",
+        "run": "program",
+    }
 
 
 # ---------- 七、`ui` 子命令（契约命令 13 §13.1） ----------

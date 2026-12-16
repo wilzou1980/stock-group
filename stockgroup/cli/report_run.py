@@ -132,6 +132,25 @@ def run_report(args: argparse.Namespace) -> int:
     副作用：写 `data/outputs/<YYYYMMDD>/` 下四个文件与两个镜像（给了 `--send-mail`
         时另写 `mail.log`）；向标准输出打印五行（`--json` 时改打印一行 JSON）。
     """
+    # report=legacy：程序报告整体停用，不读任何输入、不写任何产物
+    if config.source_of("report") == "legacy":
+        if args.json_output:
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "exit_code": 0,
+                        "legacy": True,
+                        "skipped": True,
+                        "skip_reason": "report=legacy",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print("[report] report=legacy：跳过程序报告（不产出文件）")
+        return 0
+
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
         raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")

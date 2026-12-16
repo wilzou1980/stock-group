@@ -56,6 +56,40 @@ from stockgroup.traders.rightlong import _atr14
 # `trader` 要读的四张表；缺任一张都说明库没跑到该跑的阶段
 _REQUIRED_TABLES: tuple[str, ...] = ("bar", "account", "holding", "trade")
 
+# trader=legacy 时旧 Bot 产物的相对路径模板（相对 BOT_ROOT/groups/股票投资组）
+_LEGACY_TRADER_FILES: dict[str, str] = {
+    "rightlong": "右侧长期持有交易员/output/右侧长期持有_复盘与挂单_{day}.md",
+    "leftlong": "左侧长期持有交易员/output/左侧长期持有_复盘_{day}.md",
+    "right": "右侧交易员/output/右侧交易员_复盘与挂单_{day}.md",
+}
+
+
+def _legacy_artifact_path(trader_id: str, as_of_text: str) -> Path:
+    """给出 trader=legacy 时旧 Bot 产物应位于的路径。
+
+    功能：
+        把交易员标识与跑批日拼成只读区 `D:\\AI文档\\BOT\\groups\\股票投资组`
+        下三份旧复盘 md 的路径；模板见 `_LEGACY_TRADER_FILES`，日期用紧凑
+        `YYYYMMDD`。
+
+    参数：
+        trader_id: 账户标识（`rightlong` / `leftlong` / `right`）。
+        as_of_text: 跑批日 `'YYYY-MM-DD'`。
+
+    返回：
+        旧 Bot 产物路径；未知标识返回一个不存在的占位路径，由调用方按缺件处理。
+
+    异常：无。
+
+    副作用：无（只拼路径，不读不写）。
+    """
+    compact = as_of_text.replace("-", "")
+    template = _LEGACY_TRADER_FILES.get(str(trader_id))
+    base = config.BOT_ROOT / "groups" / "股票投资组"
+    if template is None:
+        return base / f"unknown_{trader_id}_{compact}.md"
+    return base / template.format(day=compact)
+
 
 def run_trader(args: argparse.Namespace) -> int:
     """`trader` 子命令的入口。
@@ -97,6 +131,11 @@ def run_trader(args: argparse.Namespace) -> int:
         # 行情库与账户库是同一个文件：直接用同一路径建端口，避免两处口径漂移
         port = HubDataPort(db_path)
         payload = build_payload(conn, port, account, args.as_of, as_of_text)
+        # 只消费 build_payload 的裁决结果：带 legacy 标记的产物不得落程序账本
+        if getattr(args, "commit", False) and payload.get("legacy_artifact") is True:
+            raise GateFailure(
+                "trader=legacy：旧 Bot 交易员产物不得落程序账本（--commit 被拒绝）"
+            )
         # 落库段必须留在 finally 之前：事务要用这条连接，连接一关就写不进去了
         if getattr(args, "commit", False):
             payload["committed"] = _commit_sells(
@@ -764,6 +803,18 @@ def build_payload(
 
     副作用：读行情；不写库。
     """
+    # trader=legacy：不实例化程序策略，按 N-1 定稿解析旧 Bot md 生成适配载荷
+    if config.source_of("trader") != "program":
+        legacy_path = _legacy_artifact_path(str(account.account_id), as_of_text)
+        if not legacy_path.is_file():
+            raise DataMissingError(
+                f"trader=legacy：程序策略已停用，旧 Bot 产物不存在："
+                f"{_display_path(legacy_path)}"
+            )
+        from stockgroup.cli.legacy_trader import build_legacy_payload
+
+        return build_legacy_payload(account, as_of_text, legacy_path)
+
     trader = get_trader_class(str(account.account_id))()
     # 基类不自己 connect：连接由调用方挂到实例，禁买期与吊灯线都要用它
     trader.conn = conn

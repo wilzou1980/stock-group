@@ -29,6 +29,7 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from stockgroup.account import ledger
 from stockgroup.account import ratchet as _ratchet
 from stockgroup.account import settle as _settle
 from stockgroup.account.models import (
@@ -740,6 +741,9 @@ def settle_buys(
         `commit` 为真时逐笔写 `trade` / `holding` / `ratchet` / `stopcount` 与
         `account.cash_cents`；为假时只读库。
     """
+    # ledger=legacy 时只在 commit 链路拒绝；预览（commit=False）不触发
+    if commit:
+        ledger.require_ledger_writable()
     results: list[dict[str, Any]] = []
     for index, plan in enumerate(plans):
         validate_plan(plan, index)

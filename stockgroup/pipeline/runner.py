@@ -62,7 +62,7 @@ from stockgroup.cli import commands, trader_run
 from stockgroup.cli.report_io import md5_of, product_names
 from stockgroup.cli.report_mail import deliver_mail
 from stockgroup.cli.schema import _display_path
-from stockgroup.data import db
+from stockgroup.data import check, db
 from stockgroup.data.port_impl import HubDataPort
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
 from stockgroup.pipeline.gates import GateResult, run_gates
@@ -121,6 +121,13 @@ def run_pipeline(args: argparse.Namespace) -> int:
         建产物目录；写进度文件、`FAILED.json`、`bar` 表、四份产物、skip flag；
         `--send-mail` 时连 SMTP。
     """
+    # run=legacy：程序编排整体停用，必须在取锁与任何写文件之前退 2
+    if config.source_of("run") == "legacy":
+        raise GateFailure(
+            "run=legacy：程序编排已停用；请把 switches.json 的 run 改回 program，"
+            "或按模块分步执行"
+        )
+
     as_of: date = args.as_of
     as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
     as_of_compact = as_of.strftime(config.DATE_FORMAT_COMPACT)
@@ -220,6 +227,8 @@ class _Outcome:
     gates: GateResult | None = None
     # `--commit` 的落库结果；未给该开关时为 None（`--json` 里据此输出 enabled=false）
     commit: dict[str, Any] | None = None
+    # report=legacy 时置真，供邮件阶段跳过发信并记 OK
+    report_legacy: bool = False
 
     def __init__(self) -> None:
         """初始化空结果。
@@ -239,6 +248,7 @@ class _Outcome:
         self.failed_code = ""
         self.failed_message = ""
         self.failed_exit_code = 2
+        self.report_legacy = False
 
 
 def _drive(
@@ -300,7 +310,13 @@ def _drive(
         return outcome
 
     # ---------- 阶段 7：邮件 ----------
-    _stage_mail(progress, outcome, args)
+    if outcome.report_legacy:
+        message = "report=legacy：跳过发信"
+        progress.end(STAGE_MAIL, "OK", message)
+        outcome.messages[STAGE_MAIL] = message
+        _log(args, f"[run] {STAGE_MAIL}  OK  {message}")
+    else:
+        _stage_mail(progress, outcome, args)
     return outcome
 
 
@@ -572,6 +588,13 @@ def _stage_check(
     副作用：只读派生层；写进度。
     """
     progress.begin(STAGE_CHECK, "校验派生层当日份与 meta")
+    # gate=legacy：阶段 2 不调 cmd_check，直接记 OK（run_check 一次都不调）
+    if not check.gate_enabled():
+        message = "gate=legacy：跳过数据门禁（check.run_check 未调用）"
+        progress.end(STAGE_CHECK, "OK", message)
+        outcome.messages[STAGE_CHECK] = message
+        _log(args, f"[run] {STAGE_CHECK}  OK  {message}")
+        return True
     check_args = argparse.Namespace(as_of=as_of, db=args.db, json_output=True)
     try:
         code, stdout_text = _invoke_stage(commands.cmd_check, check_args)
@@ -935,6 +958,11 @@ def _run_one_trader(
         account = trader_run.load_account(conn, trader_id)
         port = HubDataPort(db_path)
         payload = trader_run.build_payload(conn, port, account, as_of, as_of_text)
+        # 只消费 build_payload 的裁决结果：带 legacy 标记的产物不得落程序账本
+        if commit_enabled and payload.get("legacy_artifact") is True:
+            raise GateFailure(
+                "trader=legacy：旧 Bot 交易员产物不得落程序账本（--commit 被拒绝）"
+            )
         part = (
             _commit_one_trader(conn, account, payload, as_of, as_of_text)
             if commit_enabled
@@ -1152,6 +1180,13 @@ def _stage_gates(
     副作用：只读；重跑一次右交全池扫描；写进度。
     """
     progress.begin(STAGE_GATES, "四式/分档/漏斗/十判据/止损/禁买期")
+    # gate=legacy：不调 run_gates，记 OK 并写明跳过原因
+    if not check.gate_enabled():
+        message = "gate=legacy：跳过全轮校验（run_gates 未调用）"
+        progress.end(STAGE_GATES, "OK", message)
+        outcome.messages[STAGE_GATES] = message
+        _log(args, f"[run] {STAGE_GATES}  OK  {message}")
+        return True
     result, error = _call_gates(
         outcome, as_of, as_of_compact, out_dir, args, include_report_items=False
     )
@@ -1211,7 +1246,7 @@ def _stage_report(
         as_of=as_of, send_mail=False, db=args.db, json_output=True
     )
     try:
-        code, _ = _invoke_stage(commands.cmd_report, report_args)
+        code, report_stdout = _invoke_stage(commands.cmd_report, report_args)
     except DataMissingError as err:
         _mark_failure(progress, outcome, STAGE_REPORT, "data_missing", str(err), 3)
         return False
@@ -1228,6 +1263,22 @@ def _stage_report(
             code if code in (1, 2, 3) else 2,
         )
         return False
+    # report 键只在 report_run 裁决；这里只消费它输出的 skipped 回执，不重复读开关
+    try:
+        report_json = json.loads(report_stdout)
+    except json.JSONDecodeError:
+        report_json = {}
+    if (
+        isinstance(report_json, dict)
+        and report_json.get("skipped") is True
+        and report_json.get("skip_reason") == "report=legacy"
+    ):
+        outcome.report_legacy = True
+        message = "report=legacy，跳过报告"
+        progress.end(STAGE_REPORT, "OK", message)
+        outcome.messages[STAGE_REPORT] = message
+        _log(args, f"[run] {STAGE_REPORT}  OK  {message}")
+        return True
     names = product_names(as_of_compact)
     message = f"{len(REPORT_PRODUCT_KEYS)} 份产物已落盘，self-check 三项 OK"
     progress.end(STAGE_REPORT, "OK", message)
@@ -1265,6 +1316,18 @@ def _stage_gates_recheck(
 
     副作用：只读产物；重跑一次右交全池扫描（`run_gates` 的第 3 项）；写进度。
     """
+    # report=legacy：报告与邮件已停用，补算复检整段跳过（该阶段此前已记 OK，只改说明）
+    if outcome.report_legacy:
+        message = "report=legacy，跳过报告补算与复检"
+        progress.amend(STAGE_GATES, "OK", message)
+        outcome.messages[STAGE_GATES] = message
+        return True
+    # gate=legacy：补算整段跳过，记 OK 并写明跳过原因
+    if not check.gate_enabled():
+        message = "gate=legacy：跳过报告补算与复检（run_gates 未调用）"
+        progress.amend(STAGE_GATES, "OK", message)
+        outcome.messages[STAGE_GATES] = message
+        return True
     result, error = _call_gates(
         outcome, as_of, as_of_compact, out_dir, args, include_report_items=True
     )
@@ -1487,7 +1550,11 @@ def _finish_success(
     副作用：写进度文件、skip flag；向标准输出打印。
     """
     progress.finish_success(0)
-    mail_ok = (not args.send_mail) or outcome.messages.get(STAGE_MAIL, "").startswith("邮件实发成功")
+    mail_ok = (
+        (not args.send_mail)
+        or outcome.report_legacy
+        or outcome.messages.get(STAGE_MAIL, "").startswith("邮件实发成功")
+    )
     if mail_ok:
         try:
             flag_path.parent.mkdir(parents=True, exist_ok=True)

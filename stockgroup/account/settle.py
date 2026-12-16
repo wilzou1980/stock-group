@@ -114,6 +114,8 @@ def settle_sells(
 
     副作用：写四表并回写现金；事务提交或整体回滚。
     """
+    # ledger=legacy 时在构造计划之前拒绝，保证四表与现金零写入
+    ledger.require_ledger_writable()
     account_id = str(account.account_id)
     plans, skips = _build_plans(
         conn, account_id, holdings, orders, trader, as_of, as_of_text

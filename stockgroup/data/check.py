@@ -1296,6 +1296,25 @@ def _check_details_balance(result: CheckResult) -> None:
     )
 
 
+def gate_enabled() -> bool:
+    """判断程序门禁是否启用。
+
+    功能：
+        G-03 `gate` 键的唯一裁决点：读 `config.source_of("gate")`，
+        只有 `program` 才允许调用 `run_check`；`legacy` 及缺失回落一律视为停用。
+
+    参数：无。
+
+    返回：
+        `True` 表示启用程序门禁，`False` 表示走 legacy 跳过路径。
+
+    异常：无。
+
+    副作用：只读 `switches.json`，不写任何文件。
+    """
+    return config.source_of("gate") == "program"
+
+
 def run_check(as_of: date, hub_root: Path | None = None) -> CheckResult:
     """跑一遍全部十项门禁。
 

@@ -34,6 +34,32 @@ _CENT_STEP: Decimal = Decimal(1)
 _CENTS_PER_YUAN: int = 100
 
 
+def require_ledger_writable() -> None:
+    """检查账本落库开关是否允许写入。
+
+    功能：
+        G-03 `ledger` 键的唯一裁决点：读 `config.source_of("ledger")`，
+        取值不是 `program`（即 `legacy` 或缺失回落）时拒绝程序落库。
+        只拦 `--commit` 的写链路，预览不调用本函数。
+
+    参数：无。
+
+    返回：无（允许写入时静默返回）。
+
+    异常：
+        `GateFailure`: 开关不是 `program` 时抛出，消息含 `ledger=legacy`，
+            由 `cli.main()` 翻成退出码 2，此时四表与现金零变化。
+
+    副作用：只读 `switches.json`，不写任何文件。
+    """
+    source = config.source_of("ledger")
+    if source != "program":
+        raise GateFailure(
+            f"ledger=legacy：程序账本落库已停用（switches.json 的 ledger 为 {source}），"
+            "拒绝 --commit 写入；四表与 account.cash_cents 零写入"
+        )
+
+
 def cents_to_yuan(cents: int) -> Decimal:
     """把整数分换算成元（两位小数）。
 

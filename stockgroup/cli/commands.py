@@ -214,7 +214,26 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             "--full 只在指定日期时才有「删该日及之后重灌」的意义"
         )
 
-    source_root = config.TRADE_DATA_DIR
+    # ingest 的裁决点（全函数只读一次）：program 只灌抓数落盘目录（COLLECT_OUT_DIR），
+    # legacy 仍读旧源。program 缺数据一律退 3，绝不回落 legacy 目录
+    ingest_source = config.source_of("ingest")
+    source_root = (
+        config.COLLECT_OUT_DIR if ingest_source == "program" else config.TRADE_DATA_DIR
+    )
+    if ingest_source == "program":
+        if not source_root.is_dir():
+            raise DataMissingError(
+                f"ingest=program：抓数落盘目录不存在：{source_root}"
+            )
+        # csvio.list_kline_codes 读 config.TRADE_DATA_DIR，需在切换后的上下文里找 CSV
+        with _source_root(source_root):
+            has_kline = any(
+                csvio.list_kline_codes(kind) for kind in csvio.KLINE_KINDS
+            )
+        if not has_kline:
+            raise DataMissingError(
+                f"ingest=program：抓数落盘目录里没有任何 K 线 CSV：{source_root}"
+            )
     if not source_root.is_dir():
         raise DataMissingError(f"行情源目录不存在：{source_root}")
 
@@ -225,16 +244,12 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         # bar 表由 init 建，不是 ingest 建的：没初始化就直连会崩在
         # "no such table: bar" 上，用户看到 traceback 且与用法错误同退出码 1
         _require_bar_table(conn, db_path)
-        if args.all_dates:
-            stat = store.ingest_all(conn)
+        if ingest_source == "program":
+            # 灌库期间把 csvio 读取的源目录切到 COLLECT_OUT_DIR，退出自动还原
+            with _source_root(source_root):
+                stat = _run_ingest_stat(conn, args)
         else:
-            since_date = args.as_of.isoformat()
-            # --full 的删除交给 store，与灌入同事务（W33 P0：分两个事务会只删不补）
-            stat = store.ingest_since(
-                conn,
-                since_date,
-                rebuild_from=since_date if args.full else None,
-            )
+            stat = _run_ingest_stat(conn, args)
     finally:
         conn.close()
     elapsed = time.monotonic() - started
@@ -258,6 +273,38 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         print(f"[ingest] bad={stat.bad} 行解析失败已跳过（退出码 2）", file=sys.stderr)
         return 2
     return 0
+
+
+def _run_ingest_stat(conn: Any, args: argparse.Namespace) -> store.IngestStat:
+    """按参数选择全量或增量灌库，返回统计结果。
+
+    功能：
+        把 `cmd_ingest` 里的两条 `store.ingest_*` 调用集中成一处，
+        便于 program 模式在同一上下文里把 `config.TRADE_DATA_DIR` 指向
+        `COLLECT_OUT_DIR` 后再调用，同时保留 `--full` 的 rebuild 语义。
+
+    参数：
+        conn: 已打开且已确认有 `bar` 表的连接。
+        args: 已校验的 `ingest` 命名空间（含 `all_dates` / `as_of` / `full`）。
+
+    返回：
+        `store.IngestStat` 统计对象（文件数、写入行数、坏行数）。
+
+    异常：
+        `DataMissingError` / `ContractError` 等由 `store.ingest_*` 原样透传。
+
+    副作用：
+        写 `bar` 表；不关闭连接（开关由调用方负责）。
+    """
+    if args.all_dates:
+        return store.ingest_all(conn)
+    since_date = args.as_of.isoformat()
+    # --full 的删除交给 store，与灌入同事务（W33 P0：分两个事务会只删不补）
+    return store.ingest_since(
+        conn,
+        since_date,
+        rebuild_from=since_date if args.full else None,
+    )
 
 
 def _require_bar_table(conn: sqlite3.Connection, db_path: Path) -> None:
@@ -519,6 +566,25 @@ def cmd_check(args: argparse.Namespace) -> int:
     副作用：
         只读派生层 CSV / meta / gaps；向标准输出（或标准错误）写文本。
     """
+    # gate=legacy：跳过程序门禁，退出码 0，不读 DATA_HUB_DIR、不调用 run_check
+    if not check.gate_enabled():
+        if args.json_output:
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "exit_code": 0,
+                        "as_of": args.as_of.strftime(config.DATE_FORMAT_DASHED),
+                        "skipped": True,
+                        "skip_reason": "gate=legacy",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print("[check] gate=legacy：跳过程序门禁（check.run_check 未调用）")
+        return 0
+
     source_root = config.DATA_HUB_DIR
     if not source_root.is_dir():
         raise DataMissingError(f"派生层源目录不存在：{source_root}")
@@ -674,6 +740,10 @@ def cmd_screen(args: argparse.Namespace) -> int:
         `--detail-csv` 时再写一份副本；向标准输出打印五行（`--json` 时改为
         一行 JSON 加标准错误里的五行）；只读 `data_hub` 与行情库，不写它们。
     """
+    # screen=legacy：先于打开库判定，不回落程序筛选
+    if config.source_of("screen") == "legacy":
+        return _screen_legacy(args)
+
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
         raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
@@ -833,6 +903,31 @@ def _write_screen_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
     path.write_text(text + "\n", encoding="utf-8", newline="\n")
+
+
+def _screen_legacy(args: argparse.Namespace) -> int:
+    """转调 `screen=legacy` 正向适配器（N-1 映射定稿）。
+
+    功能：
+        把旧 Bot `tiered_<YYYYMMDD>.json` 适配成程序两份筛选产物；缺件退 3，
+        解析/字段/一致性失败退 2，成功写成后退 0。不调用 `screener.tier.screen`，
+        不回落程序筛选。
+
+    参数：
+        args: `screen` 命名空间（含 `as_of` / `db` / `json_output` / `detail_csv`）。
+
+    返回：适配器退出码（成功恒为 0）。
+
+    异常：
+        `DataMissingError`: 旧 Bot 产物不存在（退 3）。
+        `GateFailure`: 旧 Bot 产物存在但不可适配（退 2）。
+        `UsageError`: 落盘目录指向只读区（退 1）。
+
+    副作用：成功时写 `OUTPUTS_DIR/<d>/` 两份产物；失败时零写入。
+    """
+    from stockgroup.cli.legacy_screen import run_legacy_screen
+
+    return run_legacy_screen(args)
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -1048,6 +1143,87 @@ def cmd_collect(args: argparse.Namespace) -> int:
         return _emit_collect_failure(args, "gate_failure", str(err), 2, extra=None)
 
 
+def _collect_legacy(args: argparse.Namespace) -> int:
+    """collect=legacy 主流程：不抓数、不写抓数落盘目录，直接把旧源灌库。
+
+    功能：
+        从只读区 `config.TRADE_DATA_DIR` 读已有的 K 线 CSV，经
+        `store.ingest_all` 灌入 `bar` 表；不调用 `fetch.collect_all`、
+        不触碰 `config.COLLECT_OUT_DIR`（`--out` 在 legacy 下不生效）。
+        输出按 JSON 键集与三行文本给出与程序采集同构的结果，并带 `legacy=true`。
+
+    参数：
+        args: `collect` 命名空间（用 `as_of`、`db`、`json_output`）。
+
+    返回：
+        进程退出码：0 成功；2 灌库有坏行。
+
+    异常：
+        `DataMissingError`: 旧源目录缺 daily/etf/index 子目录、目标库未初始化。
+        `GateFailure`: 缺必需表等由 `db`/`_require_bar_table` 透传。
+
+    副作用：
+        写 `bar` 表；不建 `COLLECT_OUT_DIR`、不写任何 CSV；向标准输出打印。
+    """
+    source_root = config.TRADE_DATA_DIR
+    db_path = Path(args.db) if args.db else config.DB_PATH
+    started = time.monotonic()
+    conn = db.connect(db_path)
+    try:
+        _require_bar_table(conn, db_path)
+        with _source_root(source_root):
+            stat = store.ingest_all(conn)
+    finally:
+        conn.close()
+    elapsed = time.monotonic() - started
+
+    if stat.bad:
+        return _emit_collect_failure(
+            args,
+            "gate_failure",
+            f"灌库有 {stat.bad} 行解析失败被跳过",
+            2,
+            extra={"bad_rows": stat.bad},
+        )
+
+    payload = {
+        "ok": True,
+        "exit_code": 0,
+        "as_of": args.as_of.isoformat() if args.as_of is not None else None,
+        "generated_at": _now_iso_text(),
+        "elapsed_sec": round(elapsed, 1),
+        "fetch_sec": 0.0,
+        "stocks": 0,
+        "etf": 0,
+        "index": 0,
+        "fail": 0,
+        "wind_got": 0,
+        "tencent_fallback": 0,
+        "suspended": {"count": 0, "codes": []},
+        "gaps": {"count": 0, "codes": []},
+        "rows_inserted": stat.rows,
+        "bad_rows": 0,
+        "files": 0,
+        "first_day": "",
+        "last_day": "",
+        "db": str(db_path),
+        "db_size_mb": _db_size_mb(db_path),
+        "out_dir": str(source_root),
+        "legacy": True,
+    }
+    if args.json_output:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        as_of_text = args.as_of.isoformat() if args.as_of is not None else "-"
+        print(f"[collect] legacy as_of={as_of_text}")
+        print(f"[collect] snapshot skipped source={source_root}")
+        print(
+            f"[collect] rows={stat.rows} inserted, elapsed={elapsed:.2f}s, "
+            f"db={_db_size_mb(db_path):.1f}MB"
+        )
+    return 0
+
+
 def _collect_out_dir(args: argparse.Namespace) -> str:
     """给出本次 `collect` 实际使用的落盘目录。
 
@@ -1138,6 +1314,10 @@ def _collect_impl(args: argparse.Namespace) -> int:
     """
     if args.workers < 2 or args.workers > 32:
         raise UsageError(f"collect 的 --workers 只能是 2~32，收到 {args.workers}")
+
+    # collect=legacy：不调 fetch.collect_all、不写 COLLECT_OUT_DIR，只灌旧源目录
+    if config.source_of("collect") == "legacy":
+        return _collect_legacy(args)
 
     out_dir = Path(args.out) if args.out else config.COLLECT_OUT_DIR
     # 写入权红线：只读区一律拒写，在 mkdir 之前拦下，绝不靠 ACL 碰巧挡住

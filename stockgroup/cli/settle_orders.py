@@ -327,6 +327,9 @@ def _load_prev_orders(trader_id: str, prev_text: str) -> list[dict[str, Any]]:
         / _TRADER_FILE_TEMPLATE.format(trader_id=trader_id, day=prev_compact)
     )
     payload = load_json_object(path, "上一交易日挂单计划")
+    # trader=legacy 的产物不进程序执行链；预览路径也经此函数，故一并拒绝
+    if payload.get("legacy_artifact") is True:
+        raise GateFailure("trader=legacy：旧 Bot 产物不进入程序执行链")
     orders = payload.get("orders")
     if not isinstance(orders, list):
         raise DataMissingError(f"上一交易日挂单计划缺 orders 数组：{_display_path(path)}")
