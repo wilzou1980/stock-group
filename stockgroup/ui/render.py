@@ -190,10 +190,71 @@ def _rail(current: str) -> str:
     )
 
 
+def _run_dialog() -> str:
+    """渲染首页「启动复盘」弹窗的静态骨架（无数据、无内联脚本）。
+
+    功能：按原型 00-首页.html 的 DOM 结构（dialog.modal）输出骨架，
+          进度与错误内容全部由 /static/run-panel.js 从 /api/run-status 填。
+          初始隐藏各内容区，默认显示「未运行」；不写任何示例数字。
+    参数：无。
+    返回：
+        <dialog> 的 HTML 片段。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return (
+        '<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle">\n'
+        '  <div class="modal__head">\n'
+        '    <h2 class="modal__title" id="runDlgTitle">复盘流程 · '
+        '<span id="dlgStateLabel">未运行</span></h2>\n'
+        '    <button type="button" class="modal__close" aria-label="关闭弹窗" '
+        'data-close-dialog>×</button>\n'
+        "  </div>\n"
+        '  <div class="modal__body">\n'
+        '    <div class="run-notice run-notice--idle" id="runNotice" role="status" hidden>\n'
+        '      <div class="run-notice__title" id="runNoticeTitle"></div>\n'
+        '      <div class="run-notice__body" id="runNoticeBody"></div>\n'
+        "    </div>\n"
+        '    <div class="progress" id="progressWrap" hidden>\n'
+        '      <div class="progress__meta">\n'
+        '        <span id="progressText">整体进度 — / 7</span>\n'
+        '        <span class="num" id="progressPct">—</span>\n'
+        "      </div>\n"
+        '      <div class="progress__track" role="progressbar" id="progressBar" '
+        'aria-label="复盘整体进度" aria-valuemin="0" aria-valuemax="7" aria-valuenow="0">\n'
+        '        <span class="progress__bar" id="progressFill"></span>\n'
+        "      </div>\n"
+        "    </div>\n"
+        '    <div id="runLoading" class="run-loading" role="status" hidden>\n'
+        '      <span class="run-loading__spin" aria-hidden="true"></span>\n'
+        '      <span>正在读取进度文件 <span class="num">run_progress.json</span>…</span>\n'
+        "    </div>\n"
+        # 状态变化播报（视觉隐藏）：只为读屏软件，不重复朗读步骤列表
+        '    <span class="sr-only" id="runAnnounce" role="status" aria-live="polite"></span>\n'
+        '    <div class="steps" id="stepList" role="list" aria-live="polite"></div>\n'
+        '    <div class="run-error" id="runError" role="alert" hidden>\n'
+        '      <div class="run-error__title" id="runErrorTitle"></div>\n'
+        "      <pre id=\"runErrorText\"></pre>\n"
+        "    </div>\n"
+        '    <p class="source-note" id="sourceNote">\n'
+        '      进度数据来源：<span class="num">data/outputs/&lt;YYYYMMDD&gt;/run_progress.json</span>'
+        "（紧凑 8 位日期）。本弹窗每 1 秒只读该文件，不读 SQLite、不写不删任何文件。\n"
+        "    </p>\n"
+        "  </div>\n"
+        '  <div class="modal__foot">\n'
+        '    <button type="button" class="btn btn--ghost" data-close-dialog>关闭</button>\n'
+        '    <button type="button" class="btn btn--primary" id="launchInDlg">启动复盘</button>\n'
+        '    <button type="button" class="btn btn--primary" id="viewResultBtn" hidden>查看结果</button>\n'
+        "  </div>\n"
+        "</dialog>\n"
+    )
+
+
 def _shell(route: str, title: str, topbar_meta: str, body: str) -> str:
-    """套上整页骨架（跳过链接 + 导航 + 顶栏 + 正文）。
+    """套上整页骨架（跳过链接 + 导航 + 顶栏 + 正文 + 启动复盘弹窗）。
 
     功能：三页共用的外层结构，保证无障碍入口与导航一致。
+          弹窗骨架与 /static/run-panel.js 放三页都有，供首页按钮与后续扩展复用。
     参数：
         route: 当前路由，供导航高亮。
         title: 页面标题（同时用于 <title> 与顶栏）。
@@ -212,6 +273,7 @@ def _shell(route: str, title: str, topbar_meta: str, body: str) -> str:
         '<link rel="stylesheet" href="/static/tokens.css">\n'
         '<link rel="stylesheet" href="/static/prototypes/app.css">\n'
         '<link rel="stylesheet" href="/static/page-fixes.css">\n'
+        '<script src="/static/run-panel.js" defer></script>\n'
         "</head>\n<body>\n"
         '<a class="skip-link" href="#main">跳到主要内容</a>\n'
         '<div class="app">\n'
@@ -223,7 +285,9 @@ def _shell(route: str, title: str, topbar_meta: str, body: str) -> str:
         "</header>\n"
         '<main class="page" id="main">\n'
         f"{body}\n"
-        "</main>\n</div>\n</div>\n</body>\n</html>\n"
+        "</main>\n</div>\n</div>\n"
+        f"{_run_dialog()}"
+        "</body>\n</html>\n"
     )
 
 
@@ -327,11 +391,12 @@ def _run_state_badge(state: str) -> tuple[str, str]:
 
 
 def _run_hero(kind: str, label: str) -> str:
-    """渲染首页顶部启动区（按钮禁用 + 真实原因）。
+    """渲染首页顶部启动区（按钮已接入前端脚本 + 真实行为说明）。
 
-    功能：后端 run 子命令已实现、HTTP 写入口已接通，但页面还没接前端脚本
-          （CSP script-src 'self'，本页暂无任何 .js），所以按钮仍禁用。
-          这里必须写真实原因：旧的「后端未实现」说法已被实测证伪，不能再留在页面上。
+    功能：`/static/run-panel.js` 已把按钮接到真实写入口 `POST /api/run`，
+          点击后打开弹窗并每秒轮询 `GET /api/run-status`；运行中由脚本禁用按钮。
+          服务端默认渲染可点（未运行态）；若页面加载时状态为 RUNNING/STALLED，
+          脚本会立即禁用按钮。按钮不带 disabled，方便无脚本时也能看到真实按钮样式。
     参数：
         kind: 徽标种类。
         label: 徽标标签。
@@ -340,10 +405,10 @@ def _run_hero(kind: str, label: str) -> str:
     异常：无。
     副作用：无（纯函数）。
     """
-    disabled_reason = (
-        "后端已实现：<span class=\"num\">python -m stockgroup run &lt;当日&gt;</span> 可用，"
-        "HTTP 写入口 <span class=\"num\">POST /api/run</span> 已接通（并发第二个请求返回 409）。"
-        "本页尚未引入前端脚本，按钮暂不可点；当前可直接调用该端点启动复盘。"
+    behavior_note = (
+        "点击后调用 <span class=\"num\">POST /api/run</span>，由 CLI "
+        "<span class=\"num\">python -m stockgroup run &lt;当日&gt;</span> 真跑复盘，"
+        "并在弹窗里每秒轮询进度；运行中按钮禁用，同一时刻只允许一个复盘（第二个请求返回 409）。"
     )
     return (
         '<section class="run-hero" aria-labelledby="run-title">'
@@ -355,10 +420,10 @@ def _run_hero(kind: str, label: str) -> str:
         "</p>"
         '<p class="runtime-note" id="runDisableNote">'
         f"{_badge(kind, label)}"
-        f"<span>{disabled_reason}</span>"
+        f"<span>{behavior_note}</span>"
         "</p>"
         "</div>"
-        '<button type="button" class="btn btn--primary btn--launch" disabled '
+        '<button type="button" class="btn btn--primary btn--launch" id="launchBtn" '
         'aria-describedby="runDisableNote">启动复盘</button>'
         "</section>"
     )
@@ -491,9 +556,9 @@ def _result_blocks(snap: dict[str, Any], trade_empty: bool) -> tuple[str, str]:
 def _page_index(snap: dict[str, Any]) -> str:
     """渲染首页（启动复盘 + 运营实况）。
 
-    功能：主操作区按后端状态如实呈现；按钮点击事件未接前端脚本时保持禁用并写明
-          真实原因（后端已实现、HTTP 写入口已接通），不用「后端未实现」当托词。
-          其余区块只呈现能从库里/磁盘读到的真实事实。
+    功能：主操作区按后端状态如实呈现；「启动复盘」按钮由 /static/run-panel.js
+          接入真实写入口 POST /api/run（点击开弹窗、每秒轮询 /api/run-status），
+          运行中由脚本禁用。其余区块只呈现能从库里/磁盘读到的真实事实。
     参数：
         snap: collect_snapshot() 的快照字典。
     返回：
@@ -572,7 +637,14 @@ def _render_progress_detail(prog: dict[str, Any]) -> str:
         "</div>"
     )
     status_kind = {"PENDING": "pending", "RUNNING": "running", "OK": "ok", "FAIL": "fail", "SKIP": "skip"}
-    status_text = {"PENDING": "待运行", "RUNNING": "进行中", "OK": "完成", "FAIL": "失败", "SKIP": "已跳过"}
+    status_text = {
+        "PENDING": "待运行",
+        "RUNNING": "进行中",
+        "OK": "完成",
+        "FAIL": "失败",
+        # 文案逐字取设计方案 §3A：SKIP 只用于「按参数本就不该跑」（未给 --send-mail 的邮件步）
+        "SKIP": "已跳过（未要求发信）",
+    }
     for stage in raw.get("stages") or []:
         st = str(stage.get("status", "PENDING"))
         elapsed = stage.get("elapsed_sec")

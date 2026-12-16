@@ -1,0 +1,199 @@
+"""UI 前端口径：启动复盘前端脚本与弹窗接线（W68）。
+
+功能：验证 `run-panel.js` 可由 /static 白名单取到、三页引用它且带弹窗骨架、
+      首页「启动复盘」按钮不再是永久 disabled、脚本不含内联事件或假数字。
+参数：无（常量见下方）。
+返回：无（pytest 收集）。
+异常：任一边界被破坏即 AssertionError，消息给出实际值与期望值。
+副作用：起停一个只绑 127.0.0.1 的临时服务（端口 0），只读文件，不写库、不写 data/。
+"""
+
+from __future__ import annotations
+
+import http.client
+import re
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+UI_DIR: Path = Path(__file__).resolve().parents[2] / "stockgroup" / "ui"
+JS_PATH: Path = UI_DIR / "static" / "run-panel.js"
+
+# 原型里的写死示例金额：前端脚本里也一个都不许出现
+FAKE_VALUES: tuple[str, ...] = (
+    "592,122.02",
+    "204,254.27",
+    "187,867.75",
+    "356,900.00",
+    "235,222.02",
+)
+
+
+def _request(
+    port: int,
+    method: str,
+    path: str,
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """向临时服务发一次 HTTP 请求。
+
+    功能：用标准库 http.client 直连 127.0.0.1:<port>，返回状态码、响应头、响应体。
+    参数：
+        port: 临时服务实际监听端口。
+        method: HTTP 方法。
+        path: 请求路径。
+        headers: 额外请求头。
+        body: 请求体字节。
+    返回：
+        (状态码, 小写化响应头字典, 响应体字节)。
+    异常：
+        ConnectionError: 服务未起来。
+    副作用：回环网络一次；连接用完即关。
+    """
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        payload = resp.read()
+        headers_out = {k.lower(): v for k, v in resp.getheaders()}
+        return resp.status, headers_out, payload
+    except OSError as exc:
+        raise ConnectionError(f"无法连接 127.0.0.1:{port}：{exc}") from exc
+    finally:
+        conn.close()
+
+
+@pytest.fixture(scope="module")
+def running_server() -> Any:
+    """起一个只绑回环的临时 UI 服务供本模块复用。
+
+    功能：调用 create_server(port=0)，后台线程提供服务。
+    参数：无。
+    返回：生成器，产出 (绑定地址, 端口)。
+    异常：绑定失败由 create_server 抛出。
+    副作用：启动并关闭一次 HTTP 服务；仅监听 127.0.0.1。
+    """
+    from stockgroup.ui.server import create_server
+
+    server = create_server(port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[0], server.server_address[1]
+    try:
+        yield host, port
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_static_serves_run_panel_js(running_server: tuple[str, int]) -> None:
+    """前端脚本必须从 /static/run-panel.js 取到，且 MIME 是 JavaScript。"""
+    _host, port = running_server
+    status, headers, payload = _request(port, "GET", "/static/run-panel.js")
+    assert status == 200, f"/static/run-panel.js 必须 200，实际 {status}"
+    assert headers.get("content-type", "").startswith("text/javascript"), headers.get("content-type")
+    text = payload.decode("utf-8")
+    assert 'fetch("/api/run"' in text, "脚本必须调用真实写入口 POST /api/run"
+    assert "/api/run-status" in text, "脚本必须轮询只读端点 /api/run-status"
+    assert "method: \"POST\"" in text, "启动请求必须是 POST"
+
+
+def test_three_pages_include_script_and_dialog(running_server: tuple[str, int]) -> None:
+    """三页都要引入外部脚本并带弹窗骨架，且不再出现「尚未引入前端脚本」。"""
+    _host, port = running_server
+    for path in ("/", "/trading", "/issues"):
+        status, _headers, payload = _request(port, "GET", path)
+        assert status == 200, f"{path} 必须 200，实际 {status}"
+        text = payload.decode("utf-8")
+        assert '<script src="/static/run-panel.js" defer></script>' in text, f"{path} 缺外部脚本引用"
+        assert 'id="runDialog"' in text, f"{path} 缺启动复盘弹窗骨架"
+        assert 'id="launchInDlg"' in text, f"{path} 弹窗缺二次启动按钮"
+        assert "尚未引入前端脚本" not in text, f"{path} 仍留着旧文案「尚未引入前端脚本」"
+        assert "按钮暂不可点" not in text, f"{path} 仍留着旧文案「按钮暂不可点」"
+
+
+def test_home_launch_button_is_enabled_and_wired(running_server: tuple[str, int]) -> None:
+    """首页启动按钮不再永久 disabled，且带 id 供脚本绑定。"""
+    _host, port = running_server
+    status, _headers, payload = _request(port, "GET", "/")
+    assert status == 200
+    text = payload.decode("utf-8")
+    m = re.search(r'<button[^>]*id="launchBtn"[^>]*>启动复盘</button>', text)
+    assert m is not None, "首页缺 id=launchBtn 的启动复盘按钮"
+    assert "disabled" not in m.group(0), f"按钮不应默认 disabled：{m.group(0)}"
+    assert text.count('id="launchBtn"') == 1, "launchBtn 必须恰好 1 处"
+
+
+def test_js_has_no_inline_event_handlers_or_inner_html() -> None:
+    """前端脚本不得靠内联 onclick/on* 或 innerHTML 拼 DOM（CSP 与 XSS 口径）。"""
+    text = JS_PATH.read_text(encoding="utf-8")
+    assert re.search(r"\bon[a-z]+\s*=\s*\"[^\"]*\"", text) is None, "脚本里出现内联事件属性"
+    assert "innerHTML" not in text, "脚本不得使用 innerHTML（应用 textContent + DOM API）"
+    assert "eval(" not in text, "脚本不得使用 eval"
+
+
+def test_js_has_no_fake_values_or_emoji() -> None:
+    """脚本里不得出现原型假金额、也不得用 emoji 充当图标。"""
+    text = JS_PATH.read_text(encoding="utf-8")
+    for fake in FAKE_VALUES:
+        assert fake not in text, f"脚本出现原型假值 {fake!r}"
+    emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+    assert emoji.search(text) is None, "脚本不得含 emoji"
+
+
+def test_page_fixes_hides_hidden_elements(running_server: tuple[str, int]) -> None:
+    """page-fixes.css 必须给出 [hidden] 规则，否则弹窗初始会把内容全露出来。"""
+    _host, port = running_server
+    _status, _headers, payload = _request(port, "GET", "/static/page-fixes.css")
+    text = payload.decode("utf-8")
+    assert re.search(r"\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}", text), "缺 [hidden] 兜底规则"
+
+
+def test_csp_still_allows_same_origin_script(running_server: tuple[str, int]) -> None:
+    """CSP 仍是 script-src 'self'（外链同源脚本可加载，内联脚本仍被拦）。"""
+    _host, port = running_server
+    _status, headers, _payload = _request(port, "GET", "/")
+    csp = headers.get("content-security-policy", "")
+    assert "script-src 'self'" in csp, f"CSP 缺 script-src 'self'：{csp}"
+    assert "'unsafe-eval'" not in csp
+
+
+def test_js_failure_title_uses_exit_code_from_progress() -> None:
+    """失败标题的 exit_code 只信进度文件（契约 §9.1），不得自己写死数字。"""
+    text = JS_PATH.read_text(encoding="utf-8")
+    assert "prog.exit_code" in text, "失败标题必须读进度文件的 exit_code"
+    assert "typeof exitCode === \"number\"" in text, "exit_code 为 null 时不应括注"
+    assert "失败于「" in text, "失败标题须写明失败阶段名（需求 B-06）"
+    assert "(prog && prog.error && prog.error.stage)" in text, "失败阶段名取 progress.error.stage"
+
+
+def test_js_skip_badge_label_and_success_title() -> None:
+    """SKIP 徽标逐字取设计方案 §3A；完成态标题取文件的 finished_at 时分秒。"""
+    text = JS_PATH.read_text(encoding="utf-8")
+    assert 'SKIP: "已跳过（未要求发信）"' in text, "SKIP 徽标文案与设计方案不一致"
+    assert "prog.finished_at" in text, "完成态标题必须读进度文件的 finished_at"
+    assert "已完成 " in text and "已完成「" not in text
+
+
+def test_dialog_has_sr_announce_node_and_loading_transition(running_server: tuple[str, int]) -> None:
+    """弹窗需有读屏状态播报节点；首次拉状态前显示过渡态，不先冒充「未运行」。"""
+    _host, port = running_server
+    _status, _headers, payload = _request(port, "GET", "/")
+    html = payload.decode("utf-8")
+    assert 'id="runAnnounce"' in html and 'aria-live="polite"' in html, "弹窗缺读屏播报节点"
+    js = JS_PATH.read_text(encoding="utf-8")
+    assert "function renderLoading()" in js, "点击首页按钮后应有读取中过渡态"
+    assert "renderLoading();" in js, "点击首页按钮后须调用 renderLoading()"
+
+
+def test_js_polls_while_stalled_and_stops_on_terminal_states() -> None:
+    """STALLED 期间继续只读轮询（不自动重跑），到 SUCCESS/FAILED 立即停止。"""
+    text = JS_PATH.read_text(encoding="utf-8")
+    assert 'overall === "RUNNING" || overall === "STALLED"' in text, "STALLED 期间应继续轮询"
+    assert 'overall === "NOT_STARTED"' in text
+    assert "stopPolling();" in text
+    assert 'if (overall === "SUCCESS") { announce("复盘完成"); }' in text, "SUCCESS 时须读屏播报「复盘完成」"

@@ -91,3 +91,14 @@ table.data .is-num {
   color: var(--neutral-700);
   border-color: var(--neutral-300);
 }
+
+/* ---------------------------------------------------------------------------
+   5. [hidden] 必须真的隐藏
+   依据：启动复盘弹窗里 #runNotice / #progressWrap / #runLoading / #runError
+         与按钮初始都带 hidden 属性，但 app.css 给其中若干类设了 display:flex，
+         浏览器 UA 的 [hidden] { display:none } 优先级低于作者样式，元素会照常
+         显示。这里用 !important 兜底，让脚本 show()/隐藏语义可靠。
+   ------------------------------------------------------------------------- */
+[hidden] {
+  display: none !important;
+}

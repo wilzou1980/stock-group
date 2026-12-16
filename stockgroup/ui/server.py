@@ -51,11 +51,13 @@ STATIC_WHITELIST: dict[str, Path] = {
     "/static/tokens.css": config.PROJECT_ROOT / "docs" / "设计" / "tokens.css",
     "/static/prototypes/app.css": _PROTOTYPE_DIR / "app.css",
     "/static/page-fixes.css": _UI_STATIC_DIR / "page-fixes.css",
+    "/static/run-panel.js": _UI_STATIC_DIR / "run-panel.js",
 }
 
 # 静态资源的 MIME 类型：只按白名单后缀给，不从请求推断
 _STATIC_CONTENT_TYPES: dict[str, str] = {
     ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
 }
 
 # 页面路由 → 渲染函数所用的路由键（渲染层内部再分派）
