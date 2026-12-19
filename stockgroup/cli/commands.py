@@ -51,6 +51,7 @@ from stockgroup.data.port_impl import HubDataPort
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
 from stockgroup.screener.tier import (
     detail_columns,
+    funnel_stages,
     rows_to_csv_lines,
     screen,
     self_check,
@@ -795,6 +796,10 @@ def cmd_screen(args: argparse.Namespace) -> int:
     # payload 先填 detail_csv 再落盘：--json 与 screen_<d>.json 同源（S-9）
     payload: dict[str, Any] = to_payload(result)
     payload["detail_csv"] = _display_path(detail_path) if detail_path is not None else None
+    # 漏斗只新增一个键：既有 as_of/pool/main/east/m1_mode/board_other 一字不动。
+    # 取不到逐只判据（result 没有 rows）时不写该键——缺的就是缺的，不拿 0 编一层
+    if getattr(result, "rows", None) is not None:
+        payload["funnel"] = funnel_stages(result, pool_raw)
     _write_screen_json(json_path, payload)
 
     # 装配 stdout 五行（契约 §8.2 的 S-1 具体形态，逐字对齐）

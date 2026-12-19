@@ -18,6 +18,7 @@ import json
 import re
 import sqlite3
 from datetime import UTC, date, datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -792,13 +793,53 @@ def read_gates(as_of: str) -> dict[str, Any]:
 
 
 def read_equity_series() -> dict[str, Any]:
-    """净值序列读取入口：本轮不新造表，固定返回未落库空态。
+    """读净值序列：equity_curve 逐日快照按交易日聚合成三账户合计曲线。
 
-    功能：给 UI 一个稳定的调用点，但如实告知净值曲线尚未落库，
-          不拿总资产快照编造时间序列。
-    参数：无。
-    返回：{"ok": False, "rows": [], "error": "净值序列尚未落库"}。
-    异常：无。
-    副作用：无。
+    功能：读 `equity_curve`（每位交易员每交易日一行），按 `trade_date` 合计
+          总资产与本金，给出「相对本金合计」的净值百分比；表空、库不存在或
+          表未建时如实返回「净值序列尚未落库」，不拿总资产快照编造时间序列。
+          金额一律整数分；百分比用 `Decimal` 算，不经 float、不用内置 `round()`。
+    参数：无（路径取 config.DB_PATH）。
+    返回：
+        {"ok": bool, "points": [...], "error": str|None}；
+        points 每项含 date / total_asset_cents / nav_pct（字符串，如 "-1.23%"），
+        按日期升序；ok=False 时 points 为空列表。
+    异常：无（sqlite3.Error 内部消化）。
+    副作用：只读打开数据库一次，不写盘。
     """
-    return {"ok": False, "rows": [], "error": "净值序列尚未落库"}
+    if not config.DB_PATH.is_file():
+        return {"ok": False, "points": [],
+                "error": f"净值序列尚未落库：数据库不存在（{config.DB_PATH}）"}
+    try:
+        conn = _open_readonly(config.DB_PATH)
+        try:
+            # 每个交易日一行：现金与市值先在库内合计，本金合计取 account 真实值
+            raw = conn.execute(
+                "SELECT e.trade_date, "
+                "SUM(e.total_asset_cents), SUM(a.principal_cents) "
+                "FROM equity_curve e JOIN account a ON a.id = e.account_id "
+                "GROUP BY e.trade_date ORDER BY e.trade_date"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return {"ok": False, "points": [],
+                "error": f"净值序列尚未落库：{exc}"}
+    if not raw:
+        return {"ok": False, "points": [], "error": "净值序列尚未落库"}
+    points: list[dict[str, Any]] = []
+    for item in raw:
+        total_asset = int(item[1])
+        principal = int(item[2])
+        # 本金为 0 只可能是库被人改坏；此时不编造百分比，整段报不可算
+        if principal <= 0:
+            return {"ok": False, "points": [],
+                    "error": "净值序列尚未落库：本金合计为 0，无法计算净值"}
+        nav = (Decimal(total_asset) / Decimal(principal) - 1) * 100
+        nav_text = f"{nav.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}%"
+        points.append({
+            "date": str(item[0]),
+            "total_asset_cents": total_asset,
+            "nav_pct": nav_text,
+        })
+    return {"ok": True, "points": points, "error": None}

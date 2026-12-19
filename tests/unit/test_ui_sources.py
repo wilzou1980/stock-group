@@ -63,6 +63,11 @@ CREATE TABLE trade (
     trade_date TEXT NOT NULL, op_type TEXT NOT NULL, reason TEXT,
     close_reason TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+CREATE TABLE equity_curve (
+    account_id TEXT NOT NULL, trade_date TEXT NOT NULL, cash_cents INTEGER NOT NULL,
+    market_value_cents INTEGER NOT NULL, total_asset_cents INTEGER NOT NULL,
+    PRIMARY KEY (account_id, trade_date)
+);
 """
 
 # 造数时间戳：UTC TEXT，与生产口径一致
@@ -542,17 +547,17 @@ def test_read_gates_缺失与损坏均返回空态(env: Any) -> None:
 # ============ 六、read_equity_series：固定未落库空态 ============
 
 
-def test_read_equity_series_固定未落库空态() -> None:
-    """净值序列尚未落库，固定返回 ok=False 空行，不拿快照编曲线。
+def test_read_equity_series_固定未落库空态(env: Any) -> None:
+    """净值序列表空时返回 ok=False 空 points，不拿快照编曲线。
 
-    功能：钉住唯一稳定的 UI 调用点返回值。
-    参数：无。
+    功能：钉住 equity_curve 空表时 UI 调用点返回值（隔离临时库，不读真实库）。
+    参数：env，公共夹具（已把 config.DB_PATH 改到临时库）。
     返回：无。
     异常：不符即 AssertionError。
-    副作用：无。
+    副作用：无（只读临时库）。
     """
     assert sources.read_equity_series() == {
-        "ok": False, "rows": [], "error": "净值序列尚未落库",
+        "ok": False, "points": [], "error": "净值序列尚未落库",
     }
 
 

@@ -396,6 +396,222 @@ def to_payload(result: ScreenResult) -> dict[str, Any]:
     }
 
 
+def _funnel_counts(result: ScreenResult) -> dict[str, int]:
+    """数出漏斗六层串联的各级只数（只数真实判据，不改任何既有计数）。
+
+    功能：
+        每一层都先要求上层成立再数，判定顺序与 `grade()` 一致；计数只供
+        `funnel_stages()` 拼装，不对外暴露，也不回写 `result` 的任何字段。
+
+    参数：
+        result: `screen()` 的返回值，`rows` 里每只票的判据齐备。
+
+    返回：
+        七项整数：f_all / m1_known / m_two / p_any / tier_a / b_m_two /
+        b_no_p_short，键名与漏斗层一一对应。
+
+    异常：无（纯函数）。
+    副作用：无。
+    """
+    rows = result.rows
+    return {
+        "f_all": sum(1 for row in rows if row.f_all),
+        "m1_known": sum(1 for row in rows if row.f_all and row.m1_known),
+        "m_two": sum(
+            1 for row in rows if row.f_all and row.m1_known and row.m_pass >= 2
+        ),
+        "p_any": sum(
+            1
+            for row in rows
+            if row.f_all and row.m1_known and row.m_pass >= 2 and row.p_any
+        ),
+        # 第 6 层直接数已定档的 A：档位是同一份 grade() 的产物，不在这里重算一遍
+        "tier_a": sum(1 for row in rows if row.tier_main == TIER_A),
+        # 落 B 的两条互斥成因（B 档 = 过了第 5 层却没进 A）
+        "b_m_two": sum(
+            1
+            for row in rows
+            if row.f_all and row.m1_known and row.m_pass == 2 and row.p_any
+        ),
+        "b_no_p_short": sum(
+            1
+            for row in rows
+            if row.f_all and row.m1_known and row.m_pass == 3
+            and row.p_any and not row.p_short
+        ),
+    }
+
+
+def _funnel_reasons_f(rows: list[StockJudgement]) -> dict[str, int]:
+    """第 2 层成因：F1~F4 各判据未过只数（四条可重叠，和 ≥ dropped）。
+
+    功能：
+        一只票可能同时不过 F1 与 F2，所以这里不追求互斥拆分，只给成因参考。
+
+    参数：
+        rows: 逐只明细（已含可交易池过滤）。
+
+    返回：
+        四条「判据名 → 未过只数」。
+
+    异常：无。
+    副作用：无。
+    """
+    return {
+        "F1 扣非净利润为正 未过": sum(1 for row in rows if not row.f1),
+        "F2 单季扣非与同比为正 未过": sum(1 for row in rows if not row.f2),
+        "F3 加权 ROE 达标 未过": sum(1 for row in rows if not row.f3),
+        "F4 现金流净利润比达标 未过": sum(1 for row in rows if not row.f4),
+    }
+
+
+def _funnel_reasons_m(rows: list[StockJudgement]) -> dict[str, int]:
+    """第 4 层成因：M 项数不足的两条互斥拆分（m_pass 为 None 时按 0 计入）。
+
+    功能：
+        每只票只会落到其中一条，故两条之和恒等于该层 `dropped`。
+
+    参数：
+        rows: 逐只明细。
+
+    返回：
+        两条「成因 → 只数」。
+
+    异常：无。
+    副作用：无。
+    """
+    return {
+        "M 一项都没过": sum(
+            1 for row in rows if row.f_all and row.m1_known and row.m_pass == 0
+        ),
+        "M 只过 1 项": sum(
+            1 for row in rows if row.f_all and row.m1_known and row.m_pass == 1
+        ),
+    }
+
+
+def _funnel_item(
+    stage: str, count_in: int, count_out: int, reasons: dict[str, int]
+) -> dict[str, Any]:
+    """拼一层漏斗记录：`dropped` 恒等于 `in - out`，reasons 原样附上。
+
+    功能：
+        六层共用同一字段形状 `{"stage", "in", "out", "dropped", "reasons"}`。
+
+    参数：
+        stage: 层名（中文，含该层判定条件）。
+        count_in: 进入本层的只数。
+        count_out: 通过本层的只数。
+        reasons: 本层成因 → 只数；没有成因时传空字典。
+
+    返回：
+        单层字典。
+
+    异常：无。
+    副作用：无。
+    """
+    return {
+        "stage": stage,
+        "in": count_in,
+        "out": count_out,
+        "dropped": count_in - count_out,
+        "reasons": reasons,
+    }
+
+
+def _funnel_body(result: ScreenResult, pool_raw: int) -> list[dict[str, Any]]:
+    """按「进/出」串联拼出六层漏斗记录（由 `funnel_stages` 调用）。
+
+    功能：
+        每层只在上层留下的票里再数一次，与 `grade()` 判定顺序一致；
+        成因拆法见 `_funnel_reasons_f` / `_funnel_reasons_m` 与第 3~6 层注释。
+
+    参数：
+        result: `screen()` 返回值。
+        pool_raw: 当日全池只数（含 ST 与退市整理）。
+
+    返回：
+        六层字典列表。
+
+    异常：无。
+    副作用：无。
+    """
+    counts = _funnel_counts(result)
+    rows = result.rows
+    n_f_all = counts["f_all"]
+    n_m1_known = counts["m1_known"]
+    n_m_two = counts["m_two"]
+    n_p_any = counts["p_any"]
+    n_tier_a = counts["tier_a"]
+    return [
+        _funnel_item(
+            "全池（含 ST 与退市整理）→ 可交易池",
+            pool_raw,
+            result.pool,
+            {"tradable ≠ 1": pool_raw - result.pool},
+        ),
+        _funnel_item("F 四项全过", result.pool, n_f_all, _funnel_reasons_f(rows)),
+        _funnel_item(
+            "M1 可判",
+            n_f_all,
+            n_m1_known,
+            {"M1 不可判（停牌或无源）": n_f_all - n_m1_known},
+        ),
+        _funnel_item("M 过 2 项以上", n_m1_known, n_m_two, _funnel_reasons_m(rows)),
+        _funnel_item(
+            "P 任一项成立",
+            n_m_two,
+            n_p_any,
+            {"P1/P2/P3 皆不成立": n_m_two - n_p_any},
+        ),
+        _funnel_item(
+            "A 档（M 全过 3 项 + P1 或 P2）",
+            n_p_any,
+            n_tier_a,
+            {
+                "落 B：M 只过 2 项": counts["b_m_two"],
+                "落 B：M 全过 3 项但 P1/P2 皆不成立（仅 P3）": counts["b_no_p_short"],
+            },
+        ),
+    ]
+
+
+def funnel_stages(result: ScreenResult, pool_raw: int) -> list[dict[str, Any]]:
+    """按主口径逐层给出「进 / 出 / 剔除」计数，供 UI 漏斗区块读。
+
+    功能：
+        六层严格串联，每层的 `in` 就是上一层的 `out`（第一层 `in` 为全池）：
+        ① 全池（含 ST 与退市整理）→ 可交易池；② F 四项全过；③ M1 可判；
+        ④ M 过 2 项以上；⑤ P 任一项成立；⑥ A 档（M 全过 3 项 + P1 或 P2）。
+        每层 `dropped = in - out`，因此 `Σdropped = 全池 - A 档`。两条恒等式：
+        `可交易池 = A + B + C + D`（四档只对可交易池分档），
+        `全池 = A + Σdropped`（不可交易的票只出现在第 1 层）。
+
+        只从 `result.rows` 的真实判据字段与 `result.main` 重新计数，**不新增判据、
+        不改 `main`/`east`/`m1_mode`/`pool`/`as_of` 任何取值**——本函数的产物只在
+        `screen_<d>.json` 里新增一个 `funnel` 键。
+
+        `reasons` 的语义分两类，逐层取到的才写，取不到的不写：
+        · 第 2 层（F 四项）按判据各记「未过只数」，四条**可重叠**（一只票可能同时
+          不过 F1 与 F2），所以这四条之和 ≥ `dropped`，不是互斥拆分；
+        · 第 3~6 层的成因为互斥拆分，各条之和恒等于 `dropped`。
+
+    参数：
+        result: `screen()` 的返回值（`rows` 每只票的判据都在）。
+        pool_raw: 当日全池只数（含 ST 与退市整理），由调用方从 `DataPort.pool()`
+            取；`screen()` 内部只留过滤后的可交易池，故这一层必须外部传入。
+
+    返回：
+        六个字典的列表，每项 `{"stage", "in", "out", "dropped", "reasons"}`，
+        顺序即上式 ①~⑥；数值一律 int。
+
+    异常：无（纯函数，不读盘不抛）。
+
+    副作用：无。
+    """
+    return _funnel_body(result, pool_raw)
+
+
 def detail_columns() -> tuple[str, ...]:
     """明细 CSV 的列顺序（22 列）。
 

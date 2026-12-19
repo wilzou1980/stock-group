@@ -1126,6 +1126,113 @@ def _commit_snapshot(totals: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _account_equity(
+    conn: sqlite3.Connection, trader_id: str, trade_date: str
+) -> tuple[int, int, int]:
+    """算一个账户当日的现金、持仓市值与成本价兜底笔数。
+
+    功能：
+        现金取 `account.cash_cents`；持仓市值取 Σ(数量 × 当日 `bar` 收盘价)；
+        当日无收盘价的持仓按 `cost_px_cents` 计价并把笔数单独返回，
+        供调用方记日志与汇总——兜底是「这一天价格缺」的信号，不许静默。
+
+    参数：
+        conn: 已打开的库连接（事务由调用方管）。
+        trader_id: 账户 id（rightlong / leftlong / right）。
+        trade_date: 交易日文本，'YYYY-MM-DD'。
+
+    返回：
+        (cash_cents, market_value_cents, fallback_rows)，金额一律整数分。
+
+    异常：
+        GateFailure: 账户行缺失（三账户恒存在，缺即库不完整）。
+
+    副作用：只读 `account` / `holding` / `bar`，不写。
+    """
+    account_row = conn.execute(
+        "SELECT cash_cents FROM account WHERE id = ?", (trader_id,)
+    ).fetchone()
+    if account_row is None:
+        raise GateFailure(f"资金曲线快照：账户行缺失 {trader_id}")
+    cash_cents = int(account_row["cash_cents"])
+    # 只取还有数量的持仓行：qty=0 的历史行不参与市值，也不参与兜底计数
+    holdings = conn.execute(
+        "SELECT h.qty, h.cost_px_cents, "
+        "(SELECT b.close_cents FROM bar b WHERE b.code = h.code "
+        "AND b.kind = 'daily' AND b.trade_date = ?) AS close_cents "
+        "FROM holding h WHERE h.account_id = ? AND h.qty > 0",
+        (trade_date, trader_id),
+    ).fetchall()
+    market_value_cents = 0
+    fallback_rows = 0
+    for holding_row in holdings:
+        qty = int(holding_row["qty"])
+        close_cents = holding_row["close_cents"]
+        if close_cents is None:
+            # 当日无收盘价（停牌或未落库）：按成本价计市值，笔数单独上报
+            fallback_rows += 1
+            price_cents = int(holding_row["cost_px_cents"])
+        else:
+            price_cents = int(close_cents)
+        market_value_cents += qty * price_cents
+    return cash_cents, market_value_cents, fallback_rows
+
+
+def _write_equity_snapshot(db_path: Path, trade_date: str) -> int:
+    """写当日资金曲线快照：三账户各一行，同一交易日重跑按主键覆盖。
+
+    功能：
+        三账户对账落库完成后拍一张「当日净值照片」：现金取 `account.cash_cents`，
+        持仓市值取 Σ(数量 × 当日 `bar` 收盘价)，总资产 = 现金 + 市值（整数分，
+        精确相等，不引入 float）。当日无收盘价的持仓按成本价 `cost_px_cents`
+        兜底，并把兜底笔数返回给调用方记日志——兜底是「这一天价格缺」的信号，
+        不是正常路径，不许静默。
+
+        一个 `BEGIN IMMEDIATE` 事务写三行；`ON CONFLICT(account_id, trade_date)
+        DO UPDATE` 保证同一交易日跑两次行数不变、数值等于最后一次的结果。
+
+    参数：
+        db_path: 库文件路径。
+        trade_date: 交易日文本，'YYYY-MM-DD'。
+
+    返回：按成本价兜底的持仓笔数（0 表示全部取到当日收盘价）。
+
+    异常：
+        `GateFailure`: 账户行缺失（三账户恒存在，缺即库不完整）。
+        `sqlite3.Error`: 表缺失或写入失败，原样抛出，由调用方转成阶段失败。
+
+    副作用：写 `equity_curve` 三行（或覆盖同键三行）。
+    """
+    conn = db.connect(db_path)
+    fallback_rows = 0
+    try:
+        with db.transaction(conn):
+            for trader_id in TRADER_IDS:
+                cash_cents, market_value_cents, extra_fallback = _account_equity(
+                    conn, trader_id, trade_date
+                )
+                fallback_rows += extra_fallback
+                conn.execute(
+                    "INSERT INTO equity_curve "
+                    "(account_id, trade_date, cash_cents, market_value_cents, "
+                    "total_asset_cents) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(account_id, trade_date) DO UPDATE SET "
+                    "cash_cents = excluded.cash_cents, "
+                    "market_value_cents = excluded.market_value_cents, "
+                    "total_asset_cents = excluded.total_asset_cents",
+                    (
+                        trader_id,
+                        trade_date,
+                        cash_cents,
+                        market_value_cents,
+                        cash_cents + market_value_cents,
+                    ),
+                )
+    finally:
+        conn.close()
+    return fallback_rows
+
+
 def _stage_traders(
     progress: RunProgress,
     outcome: _Outcome,
@@ -1156,7 +1263,8 @@ def _stage_traders(
 
     异常：无（各交易员的异常在 `_do_one_trader` 里转成失败阶段）。
 
-    副作用：写三份 JSON 与进度；`--commit` 时写四表与现金。
+    副作用：写三份 JSON 与进度；`--commit` 时写四表与现金，并写当日
+            `equity_curve` 三行资金曲线快照。
     """
     progress.begin(STAGE_TRADERS, f"三位交易员决策（{' '.join(TRADER_IDS)}）")
     db_path = Path(args.db) if args.db else config.DB_PATH
@@ -1183,6 +1291,26 @@ def _stage_traders(
             outcome.commit = _commit_snapshot(totals)
         if not ok:
             return False
+    if commit_enabled:
+        try:
+            fallback_rows = _write_equity_snapshot(db_path, as_of_text)
+        except (GateFailure, sqlite3.Error) as err:
+            # 快照写不进去就是账本不完整：按阶段失败上报，不许「跳过继续」
+            _mark_failure(
+                progress,
+                outcome,
+                STAGE_TRADERS,
+                "gate_failure",
+                f"资金曲线快照写入失败：{err}",
+                2,
+            )
+            return False
+        if fallback_rows:
+            _log(
+                args,
+                f"[run] {STAGE_TRADERS}  资金曲线：{fallback_rows} 笔持仓无当日收盘价，"
+                "按成本价计市值",
+            )
     message = _traders_message(totals, commit_enabled)
     progress.end(STAGE_TRADERS, "OK", message)
     outcome.messages[STAGE_TRADERS] = message
