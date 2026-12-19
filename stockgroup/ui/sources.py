@@ -709,7 +709,8 @@ def read_trader_plans(as_of: str) -> dict[str, Any]:
     返回：
         {"ok": bool, "traders": [...], "error": str|None}；
         每个 trader 条目含 trader_id/ok/trader/as_of/summary/sell_orders/
-        buy_orders/error；三份全缺时 ok=False。
+        buy_orders/candidates/error；candidates 只裁到 code/name/tier 三列；
+        三份全缺时 ok=False。
     异常：无（文件读取内部消化）。
     副作用：只读三个 JSON 文件，不写盘。
     """
@@ -722,10 +723,17 @@ def read_trader_plans(as_of: str) -> dict[str, Any]:
         )
         if payload is None:
             traders.append({"trader_id": trader_id, "ok": False, "error": error,
-                            "summary": {}, "sell_orders": [], "buy_orders": []})
+                            "summary": {}, "sell_orders": [], "buy_orders": [],
+                            "candidates": []})
             continue
         any_ok = True
         sell_orders, buy_orders = [], []
+        # 候选只保留代码/名称/档位三列，供界面「A 档清单」按 tier 过滤，正文不进页面
+        candidates = [
+            {"code": item.get("code"), "name": item.get("name"), "tier": item.get("tier")}
+            for item in (payload.get("candidates") or [])
+            if isinstance(item, dict)
+        ]
         # 卖出单按 op_type/close_reason 记，买入单按 plan 记，其余方向不收录
         for order in payload.get("orders") or []:
             if str(order.get("side")) == "卖出":
@@ -746,6 +754,7 @@ def read_trader_plans(as_of: str) -> dict[str, Any]:
             "summary": {key: payload.get(key) for key in _TRADER_SUMMARY_KEYS},
             "sell_orders": sell_orders,
             "buy_orders": buy_orders,
+            "candidates": candidates,
             "error": None,
         })
     return {"ok": any_ok, "traders": traders,

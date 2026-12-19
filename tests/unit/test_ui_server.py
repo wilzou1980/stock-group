@@ -549,12 +549,23 @@ def test_pages_carry_no_fabricated_values(running_server: tuple[str, int]) -> No
 
 
 def test_pages_declare_empty_state(running_server: tuple[str, int]) -> None:
-    """当前无真实数据，每页必须有明确空态文案而不是空白。"""
+    """每页都必须把「有数据」或「为什么没有」写清楚，不允许空白页。
+
+    功能：真库已持仓/有成交，异常页的 gates 与 screen 产物仍可能缺；无论哪一侧，
+          页面都要给出明确措辞（空态、未落盘、未生成等），不能留白。
+    参数：
+        running_server: 已起的本地服务 (host, port)。
+    返回：无。
+    异常：不符即 AssertionError。
+    副作用：只发 HTTP GET，不写盘。
+    """
     _host, port = running_server
+    markers = ("暂无", "空态", "未接入", "未落盘", "未生成", "0 行")
     for path in ("/", "/trading", "/issues"):
         _status, _headers, payload = _request(port, "GET", path)
         text = payload.decode("utf-8")
-        assert ("暂无" in text) or ("空态" in text) or ("未接入" in text), f"{path} 缺空态文案"
+        assert any(marker in text for marker in markers), f"{path} 既无真实数据说明也无空态文案"
+        assert "<section" in text and len(text) > 4000, f"{path} 页面结构缺失或过短"
 
 
 def test_nav_marks_current_page(running_server: tuple[str, int]) -> None:

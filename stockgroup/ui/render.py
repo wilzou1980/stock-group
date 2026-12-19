@@ -530,10 +530,10 @@ def _result_blocks(snap: dict[str, Any], trade_empty: bool) -> tuple[str, str]:
     异常：无。
     副作用：无（纯函数）。
     """
-    if not trade_empty:
-        return _render_holdings(snap["row_counts"]["counts"]), _empty(
-            "资金曲线待接入", "已有持仓数据，但净值序列尚未落库。"
-        )
+    ui = _ui_data(snap)
+    holdings_block = _holdings_table(ui)
+    if holdings_block:
+        return holdings_block, _curve_block(ui)
     result_block = _empty_state(
         "数据未接入 · 持仓为空",
         '<span class="num">trade</span> / <span class="num">holding</span> / '
@@ -674,20 +674,496 @@ def _render_progress_detail(prog: dict[str, Any]) -> str:
     return f'<div class="statuslist" role="table" aria-label="复盘流程阶段">{"".join(rows)}</div>'
 
 
-def _render_holdings(counts: dict[str, int]) -> str:
-    """渲染持仓区（仅当确有持仓数据时走到这里）。
+# ============ 真实数据块（server 注入的 ui_data 六读取器结果） ============
 
-    功能：保留渲染入口；当前库四表零行，正常运行期不会执行到本函数。
+
+def _ui_data(snap: dict[str, Any]) -> dict[str, Any]:
+    """取 server 注入的真实数据块。
+
+    功能：六读取器结果放在 snap["ui_data"]；缺省返回空字典，各块据此走空态。
     参数：
-        counts: 各表行数。
+        snap: collect_snapshot()+_attach_ui_data() 的快照字典。
     返回：
-        持仓区块 HTML。
+        ui_data 字典（可能为空字典）。
     异常：无。
     副作用：无（纯函数）。
     """
-    return _empty(
-        f"holding 表 {counts.get('holding', 0)} 行，明细渲染待接入",
-        "持仓明细字段（含费成本、离场线）需要 account/store 侧提供读取接口后再接。",
+    data = snap.get("ui_data")
+    return data if isinstance(data, dict) else {}
+
+
+def _cell_num(cents: int | None, *, sign_color: bool = False) -> str:
+    """把整数分渲染成数字单元格，可按正负着色。
+
+    功能：金额换算走 money()（整数运算）；正走 .up（A 股红涨）、负走 .down（绿跌）。
+    参数：
+        cents: 整数分，None 显示「—」。
+        sign_color: 是否按正负着色。
+    返回：
+        形如 <td class="is-num up">1,234.00</td> 的单元格 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    if cents is None:
+        return '<td class="is-num">—</td>'
+    cls = "is-num"
+    if sign_color and cents > 0:
+        cls += " up"
+    elif sign_color and cents < 0:
+        cls += " down"
+    return f'<td class="{cls}">{money(cents)}</td>'
+
+
+def _data_table(
+    caption: str,
+    head: Sequence[str],
+    rows: Sequence[str],
+    numeric_cols: Sequence[int] = (1,),
+) -> str:
+    """拼一张统一风格的数据表（.tablewrap + table.data）。
+
+    功能：表头按 numeric_cols 指定列右对齐并走等宽数字；行由调用方拼好 <tr>。
+    参数：
+        caption: 表格上方说明文字（会转义）。
+        head: 表头文字列表。
+        rows: 已拼好的 <tr> 字符串列表。
+        numeric_cols: 需要右对齐的数字列下标（0 起）。
+    返回：
+        tablewrap 包好的表格 HTML；rows 为空时返回空串（空态由调用方给）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    if not rows:
+        return ""
+    nums = set(numeric_cols)
+    ths = "".join(
+        f'<th class="is-num">{esc(text)}</th>' if index in nums else f"<th>{esc(text)}</th>"
+        for index, text in enumerate(head)
+    )
+    return (
+        f'<div class="tablewrap"><table class="data"><caption>{esc(caption)}</caption>'
+        f"<thead><tr>{ths}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
+def _symbol_cell(code: Any, name: Any) -> str:
+    """拼「代码 + 名称」的双行单元格。
+
+    功能：代码走等宽字体，名称作为副行；两段都转义，None 显示「—」。
+    参数：
+        code: 证券代码。
+        name: 证券名称。
+    返回：
+        形如 <td class="is-mono">601766<span class="cell-sub">中国中车</span></td>。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return f'<td class="is-mono">{esc(code)}<span class="cell-sub">{esc(name)}</span></td>'
+
+
+def _holdings_table(ui: dict[str, Any]) -> str:
+    """渲染持仓明细表（account/holding/bar 三表联读的真实结果）。
+
+    功能：逐行给出账户、标的、数量、成本价、最新价、市值、浮盈亏、止损价、买入日；
+          浮盈亏按正负着色，金额全部经 money() 由整数分换算。
+    参数：
+        ui: ui_data["holdings"] 的来源字典。
+    返回：
+        表格 HTML；无持仓时返回空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    block = ui.get("holdings") or {}
+    rows = []
+    for row in block.get("rows") or []:
+        rows.append(
+            "<tr>"
+            f'<td class="cell-strong">{esc(row.get("account_name"))}'
+            f'<span class="cell-sub">{esc(row.get("trader"))}</span></td>'
+            + _symbol_cell(row.get("code"), row.get("name"))
+            + f'<td class="is-num">{_thousands(row.get("qty"))}</td>'
+            f'<td class="is-num">{money(row.get("cost_px_cents"))}</td>'
+            f'<td class="is-num">{money(row.get("last_cents"))}</td>'
+            f'<td class="is-num">{money(row.get("market_value_cents"))}</td>'
+            + _cell_num(row.get("profit_cents"), sign_color=True)
+            + f'<td class="is-num">{money(row.get("stop_price_cents"))}</td>'
+            f'<td class="is-mono">{esc(row.get("buy_date"))}</td>'
+            "</tr>"
+        )
+    caption = (
+        f"来源：account/holding/bar 联读 · 价格日 {esc(block.get('price_date'))} · "
+        "浮盈亏＝(最新价−成本价)×数量"
+    )
+    return _data_table(
+        caption,
+        ("账户", "标的", "数量", "成本价", "最新价", "市值", "浮动盈亏", "止损价", "买入日"),
+        rows,
+        numeric_cols=(2, 3, 4, 5, 6, 7),
+    )
+
+
+def _curve_block(ui: dict[str, Any]) -> str:
+    """渲染资金曲线区。
+
+    功能：有净值序列才画点；没有就如实空态，绝不画示意曲线。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        曲线区块 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    equity = ui.get("equity") or {}
+    points = equity.get("points") or []
+    if equity.get("ok") and points:
+        rows = [
+            "<tr>"
+            f'<td class="is-mono">{esc(point.get("date"))}</td>'
+            f'<td class="is-num">{money(point.get("total_asset_cents"))}</td>'
+            f'<td class="is-num">{esc(point.get("nav_pct"))}</td>'
+            "</tr>"
+            for point in points
+        ]
+        return _data_table("来源：equity_curve 表逐日净值 · 分母恒 200,000",
+                           ("日期", "总资产", "净值%"), rows, numeric_cols=(1, 2))
+    reason = equity.get("error") or "净值序列尚未落库"
+    return (
+        '<div class="curve-empty">'
+        '<div class="curve-empty__title">数据未接入 · 曲线为空</div>'
+        '<p class="curve-empty__body">'
+        f"{esc(reason)}。<span class=\"num\">account</span> 表只有期初本金与当前现金，"
+        "没有逐日净值历史；此处空态，不画任何点。"
+        "</p>"
+        "</div>"
+    )
+
+
+def _trades_table(ui: dict[str, Any], caption: str, only_as_of: str | None = None) -> str:
+    """渲染成交流水表（trade 表真实行）。
+
+    功能：逐行给出日期、标的、方向、数量、成交价、净额/成本、费用、操作类型；
+          可按交易日过滤出「当日成交」。
+    参数：
+        ui: ui_data 字典。
+        caption: 表格说明。
+        only_as_of: 只保留该交易日的行；None 表示全部。
+    返回：
+        表格 HTML；无匹配行时返回空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    rows = []
+    for row in (ui.get("trades") or {}).get("rows") or []:
+        if only_as_of is not None and str(row.get("trade_date")) != only_as_of:
+            continue
+        net = row.get("net_proceeds_cents")
+        if net is None:
+            net = row.get("cost_total_cents")
+        fee = (row.get("fee_cents") or 0) + (row.get("tax_cents") or 0)
+        kind = str(row.get("op_type") or "")
+        extra = str(row.get("close_reason") or "")
+        rows.append(
+            "<tr>"
+            f'<td class="is-mono">{esc(row.get("trade_date"))}</td>'
+            + _symbol_cell(row.get("code"), row.get("name"))
+            + f'<td>{esc(row.get("side"))}</td>'
+            f'<td class="is-num">{_thousands(row.get("qty"))}</td>'
+            f'<td class="is-num">{money(row.get("price_raw_cents"))}</td>'
+            f'<td class="is-num">{money(net)}</td>'
+            f'<td class="is-num">{money(fee)}</td>'
+            f'<td>{esc(kind)}<span class="cell-sub">{esc(extra)}</span></td>'
+            "</tr>"
+        )
+    return _data_table(
+        caption,
+        ("日期", "标的", "方向", "数量", "成交价", "净额/成本", "费用", "操作类型"),
+        rows,
+        numeric_cols=(3, 4, 5, 6),
+    )
+
+
+def _pct(value: float | None) -> str:
+    """把百分比数值渲染成两位小数字符串。
+
+    功能：只做显示格式化；None 显示「—」。收益率不是金额，不涉及分/元换算。
+    参数：
+        value: 百分数，如 0.52 表示 0.52%。
+    返回：
+        形如 "0.52%" 的字符串；None 返回「—」。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    if value is None:
+        return "—"
+    return f"{float(value):.2f}%"
+
+
+def _plans_conclusion(ui: dict[str, Any]) -> str:
+    """渲染 01 当日结论：三位交易员的总资产/当日盈亏/累计/现金/候选数。
+
+    功能：逐账户取 trader 产物摘要，盈亏按正负着色；缺某份只少一行，不影响其余。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML；三份都读不到时返回空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    rows = []
+    for trader in (ui.get("plans") or {}).get("traders") or []:
+        if not trader.get("ok"):
+            continue
+        summary = trader.get("summary") or {}
+        rows.append(
+            "<tr>"
+            f'<td class="cell-strong">{esc(trader.get("trader"))}'
+            f'<span class="cell-sub">{esc(trader.get("trader_id"))}</span></td>'
+            f'<td class="is-num">{money(summary.get("total_asset_cents"))}</td>'
+            + _cell_num(summary.get("profit_day_cents"), sign_color=True)
+            + f'<td class="is-num">{_pct(summary.get("profit_day_pct"))}</td>'
+            + _cell_num(summary.get("profit_cum_cents"), sign_color=True)
+            + f'<td class="is-num">{money(summary.get("cash_cents"))}</td>'
+            f'<td class="is-num">{money(summary.get("market_value_cents"))}</td>'
+            f'<td class="is-num">{_thousands(summary.get("candidate_count"))}</td>'
+            "</tr>"
+        )
+    return _data_table(
+        f"来源：trader_&lt;id&gt;_&lt;日期&gt;.json · 三账户合计 · 数据日 {esc(_plans_as_of(ui))}",
+        ("交易员", "总资产", "当日盈亏", "当日%", "累计盈亏", "现金", "持仓市值", "候选数"),
+        rows,
+        numeric_cols=(1, 2, 3, 4, 5, 6, 7),
+    )
+
+
+def _plans_as_of(ui: dict[str, Any]) -> str:
+    """取交易员产物里的 as_of（用于表格说明）。
+
+    功能：三份中第一个非空的 as_of；都没有时返回「—」。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        形如 "2026-12-11" 的日期串或「—」。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    for trader in (ui.get("plans") or {}).get("traders") or []:
+        if trader.get("as_of"):
+            return str(trader["as_of"])
+    return "—"
+
+
+def _order_row(
+    trader: dict[str, Any], order: dict[str, Any], side: str, kind: Any
+) -> str:
+    """拼一条挂单表格行。
+
+    功能：统一的卖出/买入行结构；价格与数量按数字列渲染，说明列给出 reason。
+    参数：
+        trader: 该笔所属的交易员条目。
+        order: 单条挂单字典。
+        side: "卖出" 或 "买入"。
+        kind: 卖出取 op_type/close_reason，买入取 plan。
+    返回：
+        <tr> 字符串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    name = trader.get("trader") or trader.get("trader_id")
+    return (
+        "<tr>"
+        f'<td class="cell-strong">{esc(name)}</td>'
+        f'<td>{esc(side)}</td>'
+        + _symbol_cell(order.get("code"), order.get("name"))
+        + f'<td>{esc(kind)}</td>'
+        f'<td class="is-num">{_thousands(order.get("qty"))}</td>'
+        f'<td class="is-num">{money(order.get("price_cents"))}</td>'
+        f'<td class="is-mono">{esc(order.get("exec_date"))}</td>'
+        f'<td>{esc(order.get("reason"))}</td>'
+        "</tr>"
+    )
+
+
+def _plans_orders(ui: dict[str, Any]) -> str:
+    """渲染 04 次日挂单计划：三份 trader 产物的 orders。
+
+    功能：卖出单标 op_type 与 close_reason，买入单标 plan；deferred 单标注「顺延」。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML；三份都无挂单时返回空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    rows = []
+    for trader in (ui.get("plans") or {}).get("traders") or []:
+        for order in trader.get("sell_orders") or []:
+            kind = str(order.get("op_type") or "")
+            reason = str(order.get("close_reason") or order.get("reason") or "")
+            rows.append(_order_row(trader, order, "卖出", f"{kind} {reason}".strip()))
+        for order in trader.get("buy_orders") or []:
+            plan = str(order.get("plan") or "")
+            if order.get("deferred"):
+                plan = f"{plan} · 顺延".strip()
+            rows.append(_order_row(trader, order, "买入", plan))
+    return _data_table(
+        "来源：三份 trader 产物的 orders · 卖单标 op_type/close_reason，买单标 plan",
+        ("交易员", "方向", "标的", "类型/计划", "数量", "价格", "执行日", "说明"),
+        rows,
+        numeric_cols=(4, 5),
+    )
+
+
+def _screen_row(label: str, counts: dict[str, Any]) -> str:
+    """拼一行选股分档计数。
+
+    功能：A/B/C/D/合计 五列；缺值显示「—」，不做 0 填充。
+    参数：
+        label: 口径名（main / east）。
+        counts: 该口径的分档字典。
+    返回：
+        <tr> 字符串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    cells = "".join(
+        f'<td class="is-num">{_thousands(counts.get(key))}</td>'
+        for key in ("A", "B", "C", "D", "sum")
+    )
+    return f'<tr><td class="cell-strong">{esc(label)}</td>{cells}</tr>'
+
+
+def _screen_counts(ui: dict[str, Any]) -> str:
+    """渲染 05 选股结果：main/east 两口径分档 + 池规模。
+
+    功能：数字全部来自 screen 产物；两口径并列但不相加（口径不同不可拼接）。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML；读不到 screen 产物时返回空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    screen = ui.get("screen") or {}
+    if not screen.get("ok"):
+        return ""
+    rows = [_screen_row("main（主口径）", screen.get("main") or {})]
+    if screen.get("east"):
+        rows.append(_screen_row("east（东财口径）", screen.get("east") or {}))
+    caption = (
+        f"来源：screen_{esc(screen.get('as_of'))}.json · 可交易池 "
+        f"{_thousands(screen.get('pool'))} 只 · 两口径不可相加"
+    )
+    return _data_table(caption, ("口径", "A", "B", "C", "D", "合计"), rows,
+                       numeric_cols=(1, 2, 3, 4, 5))
+
+
+def _screen_candidates(ui: dict[str, Any]) -> str:
+    """渲染 07 A 档清单：三位交易员候选里 tier=A 的标的。
+
+    功能：逐交易员列出候选总数，再列 tier=A 的代码/名称；无 A 档时如实写无。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML 或空态 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    rows = []
+    counts = []
+    for trader in (ui.get("plans") or {}).get("traders") or []:
+        candidates = trader.get("candidates") or []
+        name = trader.get("trader") or trader.get("trader_id")
+        counts.append(f"{name} {len(candidates)} 只")
+        for item in candidates:
+            if str(item.get("tier")) != "A":
+                continue
+            rows.append(
+                "<tr>"
+                f'<td class="cell-strong">{esc(name)}</td>'
+                + _symbol_cell(item.get("code"), item.get("name"))
+                + '<td><span class="badge badge--a">A 档</span></td>'
+                "</tr>"
+            )
+    if not rows:
+        return _empty_state(
+            "产物中没有 tier=A 的候选",
+            "候选来自三份 trader 产物：" + "；".join(esc(text) for text in counts)
+            + "。这些候选的 tier 字段为空或非 A，按原样不升级为 A 档清单。",
+            "trader 产物 candidates 中 tier='A' → 0 行",
+        )
+    return _data_table(
+        "来源：trader 产物 candidates · 仅列 tier=A · 其余候选：" + "；".join(counts),
+        ("交易员", "标的", "档位"),
+        rows,
+        numeric_cols=(),
+    )
+
+
+def _ban_block(ui: dict[str, Any]) -> str:
+    """渲染 10 禁买期：以最近 5 个交易日的成交记录为窗口，找 op_type='止损' 的离场。
+
+    功能：窗口取自 trade 表自身出现的日期（不引入外部交易日历），命中即为生效中禁买。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML；无命中时返回空串（调用方给空态）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    trades = (ui.get("trades") or {}).get("rows") or []
+    dates = sorted({str(row.get("trade_date")) for row in trades if row.get("trade_date")})
+    window = dates[-5:]
+    rows = []
+    for row in trades:
+        if str(row.get("op_type")) != "止损":
+            continue
+        trade_date = str(row.get("trade_date"))
+        if trade_date not in window:
+            continue
+        rows.append(
+            "<tr>"
+            + _symbol_cell(row.get("code"), row.get("name"))
+            + f'<td class="is-mono">{esc(trade_date)}</td>'
+            f'<td>{esc(row.get("close_reason"))}</td>'
+            "</tr>"
+        )
+    return _data_table(
+        "来源：trade 表 op_type='止损' · 窗口＝最近 5 个交易日（取库内实际成交日）",
+        ("标的", "离场日", "离场原因"),
+        rows,
+        numeric_cols=(),
+    )
+
+
+def _holdings_exit_block(ui: dict[str, Any]) -> str:
+    """渲染 09 当前持仓 · 离场线：止损价与颈线。
+
+    功能：止损取 holding.stop_price_cents，颈线取 holding.neckline_cents；
+          两者都缺时显示「—」，不推算替代值。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML；无持仓时返回空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    rows = []
+    for row in (ui.get("holdings") or {}).get("rows") or []:
+        rows.append(
+            "<tr>"
+            + _symbol_cell(row.get("code"), row.get("name"))
+            + f'<td class="cell-strong">{esc(row.get("account_name"))}</td>'
+            f'<td class="is-num">{money(row.get("stop_price_cents"))}</td>'
+            f'<td class="is-num">{money(row.get("neckline_cents"))}</td>'
+            f'<td class="is-num">{money(row.get("last_cents"))}</td>'
+            f'<td class="is-mono">{esc(row.get("buy_date"))}</td>'
+            "</tr>"
+        )
+    return _data_table(
+        "来源：holding 表 · 止损价与颈线原样引用，不推算",
+        ("标的", "账户", "止损价", "颈线", "最新价", "买入日"),
+        rows,
+        numeric_cols=(2, 3, 4),
     )
 
 
@@ -695,88 +1171,100 @@ def _render_holdings(counts: dict[str, int]) -> str:
 
 
 def _trading_sections_open(
-    counts: dict[str, int],
+    ui: dict[str, Any],
+    as_of: str,
     accounts_block: str,
     accounts_note: str,
-    blank_sql: str,
 ) -> list[str]:
     """拼交易情况页 01–04（结论 / 账户 / 当日操作 / 挂单） 区块。
 
     功能：按原型信息架构逐区块给出「有真实来源就填、没有就空态并写明为什么空」。
           分段只为单函数不超 60 行（代码规范 D-05 硬约束），顺序与文案须与拆分前逐字一致。
     参数：
-        counts: 四张交易表的行数。
+        ui: server 注入的真实数据块。
+        as_of: 数据日（用于筛「当日成交」）。
         accounts_block: 02 分账户区块 HTML。
         accounts_note: 02 区块副标题。
-        blank_sql: 四表行数的一句话（空态脚注）。
     返回：本段的区块 HTML 列表。
     异常：无。
     副作用：无（纯函数）。
     """
     return [
-f'<section class="section" aria-labelledby="s1">{_section_head("01", "当日结论", "需要 report / trade 落库后才有来源")}'
-        + _empty(
-            "当日结论暂无来源",
-            "<span class=\"num\">report</span> 模块已实现（<span class=\"num\">python -m stockgroup "
-            "report &lt;当日&gt;</span> 可跑），但本日结论需要 <span class=\"num\">trade</span> "
-            f"成交记录落库才有来源；<span class=\"num\">trade</span> 表当前 "
-            f"{counts.get('trade', 0)} 行。不展示任何示例金额。",
+        f'<section class="section" aria-labelledby="s1">{_section_head("01", "当日结论", "来源：三份 trader 产物摘要")}'
+        + (
+            _plans_conclusion(ui)
+            or _empty(
+                "交易员计划产物未落盘",
+                "三份 <span class=\"num\">trader_&lt;id&gt;_&lt;日期&gt;.json</span> 都没读到，"
+                "故无当日结论。不展示任何示例金额。",
+            )
         )
         + "</section>",
         f'<section class="section" aria-labelledby="s2">{_section_head("02", "分账户明细", accounts_note)}{accounts_block}</section>',
         f'<section class="section" aria-labelledby="s3">{_section_head("03", "当日操作", "成交判定：买当日最低≤挂单价 / 卖当日最高≥挂单价")}'
-        + _empty("当日无成交记录", f"<span class=\"num\">trade</span> 表当前 {counts.get('trade', 0)} 行。")
+        + (
+            _trades_table(ui, f"来源：trade 表 · 本交易日 {as_of}", only_as_of=as_of)
+            or _empty(
+                "当日无成交记录",
+                f"<span class=\"num\">trade</span> 表本交易日（{esc(as_of)}）0 行。",
+            )
+        )
         + "</section>",
         f'<section class="section" aria-labelledby="s4">{_section_head("04", "次日挂单计划", "挂单由交易员上报，Chief 事后核对")}'
-        + _empty_state(
-            "挂单计划暂无来源",
-            "挂单需要交易员决策结果落库；<span class=\"num\">trade</span> 零行，"
-            "<span class=\"num\">stockgroup.traders</span> 决策产物也未落库。",
-            "trade WHERE op_type 为挂单 → 0 行",
+        + (
+            _plans_orders(ui)
+            or _empty(
+                "三份产物当日均无挂单",
+                "三份 trader 产物的 <span class=\"num\">orders</span> 都是空数组，"
+                "即当日三位交易员没有新增卖出/买入挂单。",
+            )
         )
         + "</section>",
 ]
 
 
 def _trading_sections_screen(
-    counts: dict[str, int],
-    blank_sql: str,
+    ui: dict[str, Any],
 ) -> list[str]:
     """拼交易情况页 05–08（选股结果 / 漏斗 / A 档 / 观察名单） 区块。
 
     功能：按原型信息架构逐区块给出「有真实来源就填、没有就空态并写明为什么空」。
           分段只为单函数不超 60 行（代码规范 D-05 硬约束），顺序与文案须与拆分前逐字一致。
     参数：
-        counts: 四张交易表的行数。
-        blank_sql: 四表行数的一句话（空态脚注）。
+        ui: server 注入的真实数据块。
     返回：本段的区块 HTML 列表。
     异常：无。
     副作用：无（纯函数）。
     """
     return [
         f'<section class="section" aria-labelledby="s5">{_section_head("05", "选股结果 · 口径选择", "切换会改变下方全部数字")}'
-        + _empty_state(
-            "选股结果本页尚未接入",
-            "<span class=\"num\">stockgroup.screener.tier</span> 已实现（<span class=\"num\">python -m "
-            "stockgroup screen &lt;当日&gt;</span> 可跑，产出 <span class=\"num\">screen_&lt;日期&gt;.json</span>），"
-            "但本页读数据层还没接这张产物，故三档数字不外显。不拿旧日期数字顶替。",
-            "数据日 screen_<YYYYMMDD>.json → 存在但本页未读",
+        + (
+            _screen_counts(ui)
+            or _empty_state(
+                "当日 screen 产物未落盘",
+                "<span class=\"num\">screen_&lt;日期&gt;.json</span> 读不到，故不显示分档数字。"
+                "不拿旧日期数字顶替。",
+                "数据日 screen_<YYYYMMDD>.json → 未生成",
+            )
         )
         + "</section>",
         f'<section class="section" aria-labelledby="s6">{_section_head("06", "筛选取舍漏斗", "每一层剔除数量必须闭合到 A+B+C+D")}'
-        + _empty(
-            "漏斗本页尚未接入",
-            "同 05：分档已实现，漏斗数字在 screen 产物里，本页读数据层未接，故不显示各层剔除数量。",
+        + _empty_state(
+            "screen 产物不含逐层剔除明细",
+            "本日 <span class=\"num\">screen_&lt;日期&gt;.json</span> 的键只有 "
+            "<span class=\"num\">as_of / main / east / m1_mode / pool / board_other / detail_csv</span>，"
+            "没有逐层剔除数量，故不显示漏斗；要出漏斗须先让 screen 落盘分层明细。",
+            "screen_<YYYYMMDD>.json → 无 funnel 键",
         )
         + "</section>",
         f'<section class="section" aria-labelledby="s7">{_section_head("07", "A 档清单（可买）", "按资金流强度降序")}'
-        + _empty("A 档清单本页尚未接入", "分档已实现，明细未接入本页，故不列标的。")
+        + _screen_candidates(ui)
         + "</section>",
     ]
 
 
 def _trading_sections_book(
-    counts: dict[str, int],
+    ui: dict[str, Any],
     blank_sql: str,
 ) -> list[str]:
     """拼交易情况页 08–13（观察名单 / 持仓离场线 / 禁买期 / 流水 / 分批 / 空态说明） 区块。
@@ -784,7 +1272,7 @@ def _trading_sections_book(
     功能：按原型信息架构逐区块给出「有真实来源就填、没有就空态并写明为什么空」。
           分段只为单函数不超 60 行（代码规范 D-05 硬约束），顺序与文案须与拆分前逐字一致。
     参数：
-        counts: 四张交易表的行数。
+        ui: server 注入的真实数据块。
         blank_sql: 四表行数的一句话（空态脚注）。
     返回：本段的区块 HTML 列表。
     异常：无。
@@ -799,21 +1287,34 @@ def _trading_sections_book(
         )
         + "</section>",
         f'<section class="section" aria-labelledby="s9">{_section_head("09", "当前持仓 · 离场线分组", "左长可计划内分批")}'
-        + _empty_state(
-            "暂无持仓",
-            "止损价、乙 5% 线、颈线、吊灯线都需要 <span class=\"num\">holding</span> / "
-            "<span class=\"num\">ratchet</span> / <span class=\"num\">stopcount</span> 有数据才能计算。",
-            blank_sql,
+        + (
+            _holdings_exit_block(ui)
+            or _empty_state(
+                "当前无持仓",
+                "止损价、颈线直接取 holding 表；该表 0 行时无可列标的。"
+                "ratchet / stopcount 参与吊灯线与止损计数，不在此推算。",
+                blank_sql,
+            )
         )
         + "</section>",
         f'<section class="section" aria-labelledby="s10">{_section_head("10", "禁买期（丙）", "四类离场全记 op_type=\'止损\'，全进 5 交易日禁买期")}'
-        + _empty("禁买期暂无来源", "禁买期由成交记录推导，trade 表零行，无生效中的禁买标的。")
+        + (
+            _ban_block(ui)
+            or _empty(
+                "当前无生效中的禁买标的",
+                "以最近 5 个交易日成交记录为窗口，<span class=\"num\">trade</span> 表里"
+                "没有 <span class=\"num\">op_type='止损'</span> 的离场记录。",
+            )
+        )
         + "</section>",
         f'<section class="section" aria-labelledby="s11">{_section_head("11", "交易流水 · 清仓原因", "op_type 三值 ≠ 离场原因")}'
-        + _empty_state(
-            "暂无成交流水",
-            "<span class=\"num\">trade</span> 表当前零行，没有可列出的买卖记录。",
-            "trade → 0 行",
+        + (
+            _trades_table(ui, "来源：trade 表全部行 · 按交易日倒序")
+            or _empty_state(
+                "暂无成交流水",
+                "<span class=\"num\">trade</span> 表当前零行，没有可列出的买卖记录。",
+                "trade → 0 行",
+            )
         )
         + "</section>",
     ]
@@ -918,14 +1419,17 @@ def _page_trading(snap: dict[str, Any]) -> str:
     副作用：无（纯函数）。
     """
     counts = snap["row_counts"]["counts"] if snap["row_counts"]["ok"] else {}
+    ui = _ui_data(snap)
     accounts_block, accounts_note = _trading_accounts(snap)
     blank_sql = (
         f"trade {counts.get('trade', 0)} 行 / holding {counts.get('holding', 0)} 行 / "
         f"ratchet {counts.get('ratchet', 0)} 行 / stopcount {counts.get('stopcount', 0)} 行"
     )
-    sections = _trading_sections_open(counts, accounts_block, accounts_note, blank_sql)
-    sections += _trading_sections_screen(counts, blank_sql)
-    sections += _trading_sections_book(counts, blank_sql)
+    sections = _trading_sections_open(
+        ui, str(snap["as_of"]), accounts_block, accounts_note
+    )
+    sections += _trading_sections_screen(ui)
+    sections += _trading_sections_book(ui, blank_sql)
     sections += _trading_sections_notes(blank_sql)
 
     body = (
@@ -1034,11 +1538,93 @@ def _gaps_block(snap: dict[str, Any]) -> tuple[str, str]:
     return block, f"gaps_*.json 共 {len(dates)} 份"
 
 
+def _gates_block(ui: dict[str, Any]) -> str:
+    """渲染 02 数据层八项断言：gates_<日期>.json 的逐项状态。
+
+    功能：status 三值着色——PASS 绿、FAIL 红、DEFERRED 灰并标「未复核」
+          （DEFERRED 表示该阶段没跑到，不等于失败）；blocks_downstream 显眼展示。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML；当日无产物时返回带原因的占位 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    gates = ui.get("gates") or {}
+    mapping = {
+        "PASS": ("full", "通过"),
+        "FAIL": ("fail", "失败"),
+        "DEFERRED": ("none", "未复核"),
+    }
+    rows = []
+    for item in gates.get("items") or []:
+        kind, text = mapping.get(str(item.get("status")), ("none", str(item.get("status"))))
+        downstream = "是" if item.get("blocks_downstream") else "否"
+        rows.append(
+            "<tr>"
+            f'<td class="cell-strong">{esc(item.get("label"))}'
+            f'<span class="cell-sub">{esc(item.get("key"))} · {esc(item.get("stage"))}</span></td>'
+            f'<td>{_badge(kind, text)}</td>'
+            f'<td class="is-num">{downstream}</td>'
+            f'<td>{esc(item.get("message"))}</td>'
+            "</tr>"
+        )
+    if not rows:
+        return _empty_state(
+            "当日门禁明细未落盘",
+            esc(gates.get("error") or "当日没有 gates 产物"),
+            "gates_<YYYYMMDD>.json → 未生成",
+        )
+    caption = (
+        f"来源：gates_{esc(gates.get('as_of'))}.json · 生于 {esc(gates.get('generated_at'))} · "
+        "DEFERRED＝该阶段未跑到，不代表失败"
+    )
+    return _data_table(caption, ("项", "状态", "阻断下游", "说明"), rows, numeric_cols=(2,))
+
+
+def _mode_block(ui: dict[str, Any]) -> str:
+    """渲染 03 m1_mode 三段划分：full / lite / none 与两个 none 成因。
+
+    功能：数字原样取自 screen 产物，不跨段相加；读不到产物时返回空串。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML 或空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    screen = ui.get("screen") or {}
+    mode = screen.get("m1_mode") or {}
+    if not screen.get("ok") or not mode:
+        return ""
+    labels = (
+        ("full", "两源齐备（full）"),
+        ("lite", "单源降级（lite）"),
+        ("none", "无信号（none）"),
+        ("none_no_source", "无数据源"),
+        ("none_suspended", "停牌"),
+    )
+    rows = [
+        "<tr>"
+        f'<td class="cell-strong">{esc(text)}</td>'
+        f'<td class="is-num">{_thousands(mode.get(key))}</td>'
+        "</tr>"
+        for key, text in labels
+    ]
+    return _data_table(
+        f"来源：screen_{esc(screen.get('as_of'))}.json · m1_mode · 跨段数字不可拼接比较",
+        ("段", "只数"),
+        rows,
+        numeric_cols=(1,),
+    )
+
+
 def _issues_status_blocks(snap: dict[str, Any]) -> tuple[str, str, str]:
     """渲染 01 阻断项 / 02 八项断言 / 03 m1_mode 三段。
 
     功能：01 只报真实的运行期阻断，没有就明说没有；
-          02、03 已实现于后端但本页读数据层未接，故如实写「尚未接入」，不预填空表。
+          02 读 gates 产物逐项着色（PASS/FAIL/DEFERRED 三值）；
+          03 读 screen 产物的 m1_mode 三段只数；两者缺产物时如实写缺什么，不预填空表。
     参数：
         snap: collect_snapshot() 的快照字典。
     返回：
@@ -1059,19 +1645,17 @@ def _issues_status_blocks(snap: dict[str, Any]) -> tuple[str, str, str]:
             f"<span>{esc('；'.join(blockers))}</span></div>"
         )
 
-    assert_block = _empty_state(
-        "八项断言本页尚未接入",
-        '<span class="num">stockgroup.data.check</span> 已实现（<span class="num">python -m '
-        'stockgroup check &lt;当日&gt;</span> 可跑，输出 <span class="num">SUMMARY … FAIL=0</span> 单行摘要），'
-        "但本页读数据层未解析该输出，故不在此复述断言结论。不预填空表。",
-        "check <当日> → 已实现，本页未读",
-    )
-    mode_block = _empty_state(
-        "m1_mode 三段本页尚未接入",
-        '三段划分由分档写出，<span class="num">screen</span> 产物里已有 '
-        '<span class="num">m1_mode</span>；本页读数据层未接该字段，故不列三档只数。'
-        "注意契约要求：跨段数字不可拼接比较。",
-        "screen_<YYYYMMDD>.json → m1_mode 存在但本页未读",
+    ui = _ui_data(snap)
+    assert_block = _gates_block(ui)
+    mode_block = (
+        _mode_block(ui)
+        or _empty_state(
+            "当日 screen 产物未落盘",
+            "三段划分写在 <span class=\"num\">screen_&lt;日期&gt;.json</span> 的 "
+            "<span class=\"num\">m1_mode</span> 里；该文件当日读不到，故不列只数。"
+            "跨段数字不可拼接比较。",
+            "screen_<YYYYMMDD>.json → 未生成",
+        )
     )
     return block_block, assert_block, mode_block
 

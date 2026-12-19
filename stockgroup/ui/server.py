@@ -37,7 +37,16 @@ from urllib.parse import unquote, urlsplit
 from stockgroup import config
 from stockgroup.ui import DEFAULT_HOST, DEFAULT_PORT
 from stockgroup.ui.render import render_page, render_run_status
-from stockgroup.ui.sources import collect_snapshot, today_dashed
+from stockgroup.ui.sources import (
+    collect_snapshot,
+    read_equity_series,
+    read_gates,
+    read_holdings_detail,
+    read_screen,
+    read_trader_plans,
+    read_trades,
+    today_dashed,
+)
 
 # ---------- 静态白名单：只有这里列出的路径可被取到，其余一律 404 ----------
 
@@ -116,6 +125,30 @@ def _run_argv(as_of: str) -> list[str]:
     副作用：无（纯函数）。
     """
     return [sys.executable, "-m", "stockgroup", "run", as_of]
+
+
+def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
+    """把六个只读读取器的结果挂到快照上，供渲染层取真实数据。
+
+    功能：每次页面请求只读一次库与产物，结果放进 snap["ui_data"]；
+          读取器内部已消化异常（各自带 ok/error），此处不抛。
+    参数：
+        snap: collect_snapshot() 的快照字典（含 as_of）。
+    返回：
+        同一个快照字典（已补 ui_data 键）。
+    异常：无；读取器内部异常已转成各自的 ok=False/error。
+    副作用：只读 SQLite 与 data/outputs 下的 JSON，不写盘。
+    """
+    as_of = str(snap.get("as_of") or "")
+    snap["ui_data"] = {
+        "holdings": read_holdings_detail(),
+        "trades": read_trades(as_of),
+        "screen": read_screen(as_of),
+        "plans": read_trader_plans(as_of),
+        "gates": read_gates(as_of),
+        "equity": read_equity_series(),
+    }
+    return snap
 
 
 def _display_path(path: Path) -> str:
@@ -448,7 +481,7 @@ class _BoardHandler(BaseHTTPRequestHandler):
 
             # 3) 页面路由
             if path in PAGE_ROUTES:
-                snap = collect_snapshot()
+                snap = _attach_ui_data(collect_snapshot())
                 self._send_text(HTTPStatus.OK, render_page(snap, path))
                 return
 
