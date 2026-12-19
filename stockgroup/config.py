@@ -194,6 +194,23 @@ RIGHTLONG_BDAY_FLOOR: int = 20
 # 右长 R_S：追高阈值，above5 > 5.0 标「追高」
 RIGHTLONG_CHASE_ABOVE_MA5: Decimal = Decimal("5.0")
 
+# ===== W269 右长五关 + 同板块（契约 rightlong-fivegates-contracts.md §五）=====
+
+# 右长五关②：距 52 周高点上限（百分点），dist > -2.0 即剔除；已创 52 周新高豁免
+RIGHTLONG_NEAR_HIGH_PTS: Decimal = Decimal("-2.0")
+
+# 右长五关③：突破日量能下限（量比 < 1.3 剔除）
+RIGHTLONG_MIN_VOLUME_RATIO: Decimal = Decimal("1.3")
+
+# 右长五关④：距突破价上限（百分点），above5 > 5.0 剔除（这不是 MA5 口径）
+RIGHTLONG_MAX_ABOVE_BREAKOUT: Decimal = Decimal("5.0")
+
+# 右长五关⑤：测度比下限，room/risk < 1.5 剔除；已创 52 周新高豁免
+RIGHTLONG_MIN_MEASURE: Decimal = Decimal("1.5")
+
+# 同板块上限：同一 industry 的持仓 + 已挂买单合计不超过 2 只
+RIGHTLONG_SECTOR_MAX_PER_INDUSTRY: int = 2
+
 # 左长 L_S：估值分位上限 15%（PE/PB/PS 三套 5 年分位取最小）
 LEFTLONG_PCT_LIMIT: Decimal = Decimal(15)
 

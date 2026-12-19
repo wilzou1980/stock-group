@@ -681,12 +681,20 @@ def real_scans() -> tuple[list[str], list[str]]:
     return right_codes, left_codes
 
 
-def test_real_1211_rightlong_matches_review(real_scans: tuple[list[str], list[str]]) -> None:
-    """右长 12-11 真实库候选 30 只，首 5 按量比降序、两处 PE 剔除生效。
+def test_real_1211_rightlong_five_gates_leave_nothing(
+    real_scans: tuple[list[str], list[str]],
+) -> None:
+    """右长 12-11 真实库经 W269 五关后候选 0 只（进入名单 30 只全被剔除）。
 
-    功能：对照 12-11 复盘 md 与 `data/tmp/w262/probe_out.txt`：
-        候选数 30，首 5 为 603883/603939/603658/603355/002946；
-        含 002946/601766/603883；不含 PE 缺失的 000521/001201。
+    功能：
+        W269 之前本用例断言「候选 30 只、首 5 顺序、两处 PE 剔除」，那是**五关之前**
+        的中间产物。契约 `rightlong-fivegates-contracts.md` §1.4 已写死：12-11 进入
+        名单 30 只，卡点分布 ② 21 / ③ 17 / ④ 12 / ⑤ 27（① 0），**通过 0**。
+        故本用例改为钉住最终行为：扫描结果为空列表。30 只的逐只卡点由契约 §1.4 的
+        表格与只读探针 `data/tmp/w269/probe_five_gates.py` 负责，不在用例里重复实现
+        五关算法（否则等于用实现验证实现）。
+        PE 两处剔除（000521/001201）属 30 只名单之前的更早一道门，改由契约 §9 的
+        验证记录与 `data/tmp/w262/probe_out.txt` 佐证。
     参数：
         real_scans: (右长代码列表, 左长代码列表)。
     返回：无。
@@ -694,12 +702,9 @@ def test_real_1211_rightlong_matches_review(real_scans: tuple[list[str], list[st
     副作用：无。
     """
     right_codes, _ = real_scans
-    assert len(right_codes) == 30
-    assert right_codes[:5] == ["603883", "603939", "603658", "603355", "002946"]
-    for code in ("002946", "601766", "603883"):
-        assert code in right_codes
-    assert "000521" not in right_codes
-    assert "001201" not in right_codes
+    assert right_codes == [], (
+        f"12-11 右长五关应全部剔除（契约 §1.4 通过 0），实际候选={right_codes}"
+    )
 
 
 def test_real_1211_leftlong_matches_review(real_scans: tuple[list[str], list[str]]) -> None:

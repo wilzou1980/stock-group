@@ -17,9 +17,19 @@
 
 异常：无（`trader.buy` 返回 None 不算错；行情缺价跳过不编价）。
 
-副作用：只读数据库与行情端口（`plan_buy` 加仓路径会读估值/指标/行情）。
+W269 起本入口还担两段守卫（`rightlong-fivegates-contracts.md` §二、§三）：
 
-依据：`specs/001-stockgroup-pipeline/contracts/daily-write-gaps-contracts.md` §一（1.2~1.4）。
+    ① **禁买期**：逐候选在取到参考价之后、`trader.buy(...)` 之前调
+       `trader.check_ban_period(code, as_of)`，命中即该候选不挂单，且不占同板块额度。
+       `right` / `rightlong` / `leftlong` 三账户统一判；不捕获 `AttributeError`
+       （`trader.conn` 未挂载时按契约抛错，不许静默放行）。
+    ② **同板块 ≤2（仅 rightlong）**：占用量 = 在手持仓中同 `industry` 只数 + 本批已挂出
+       买入挂单中同 `industry` 只数，达到 `config.RIGHTLONG_SECTOR_MAX_PER_INDUSTRY` 即不挂；
+       按 `candidates` 给定顺序先到先得，只有真正挂出后才占额度。行业取自当日份 f10
+       （`port.industry`），当日缺份 / 持仓行业不可判 → 本批全部不挂（fail-closed）。
+
+依据：`specs/001-stockgroup-pipeline/contracts/daily-write-gaps-contracts.md` §一（1.2~1.4）、
+`specs/001-stockgroup-pipeline/contracts/rightlong-fivegates-contracts.md` §二/§三（W269）。
 """
 
 from __future__ import annotations
@@ -90,6 +100,9 @@ def build_buy_orders(
            其余账户为参考价（B 类触及成交）；`exec_date = next_date_text`
            （次日未入库时为 `""`，不编日期）；`qty = plan["qty"]`；
            `plan` 原样放入（不重算任何字段）。
+        ④ 禁买期命中 → 不挂单（W269 §三，三账户统一）。
+        ⑤ `rightlong` 同板块占用量已达 2 → 不挂单（W269 §二，先到先得；
+           持仓行业不可判则本批直接返回空列表）。
         现金/总资产在每张挂单之间**不递减**（挂单是计划，成交由 `settle-orders`
         判定）。
 
@@ -110,7 +123,8 @@ def build_buy_orders(
 
     异常：无（`trader.buy` 的失败路径均转成 None 返回）。
 
-    副作用：只读数据库与行情端口（`plan_buy` 加仓路径的 SELECT）。
+    副作用：只读数据库与行情端口（`plan_buy` 加仓路径的 SELECT、`port.industry`
+        读当日份 f10 CSV）。
     """
     from stockgroup.cli.trader_run import last_close_cents
 
@@ -118,11 +132,33 @@ def build_buy_orders(
     # 已持仓按代码建索引：加仓路径要拿同名持仓行
     holding_by_code: dict[str, Holding] = {holding.code: holding for holding in holdings}
     trader_id = str(trader.trader_id)
+    # 同板块占用量：只对右长生效（W269 契约 §2.1 范围），初值取在手持仓的行业分布
+    sector_counts: dict[str, int] = {}
+    if trader_id == "rightlong":
+        for holding in holdings:
+            holding_industry = port.industry(holding.code, as_of_text)
+            # 任一持仓行业不可判：无法判断已占用板块，按 fail-closed 本批全部不挂
+            if holding_industry is None:
+                return []
+            sector_counts[holding_industry] = sector_counts.get(holding_industry, 0) + 1
     orders: list[dict[str, Any]] = []
     for candidate in candidates:
         price_cents = last_close_cents(port, candidate.code, as_of_text)
         if price_cents is None:
             continue
+        # 禁买期：止损后 5 个交易日内不买（三账户统一；命中不占同板块额度）
+        if trader.check_ban_period(candidate.code, as_of):
+            continue
+        candidate_industry: str | None = None
+        if trader_id == "rightlong":
+            candidate_industry = port.industry(candidate.code, as_of_text)
+            # 候选自身行业不可判：只剔该只（不用旧日期份顶当日）
+            if candidate_industry is None:
+                continue
+            if sector_counts.get(candidate_industry, 0) >= (
+                config.RIGHTLONG_SECTOR_MAX_PER_INDUSTRY
+            ):
+                continue
         plan = trader.buy(
             candidate,
             as_of,
@@ -137,6 +173,9 @@ def build_buy_orders(
         )
         if plan is None:
             continue
+        # 先到先得：只有真正挂出之后才占用本板块额度（trader.buy 返回 None 的不占）
+        if candidate_industry is not None:
+            sector_counts[candidate_industry] = sector_counts.get(candidate_industry, 0) + 1
         # A 类（right）挂单价留空走次日开盘价；B 类挂单价 = 当日参考价
         order_price: int | None = None if trader_id == "right" else price_cents
         orders.append(

@@ -299,7 +299,7 @@ def apply_stops(self, holdings: list[Holding], as_of: date, data: DataPort) -> l
 ```
 
 > **签名订正（2026-12-06，W23）。** 原写 `def apply_stops(self, as_of: date, data: DataPort) -> list[Trade]:`，副作用写「写 trade / holding / stopcount / ratchet 表」。与本节自身的算法「**对每个持仓**：…」自相矛盾——签名里没有形参接收持仓，方法无从遍历；且返回 `Trade` 又把「判定」与「落库」耦在一处。
-> **现改为以实现的签名为准**：`apply_stops(self, holdings: list[Holding], as_of: date, data: DataPort) -> list[ExitDecision]`（`stockgroup/traders/base.py:283-288`，`ExitDecision` 见 `stockgroup/traders/types.py:60-85`）。依据三条：①持仓查询属账户层，`DataPort` 八个方法全是行情，让 `apply_stops` 用它去查账户会越界，而 §2.4.1 已把账户读库归给 `self.conn`；②返回 `Trade` 与「副作用写四张表」把纯判定与落库耦合，违反 `spec.md` 分层；③测试与实现已按新签名写（`tests/unit/test_trader_contracts.py:244-270`），改契约侧改动面最小。落库责任归 `account/ledger.py`。
+> **现改为以实现的签名为准**：`apply_stops(self, holdings: list[Holding], as_of: date, data: DataPort) -> list[ExitDecision]`（`stockgroup/traders/base.py:283-288`，`ExitDecision` 见 `stockgroup/traders/types.py:60-85`）。依据三条：①持仓查询属账户层，`DataPort` 的方法全是行情（W269 前为八个，加 `industry` 后为九个），让 `apply_stops` 用它去查账户会越界，而 §2.4.1 已把账户读库归给 `self.conn`；②返回 `Trade` 与「副作用写四张表」把纯判定与落库耦合，违反 `spec.md` 分层；③测试与实现已按新签名写（`tests/unit/test_trader_contracts.py:244-270`），改契约侧改动面最小。落库责任归 `account/ledger.py`。
 
 **判定顺序与优先级**：
 
@@ -1014,7 +1014,10 @@ class DataPort(Protocol):
     def valuation(self, code: str, as_of: str) -> dict[str, Any] | None: ...
     def hi_lo_52w(self, code: str, as_of: str) -> tuple[int, int] | None: ...
     def close_on(self, code: str, day: str) -> int | None: ...
+    def industry(self, code: str, as_of: str) -> str | None: ...
 ```
+
+> **第 9 方法 `industry`（2026-12-19，W269 新增，非 W23 订正）**：右长「同板块 ≤2」需要当日份 f10 的行业原值，为此新增 `industry(code, as_of) -> str | None`。语义：只认 `as_of` **当日份** `data_hub/基础资料/f10_<YYYYMMDD>.csv`（不读 hub 库 `f10` 表、不读 `f10_latest.csv`、不回退更早日期份），返回行业字符串（去首尾空白）；当日份缺失 / 该 code 不在表内 / `industry` 为空串三者一律 `None`。定义处：协议 `stockgroup/traders/ports.py:172`，实现 `stockgroup/data/port_impl.py:636`。契约细节见 `rightlong-fivegates-contracts.md` §2.2/§2.3。
 
 > **签名订正（2026-12-06，W23）**：本块原写「`bars(code, n)`、`snapshot(code)`、`pool()`、`close_on(code, day: date) -> float | None`」等**无 `as_of` 的签名**，与实现不符。现改为上表，依据：
 > ① 实现 `stockgroup/traders/ports.py:36`/`:54`/`:71`/`:87`/`:104`/`:121`/`:138`/`:155` **每个方法都必须带 `as_of: str`**——因为同一 `data_hub` 目录下有多日份，不带 `as_of` 就必然读到 `_latest`，历史回放会串日；

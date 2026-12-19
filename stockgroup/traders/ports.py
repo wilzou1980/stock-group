@@ -11,7 +11,7 @@
 异常：无。
 副作用：由具体实现决定，本协议只约定形状。
 
-依据：`trader-contracts.md` §四（`DataPort` 八方法）。
+依据：`trader-contracts.md` §四（`DataPort` 九方法，第 9 方法 `industry` 为 W269 新增）。
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any, Protocol
 
 
 class DataPort(Protocol):
-    """交易员只读数据端口（八方法）。
+    """交易员只读数据端口（九方法）。
 
     功能：
         插件一律通过本协议取数，**不许直接摸数据库或 CSV**；
@@ -164,6 +164,23 @@ class DataPort(Protocol):
         返回：收盘价（分）；当日无行情返回 None。
 
         异常：无。
+
+        副作用：无（只读）。
+        """
+        ...
+
+    def industry(self, code: str, as_of: str) -> str | None:
+        """取某只股票当日 f10 的行业归属原值。
+
+        功能：右长同板块 ≤2 判据用；只读 `as_of` 当日份 f10，不做行业映射或归并。
+
+        参数：
+            code: 6 位股票代码。
+            as_of: 交易日 `'YYYY-MM-DD'`。
+
+        返回：行业原值（去首尾空白）；当日份缺失、该 code 不在表内、行业为空串三者均返回 None。
+
+        异常：无（上述三种缺失情形均按 None 处理，不抛异常）。
 
         副作用：无（只读）。
         """

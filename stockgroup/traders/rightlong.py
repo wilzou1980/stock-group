@@ -8,8 +8,11 @@
     并从末根倒推连续 `high >= brk` 的最早一根作突破首日 `bday`（回溯上限
     `max(len−60, 20)`，`bday` 找不到即剔除）；⑥量比 `volr = bday 当日量 / 前 5 根均量`，
     按 `volr` 降序输出。
-    另按"收盘价高于 5 日均线 5 个百分点以上"标追高警示，但**不剔除**——只进理由文本
-    供人工复核。本插件只实现 `scan_candidates` 与 `should_exit`，其余一律继承基类
+    另按"收盘价高于 5 日均线 5 个百分点以上"标追高警示文案（MA5 口径），**只进理由文本、
+    不构成剔除**；五关的 ④ 是"距突破价 5 个百分点"（突破价口径），两者不是一回事，不得混用。
+    返回前按五关（①突破确认天数 ②距高百分点 ③量能 ④距突破价 ⑤测度比）逐只过滤，
+    命中任一关即剔除；①③④ 任何情况不豁免，②⑤ 在 newhigh（收盘 ≥ 52 周高点）时豁免。
+    本插件只实现 `scan_candidates` 与 `should_exit`，其余一律继承基类
     （`test_plugin_boundary.py` 按 `vars(cls)` 逐项检查，类体里所以不能带类型注解，
     否则会多出 `__annotations__` 成员被判越权）。
 
@@ -236,6 +239,62 @@ def _ma(bars: list[dict[str, Any]], window: int) -> Decimal:
     return (Decimal(total) / Decimal(window)).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
 
 
+def _five_gates_hits(
+    last_cents: int,
+    hi_cents: int,
+    brk_cents: int,
+    stop_cents: int,
+    volr: Decimal,
+) -> tuple[str, ...]:
+    """算五关②③④⑤中命中了哪几关。
+
+    功能：
+        按契约 §1.2 逐字实现四道判定（①突破确认天数已在 `scan_candidates` 内实现，不在此重复）：
+        ② `(not newhigh) and dist > -2.0`（dist 为百分点，非小数）；
+        ③ `volr < 1.3`；④ `above5 > 5.0`（相对突破价，非 MA5）；
+        ⑤ `(not newhigh) and meas < 1.5`（`room=(hi-last)/last`、`risk=(last-stop)/last`、
+        `risk<=0` 时 `meas=0`）。②⑤ 在 `newhigh` 时豁免，①③④ 任何情况不豁免。
+        所有比率用未取整原值比较，不先 quantize 到两位小数；本函数只返回内部判定结果，
+        不写入 `Candidate`、不进报告（Q-7 本轮不出卡点明细）。
+
+    参数：
+        last_cents: 当日收盘价（分）。
+        hi_cents: 52 周最高价（分）。
+        brk_cents: 突破价（分，bars[-120:-6] 的最高价）。
+        stop_cents: 结构止损价（分，复用调用方已算值，不另算 ATR）。
+        volr: 量比（已由 `_volume_ratio` 算出）。
+
+    返回：命中的关卡编号元组（如 `("②","④","⑤")`）；空元组表示四关全过。
+
+    异常：无（价格非正时按最严格口径返回四关全中，交由调用方剔除）。
+
+    副作用：无。
+    """
+    if last_cents <= 0 or hi_cents <= 0 or brk_cents <= 0:
+        return ("②", "③", "④", "⑤")
+    newhigh = last_cents >= hi_cents
+    last = Decimal(last_cents)
+    hits: list[str] = []
+    # ② 距高百分点：用未取整原值算，避免 _distance_to_high_pct 的小数口径被误比
+    dist_pct = (last / Decimal(hi_cents) - 1) * Decimal(100)
+    if (not newhigh) and dist_pct > config.RIGHTLONG_NEAR_HIGH_PTS:
+        hits.append("②")
+    # ③ 量能下限：任何情况不豁免，volr 为 4 位精度原值，不取整到两位
+    if volr < config.RIGHTLONG_MIN_VOLUME_RATIO:
+        hits.append("③")
+    # ④ 距突破价百分点：相对 brk，绝非 MA5 文案口径，且不豁免
+    above5 = (last / Decimal(brk_cents) - 1) * Decimal(100)
+    if above5 > config.RIGHTLONG_MAX_ABOVE_BREAKOUT:
+        hits.append("④")
+    # ⑤ 测度比：room/risk，risk<=0 记 0；newhigh 豁免
+    room = (Decimal(hi_cents) - last) / last
+    risk = (last - Decimal(stop_cents)) / last
+    meas = room / risk if risk > 0 else Decimal(0)
+    if (not newhigh) and meas < config.RIGHTLONG_MIN_MEASURE:
+        hits.append("⑤")
+    return tuple(hits)
+
+
 class RightLongTrader(TraderBase):
     """右侧长期持有交易员。
 
@@ -258,7 +317,9 @@ class RightLongTrader(TraderBase):
         功能：
             按 FR-069~FR-080 依次过滤：板块前缀 → ST → 退市整理 → PE 缺失或 ≤ 0
             → 日 K 根数 → 距 52 周高点距离 → 突破确认天数 → 突破首日 bday → 量比排序。
-            追高只标不剔，写进理由文本。
+            追高文案只标不剔（MA5 口径），写进理由文本；④ 距突破价 5 个百分点是突破价口径，
+            与 MA5 文案不是一回事。之后按五关逐只过滤（①已在上方实现，②③④⑤在 stop_cents 后判定），
+            命中任一关即剔除，不 append。
 
         参数：
             as_of: 交易日。
@@ -323,6 +384,9 @@ class RightLongTrader(TraderBase):
                     Decimal(last_cents) - Decimal(config.STOP_ATR_MULTIPLE) * Decimal(atr_cents)
                 ).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
             )
+            # 五关②③④⑤：任一关命中即剔除（①突破确认天数已在上方实现，保留不改）
+            if _five_gates_hits(last_cents, hi_cents, brk_cents, stop_cents, volr):
+                continue
             ma5 = _ma(bars, 5)
             chase = ""
             if ma5 > 0:

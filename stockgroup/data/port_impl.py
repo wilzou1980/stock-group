@@ -86,6 +86,7 @@ from typing import Any
 from stockgroup import config
 from stockgroup.data import csvio, db
 from stockgroup.data.contracts import (
+    F10_COLUMNS,
     INDICATORS_COLUMNS,
     MONEYFLOW_COLUMNS,
     PCT_LOCAL_COLUMNS,
@@ -106,6 +107,8 @@ WINDOW_52W_BARS: int = 250
 POOL_SUBDIR: str = "标的池"
 SNAPSHOT_SUBDIR: str = "收盘快照"
 MONEYFLOW_SUBDIR: str = "资金流"
+# 基础资料（f10）：行业归属的唯一当日份来源，W269 同板块 ≤2 用它
+F10_SUBDIR: str = "基础资料"
 VALUATION_SUBDIR: str = "估值"
 INDICATORS_SUBDIR: str = "财务/indicators"
 DERIVED_SUBDIR: str = "财务/derived"
@@ -114,6 +117,7 @@ DERIVED_SUBDIR: str = "财务/derived"
 POOL_PREFIX: str = "universe_"
 SNAPSHOT_PREFIX: str = "snapshot_"
 MONEYFLOW_PREFIX: str = "moneyflow_"
+F10_PREFIX: str = "f10_"
 PCT_LOCAL_PREFIX: str = "pct_local_"
 PCT_WATCHLIST_PREFIX: str = "pct_watchlist_"
 INDICATORS_PREFIX: str = "indicators_"
@@ -628,6 +632,39 @@ class HubDataPort:
         index = self._load_indexed("moneyflow", path, MONEYFLOW_COLUMNS)
         raw = index.get(code)
         return dict(raw) if raw is not None else None
+
+    def industry(self, code: str, as_of: str) -> str | None:
+        """取某只股票当日份 f10 的行业归属原值。
+
+        功能：
+            读 `基础资料/f10_<YYYYMMDD>.csv`（6 列，`F10_COLUMNS`），只消费 `code`
+            与 `industry`。行业字符串**原样返回、去首尾空白后直接用**，不做行业映射、
+            不做上位归并（W269 契约 §2.1：同一字符串视为同板块）。
+            数据源**只认 `as_of` 当日份**，不读 hub 库 `f10` 表（库只到 2026-12-04，
+            回放会串日）、不读 `f10_latest.csv`、不回退到更早的日期份。
+
+        参数：
+            code: 6 位股票代码。
+            as_of: 交易日 `'YYYY-MM-DD'`。
+
+        返回：
+            行业字符串；以下三种情形一律返回 None（调用方按 fail-closed 处理）：
+            当日份缺失、该 code 不在表内、`industry` 为空串。
+
+        异常：
+            `ContractError`: 当日份存在但列名/列数不符 `F10_COLUMNS`（不吞）。
+
+        副作用：读该 CSV（首次访问时建索引并缓存）。
+        """
+        path = self._dated_csv(F10_SUBDIR, F10_PREFIX, as_of)
+        if path is None:
+            return None
+        index = self._load_indexed("f10", path, F10_COLUMNS)
+        raw = index.get(code)
+        if raw is None:
+            return None
+        industry = str(raw.get("industry", "") or "").strip()
+        return industry or None
 
     def valuation(self, code: str, as_of: str) -> dict[str, Any] | None:
         """取某只股票的 5 年估值分位。

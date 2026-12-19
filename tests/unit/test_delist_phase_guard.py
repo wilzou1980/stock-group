@@ -209,16 +209,23 @@ class PoolData:
         return None
 
 
-# 共享的右长样本：130 根定幅日 K，能通过右长全部五道门
+# 共享的右长样本：130 根定幅日 K，能通过右长全部五道门（含 W269 ③ 量能关）。
+# 突破首日由 `_volume_ratio` 的口径反推：倒推 `high >= brk` 一直走到
+# `floor_index = 130 − 60 = 70` 为止，故首日恒为下标 71；该根量能必须 ≥ 130
+# （_VOL × 1.3），取 200 使量比 = 200/100 = 2.00，稳过 ③ 关。
+# ②⑤ 因 last(=1000) >= hi_lo_52w(=1000) 记为「已创 52 周新高」而豁免，
+# ④ above5 = (1000/1010 − 1)×100 = −0.99 个百分点，未超 5.0。
+_RIGHTLONG_BREAKOUT_INDEX: int = RIGHTLONG_BARS - 59
+_RIGHTLONG_BREAKOUT_VOL: int = 200
 _RIGHTLONG_SAMPLE: list[dict[str, Any]] = [
     {
         "open_cents": _PRICE,
         "high_cents": _HIGH,
         "low_cents": _LOW,
         "close_cents": _PRICE,
-        "vol": _VOL,
+        "vol": _RIGHTLONG_BREAKOUT_VOL if _index == _RIGHTLONG_BREAKOUT_INDEX else _VOL,
     }
-    for _ in range(RIGHTLONG_BARS)
+    for _index in range(RIGHTLONG_BARS)
 ]
 
 
