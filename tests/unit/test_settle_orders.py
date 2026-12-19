@@ -1136,6 +1136,113 @@ def test_text_mode_uses_will_carry_and_carried_labels(
     assert "will_carry=" not in out_commit
 
 
+# ---------------------------------------------------------------- T-4 A 类买单费用重算
+
+
+def test_a_class_buy_recomputes_fee_at_open_price(
+    sandbox: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-4（裁定 Q-2）：A 类买单按执行日开盘价成交，fee/cost_total 必须按开盘价重算。
+
+    功能：旧 plan 按挂单日参考价 424 算（qty 15700、fee 1997、cost_total 6658797），
+        执行日开盘 425，A 类（price_cents=None、deferred=False）按开盘价 425 成交；
+        落库的 `fee_cents` / `tax_cents` / `cost_total_cents` 必须重算为
+        2002 / 0 / 6674502（425×15700=6672500 + 2002），不得沿用旧值；
+        `compute_fees` 是费率唯一出处，本用例按契约数值独立算期望。
+    参数：
+        sandbox: 隔离环境。
+        capsys: 输出捕获。
+    返回：无（断言）。
+    异常：断言失败即 AssertionError。
+    副作用：向临时库写一笔买入（事务内）。
+    """
+    # 开盘 425 触发 A 类按开盘价成交；最低 420 也低于参考价，但 A 类不看 low
+    _insert_bar(
+        sandbox.db, "600930", EXEC_DAY, open_cents=425, high_cents=430,
+        low_cents=420, close_cents=428,
+    )
+    plan = _buy_plan("600930", "华电新能", 15700, 424, 6658797, 1997, SEED_DAY)
+    a_order = {
+        "code": "600930",
+        "side": "买入",
+        "price_cents": None,
+        "exec_date": EXEC_DAY,
+        "deferred": False,
+        "plan": plan,
+    }
+    _write_trader_file(sandbox.outputs, SEED_DAY, "right", [a_order])
+
+    exit_code, payload = _run_json(
+        capsys,
+        ["settle-orders", "right", EXEC_DAY, "--db", str(sandbox.db),
+         "--json", "--commit"],
+    )
+
+    assert exit_code == 0
+    assert payload["filled"] == [
+        {"code": "600930", "side": "买入", "price_cents": 425, "qty": 15700}
+    ]
+    # 成交价与含费金额按开盘价重算，旧值（424/1997/6658797）不得残留
+    assert _query_one(
+        sandbox.db,
+        "SELECT side, qty, price_raw_cents, fee_cents, tax_cents, cost_total_cents,"
+        " trade_date FROM trade WHERE account_id = 'right' AND code = '600930'",
+        (),
+    ) == ("买入", 15700, 425, 2002, 0, 6674502, EXEC_DAY)
+    assert _query_one(
+        sandbox.db,
+        "SELECT qty, cost_total_cents FROM holding"
+        " WHERE account_id = 'right' AND code = '600930'",
+        (),
+    ) == (15700, 6674502)
+    # 现金按重算后的含费成本扣减，不是旧值
+    assert _cash_cents(sandbox.db, "right") == 20000000 - 6674502
+
+
+def test_a_class_buy_recompute_is_idempotent_value(
+    sandbox: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-4 对照：同价 425 的 plan 若本来就按 425 算，重算结果与原值一致（不重复加费）。
+
+    功能：反向对照——把 plan 的 fee/cost_total 先按 425 写成 2002/6674502，
+        跑同一 A 类买单，落库仍是 2002/6674502，证明重算是「按成交价重算」
+        而不是「在旧值上叠加」。
+    参数：
+        sandbox: 隔离环境。
+        capsys: 输出捕获。
+    返回：无（断言）。
+    异常：断言失败即 AssertionError。
+    副作用：向临时库写一笔买入。
+    """
+    _insert_bar(
+        sandbox.db, "600930", EXEC_DAY, open_cents=425, high_cents=430,
+        low_cents=420, close_cents=428,
+    )
+    plan = _buy_plan("600930", "华电新能", 15700, 425, 6674502, 2002, SEED_DAY)
+    a_order = {
+        "code": "600930",
+        "side": "买入",
+        "price_cents": None,
+        "exec_date": EXEC_DAY,
+        "deferred": False,
+        "plan": plan,
+    }
+    _write_trader_file(sandbox.outputs, SEED_DAY, "right", [a_order])
+
+    exit_code, _ = _run_json(
+        capsys,
+        ["settle-orders", "right", EXEC_DAY, "--db", str(sandbox.db),
+         "--json", "--commit"],
+    )
+    assert exit_code == 0
+    assert _query_one(
+        sandbox.db,
+        "SELECT fee_cents, tax_cents, cost_total_cents FROM trade"
+        " WHERE account_id = 'right' AND code = '600930'",
+        (),
+    ) == (2002, 0, 6674502)
+
+
 # ---------------------------------------------------------------- O-12 LF 自查
 
 

@@ -2265,6 +2265,7 @@ cp data/stockgroup.db $E/copy.db
 | `pnl_cents` | int | 累计盈亏，整数分（负数带符号） |
 | `pnl_ratio` | float | 收益率（小数，非百分数） |
 | `holdings` / `orders` | array | 持仓、次日挂单（元素结构**待实现时定稿**） |
+| `monitors` | array | 条件监控（W265 契约 `daily-write-gaps-contracts.md` §2 定接口：8 键 `code/name/side/line_cents/line_type/five_line_cents/qty/trigger_rule`，只进 `trader --json`，不进 `wechat.py`） |
 
 **命令 7 `screen`**（未实现）
 

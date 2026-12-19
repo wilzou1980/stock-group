@@ -802,6 +802,7 @@ def _commit_one_trader(
     payload: dict[str, Any],
     as_of: date,
     as_of_text: str,
+    port: Any = None,
 ) -> dict[str, Any]:
     """把一位交易员的已定价卖出决策落库，并给出四表与现金的变化量。
 
@@ -829,9 +830,11 @@ def _commit_one_trader(
     """
     before_tables = _count_rows(conn)
     before_cash = _account_cash(conn, str(account.account_id))
-    receipts = trader_run._commit_sells(
-        conn, account, payload["orders"], as_of, as_of_text
+    # Q-6 共用入口：sell 落库 + 棘轮/stopcount 刷新（refresh 需 port，缺省为 None 时跳过刷新）
+    writes = trader_run.commit_one(
+        conn, account, payload, as_of, as_of_text, port
     )
+    receipts = writes["receipts"]
     after_tables = _count_rows(conn)
     after_cash = _account_cash(conn, str(account.account_id))
     return {
@@ -964,7 +967,7 @@ def _run_one_trader(
                 "trader=legacy：旧 Bot 交易员产物不得落程序账本（--commit 被拒绝）"
             )
         part = (
-            _commit_one_trader(conn, account, payload, as_of, as_of_text)
+            _commit_one_trader(conn, account, payload, as_of, as_of_text, port)
             if commit_enabled
             else None
         )

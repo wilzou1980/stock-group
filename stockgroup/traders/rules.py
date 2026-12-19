@@ -20,7 +20,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from stockgroup.account.models import Holding
+from stockgroup.account.models import (
+    LINE_CHANDELIER,
+    LINE_NECKLINE,
+    LINE_STOP_PRICE,
+    LINE_TYPES,
+    Holding,
+)
+from stockgroup.account.ratchet import effective_stop_cents
 
 
 def neckline_cents(holding: Holding) -> int:
@@ -91,3 +98,61 @@ def chandelier_line_cents(holding: Holding, conn: Any) -> int:
     if line_cents <= holding.cost_px_cents:
         return 0
     return line_cents
+
+
+def effective_stop_line(
+    holding: Holding,
+    conn: Any,
+    stop_price_cents: int | None = None,
+    neckline_cents: int | None = None,
+    chandelier_cents: int | None = None,
+) -> tuple[int, str]:
+    """取该持仓的有效止损线与线名（供条件监控 `monitors` 使用）。
+
+    功能：
+        有效止损线 = `ratchet.effective_stop_cents`（止损价 / 颈线 / 吊灯三者取大，
+        吊灯只在高于含费成本价时参与）；线名按 `LINE_TYPES` 顺序（止损价 → 颈线 →
+        吊灯）取第一条「有效且值 == 有效线」者，不在调用方复算第二套 max。
+
+    参数：
+        holding: 在手持仓，提供账户、代码、成本价与默认线价。
+        conn: 只读数据库连接；吊灯线查 `ratchet` 表，None 按不设吊灯处理。
+        stop_price_cents: 止损价（分）；None 时取 `holding.stop_price_cents`。
+        neckline_cents: 颈线价（分）；None 时取 `holding.neckline_cents`。
+        chandelier_cents: 吊灯线（分）；None 时现查 `chandelier_line_cents`。
+
+    返回：
+        `(line_cents, line_type)`：有效线（分）与线名；三线全 0（全无效）时返回
+        `(0, "")`，调用方据此不出监控行。
+
+    异常：无（缺线按 0 处理，不猜价）。
+
+    副作用：只读数据库（吊灯线查一次 `ratchet` 表）。
+    """
+    # 三个线价缺省时取持仓上的现值；吊灯线的 live 门槛在 chandelier_line_cents 里
+    stop_value = holding.stop_price_cents if stop_price_cents is None else stop_price_cents
+    neck_value = holding.neckline_cents if neckline_cents is None else neckline_cents
+    chandelier_value = (
+        chandelier_line_cents(holding, conn) if chandelier_cents is None else chandelier_cents
+    )
+    line_cents = effective_stop_cents(
+        stop_value, neck_value, chandelier_value, holding.cost_px_cents
+    )
+    if line_cents <= 0:
+        return 0, ""
+    # 吊灯线只在高于含费成本价时算有效防线，线名判定沿用同一门槛
+    live_chandelier = (
+        chandelier_value if chandelier_value > 0 and chandelier_value > holding.cost_px_cents else 0
+    )
+    # 线名按 LINE_TYPES 顺序取第一条「有效且值等于有效线」的线
+    limits = {
+        LINE_STOP_PRICE: max(0, stop_value),
+        LINE_NECKLINE: max(0, neck_value),
+        LINE_CHANDELIER: max(0, live_chandelier),
+    }
+    for line_name in LINE_TYPES:
+        limit = limits[line_name]
+        if limit > 0 and limit == line_cents:
+            return line_cents, line_name
+    # 有效线必须来自三线之一；走到这里说明线价异常，按无有效线处理
+    return 0, ""

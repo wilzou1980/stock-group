@@ -231,6 +231,10 @@ def _render_account(model: ReportModel, account: AccountSummary, index: int) -> 
         f"**第四段 · 次日交易计划（{model.as_of} 之后首个交易日）**",
         "",
         _orders_table(account),
+        "",
+        "**条件监控（次日）**",
+        "",
+        _monitors_table(account),
     ]
     return "\n".join([head, "", *summary])
 
@@ -334,6 +338,36 @@ def _orders_table(account: AccountSummary) -> str:
         rows.append(
             f"| {item.side}（{item.op_type}）{deferred} | {item.code} | {name} | {price} | "
             f"{qty} | {item.reason or item.source} | {item.close_reason or DASH} |"
+        )
+    return head + "\n" + "\n".join(rows)
+
+
+def _monitors_table(account: AccountSummary) -> str:
+    """渲染某个交易员的次日条件监控表（第四段内的子段）。
+
+    功能：空账户只写「无」二字（不写占位行，契约 §2.9「两段都为空必须如实为空」）；
+        有行时逐列取自 `AccountSummary.monitors`，不做任何算式。
+
+    参数：
+        account: 该交易员摘要。
+
+    返回：md 表格文本，或「无」。
+
+    异常：无。
+    副作用：无。
+    """
+    if not account.monitors:
+        return "无"
+    head = (
+        "| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发规则 |\n"
+        "|---|---|---:|---|---:|---:|---|"
+    )
+    rows = []
+    for item in account.monitors:
+        rows.append(
+            f"| {item.code} | {item.name or DASH} | {price_text(item.line_cents)} | "
+            f"{item.line_type} | {price_text(item.five_line_cents)} | {item.qty:,} | "
+            f"{item.trigger_rule} |"
         )
     return head + "\n" + "\n".join(rows)
 

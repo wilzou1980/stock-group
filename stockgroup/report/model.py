@@ -143,6 +143,39 @@ class OrderLine:
 
 
 @dataclass(frozen=True, slots=True)
+class MonitorLine:
+    """一行次日条件监控（简报第四节账户段「条件监控（次日）」表的一行）。
+
+    功能：对应 `trader` 载荷的 `monitors` 键（每条持仓一行，来源见
+        `cli/monitors.py::monitors_payload`）。它不进 `orders`、不参与
+        `settle-orders` 成交判定，只是把有效止损线的「甲/乙」触发规则摆出来。
+
+    参数：
+        code: 6 位股票代码。
+        name: 证券简称，查不到为空串。
+        side: 方向，本批恒为 `卖出`。
+        line_cents: 有效监控线价（分）；三线全 0 的持仓不出现在此表。
+        line_type: 线名（`止损价` / `颈线` / `吊灯`）。
+        five_line_cents: 5% 硬止损线价（分），即 `Holding.hard_stop_line_cents()`。
+        qty: 全仓监控股数（股）。
+        trigger_rule: 触发规则固定文本，逐字取自契约 §2.1。
+
+    返回：无（数据载体）。
+    异常：无。
+    副作用：无。
+    """
+
+    code: str  # 6 位股票代码
+    name: str  # 证券简称
+    side: str  # 方向：恒为卖出
+    line_cents: int  # 有效监控线价（分）
+    line_type: str  # 线名：止损价 / 颈线 / 吊灯
+    five_line_cents: int  # 5% 硬止损线价（分）
+    qty: int  # 全仓监控股数（股）
+    trigger_rule: str  # 触发规则固定文本
+
+
+@dataclass(frozen=True, slots=True)
 class TradeLine:
     """一行当日成交（简报第二段「今日交易」表的一行）。
 
@@ -195,6 +228,7 @@ class AccountSummary:
         prev_total_cents: 前一交易日总资产（分）；首日无前一日为 `None`。
         holdings: 在手持仓明细。
         orders: 次日挂单计划。
+        monitors: 次日条件监控（可为空元组；空账户如实为空，不占位）。
         trades: 当日成交明细。
         candidate_count: 当日候选只数。
 
@@ -216,6 +250,7 @@ class AccountSummary:
     prev_total_cents: int | None  # 前一交易日总资产（分）
     holdings: tuple[HoldingLine, ...]  # 在手持仓明细
     orders: tuple[OrderLine, ...]  # 次日挂单计划
+    monitors: tuple[MonitorLine, ...]  # 次日条件监控（可为空元组）
     trades: tuple[TradeLine, ...]  # 当日成交明细
     candidate_count: int  # 当日候选只数
 

@@ -467,6 +467,8 @@ $ python -c "import sqlite3;c=sqlite3.connect('data/stockgroup.db');print(c.exec
 - `settle-orders` 收到买单 order **缺 `plan` 或 `plan` 缺键** → `GateFailure`（退出码 **2**）。**禁止**执行层按账户预算现算 `qty`、现算费率——那会把「挂单时已定数量与价格」偷换成「执行时按行情现算」，与 §2.4.6 #2「不按新一日重算」直接冲突。
 - **现状事实（必须如实登记，不许写成已可用）**：全仓**没有任何代码产出 B 类买单挂单**。2026-12-15 实测 `grep -rn '"side": "买入"' stockgroup/ --include=*.py` = **0 命中**；`cli/trader_view.py` 里 `side` 字面量只有两处——`:133 str(row["side"])`（读历史成交行）与 `:166 "side": "卖出"`（`orders_payload` 写死卖出）。`orders_payload` 的入参是 `trader.apply_stops()` 的离场决策（`cli/trader_run.py:818`），**只产离场、不产买入**。故 **B 类分支当前无输入，属「为未来产出者预留」**；其验收必须自造挂单文件（见 §2.4.7.9 的 O-6/O-10）。
 
+> **历史回填入口（2026-12-17 开发经理 W260 裁定）**：真库 `trade`/`holding`/`ratchet`/`stopcount` 四表从空账本回填到 2026-12-11 状态的唯一实现契约见 `ledger-backfill-contracts.md`（入口 `tools/backfill_ledger.py [--db PATH] [--json]`，一次性脚本、不新增子命令；哈希锁定 seed/golden、两阶段幂等、A-1~A-8 判据）。本文件仍管日常写入口径，不重复回填细节。裁定依据 `docs/决策/裁定_20261217_W260回填四项与条件监控单.md`：回填不落 `close_reason` 历史值（保持 NULL）、`ratchet` 只入 seed 12-04 快照不追 12-11、条件监控卖单不进 `orders`（另放 `monitors`，见 `trader-contracts.md` §2.9）。棘轮每日刷新与 `stopcount` 逐日累加登记为独立后续任务（W265 契约）。
+
 ##### 2.4.7.6 跨日承接（本节要补的核心缺口：未触及的计划怎么活到下一交易日）
 
 **载体：独立文件，不与 `trader_<id>_<d>.json` 混写。**

@@ -27,8 +27,10 @@
 from __future__ import annotations
 
 import copy
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from stockgroup.account.fees import compute_fees
 from stockgroup.account.models import SIDE_BUY, SIDE_SELL
 from stockgroup.account.settle import is_settleable
 from stockgroup.account.settle_buys import (
@@ -194,7 +196,15 @@ def _judge_filled(
         无（只拷贝字典）。
     """
     if side == SIDE_BUY:
-        day_plan = _plan_for_day(plan or _buy_plan(order), as_of_text, plan_price_cents)
+        # A 类买单（挂单价为空、未顺延）执行日按开盘价成交，费用与含费成本必须按
+        # 开盘价重算（裁定 Q-2）：旧值是按挂单日参考价算的，成交价一变就不能沿用
+        is_open_market = order.get("price_cents") is None and order.get("deferred") is False
+        day_plan = _plan_for_day(
+            plan or _buy_plan(order),
+            as_of_text,
+            plan_price_cents,
+            recompute_fee=is_open_market,
+        )
         brief: dict[str, Any] = {
             "code": code,
             "side": SIDE_BUY,
@@ -244,18 +254,25 @@ def _buy_plan(order: dict[str, Any]) -> dict[str, Any]:
 
 
 def _plan_for_day(
-    plan: dict[str, Any], as_of_text: str, price_cents: int | None
+    plan: dict[str, Any],
+    as_of_text: str,
+    price_cents: int | None,
+    *,
+    recompute_fee: bool = False,
 ) -> dict[str, Any]:
-    """复制买入计划并把 `trade_date` 置执行日；A 类买单另把 `price_cents` 置开盘价。
+    """复制买入计划并把 `trade_date` 置执行日；A 类买单另把 `price_cents` 置开盘价并重算费用。
 
     功能：
         不修改原计划（carry 里仍保留原样）；B 类买单其余键原样，A 类买单只换
-        `price_cents`，不重算 `cost_total_cents` / `fee_cents` / `tax_cents`。
+        `price_cents`，*并且当 `recompute_fee=True` 时* 按开盘价重算
+        `fee_cents` / `tax_cents` / `cost_total_cents`（裁定 Q-2；费率唯一出处
+        `account/fees.py::compute_fees`，不在本文件写 `× 0.0003`）。
 
     参数：
         plan: 买入计划。
         as_of_text: 执行日 `'YYYY-MM-DD'`。
         price_cents: A 类买单的成交价（开盘价）；B 类给 None 表示不改价。
+        recompute_fee: 是否按成交价重算费用（仅 A 类买单为 True）。
 
     返回：
         执行日使用的计划副本。
@@ -270,6 +287,16 @@ def _plan_for_day(
     day_plan["trade_date"] = as_of_text
     if price_cents is not None:
         day_plan["price_cents"] = price_cents
+    if recompute_fee and price_cents is not None:
+        qty = int(plan["qty"])
+        # 金额（元）= 价（分）× 股数 ÷ 100；费用按元算、再乘 100 取整到分
+        amount = Decimal(price_cents) * Decimal(qty) / Decimal(100)
+        fee, tax = compute_fees(SIDE_BUY, amount)
+        fee_cents = int((fee * Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        tax_cents = int((tax * Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        day_plan["fee_cents"] = fee_cents
+        day_plan["tax_cents"] = tax_cents
+        day_plan["cost_total_cents"] = price_cents * qty + fee_cents + tax_cents
     return day_plan
 
 

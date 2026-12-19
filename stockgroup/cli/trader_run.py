@@ -39,10 +39,13 @@ from typing import Any
 
 from stockgroup import config
 from stockgroup.account import ledger
-from stockgroup.account.models import Account, Holding
+from stockgroup.account.models import SIDE_SELL, Account, Holding
+from stockgroup.account.ratchet_refresh import refresh_ratchet, refresh_stopcount
 from stockgroup.account.settle import settle_sells
 from stockgroup.account.settle_buys import settle_buys
 from stockgroup.cli import trader_view
+from stockgroup.cli.buy_orders import build_buy_orders
+from stockgroup.cli.monitors import monitors_payload
 from stockgroup.cli.schema import _display_path
 from stockgroup.data import db
 from stockgroup.data.port_impl import HubDataPort
@@ -138,9 +141,9 @@ def run_trader(args: argparse.Namespace) -> int:
             )
         # 落库段必须留在 finally 之前：事务要用这条连接，连接一关就写不进去了
         if getattr(args, "commit", False):
-            payload["committed"] = _commit_sells(
-                conn, account, payload["orders"], args.as_of, as_of_text
-            )
+            # Q-6：卖出落库与棘轮/stopcount 刷新走同一个入口，run --commit 也调它
+            writes = commit_one(conn, account, payload, args.as_of, as_of_text, port)
+            payload["committed"] = writes["receipts"]
     finally:
         if port is not None:
             port.close()
@@ -409,6 +412,66 @@ def _commit_sells(
         as_of_text,
         now_utc_text(),
     )
+
+
+def commit_one(
+    conn: Any,
+    account: Account,
+    payload: dict[str, Any],
+    as_of: Any,
+    as_of_text: str,
+    port: HubDataPort,
+) -> dict[str, Any]:
+    """`--commit` 的唯一共用入口：先落卖出，再刷新棘轮与 stopcount（裁定 Q-6）。
+
+    功能：
+        `trader --commit` 与 `run --commit` 落库段走同一份实现——不得两处各写
+        一套刷新（契约 `daily-write-gaps-contracts.md` §3.2 第 7 条）：
+        ① 调 `_commit_sells` 落卖出决策（判据、事务、幂等不变）；
+        ② 从库里现读在手持仓（卖出之后的那份），调
+        `ratchet_refresh.refresh_ratchet` 与 `refresh_stopcount`（Q-5 ATR 15 根、
+        Q-7 停牌日不推进 `last_date`）。
+        刷新与卖出不在同一个事务里：卖出已提交，刷新若失败不回滚卖出（卖出是
+        成交事实，刷新只是日终派生表）。
+
+    参数：
+        conn: 已打开的连接（调用方须在 `finally` 之前调用）。
+        account: 当前交易员的账户。
+        payload: `build_payload` 的产物，取其中的 `orders`。
+        as_of: 交易日（`date`）。
+        as_of_text: 交易日 `'YYYY-MM-DD'`。
+        port: 只读行情端口（刷新取当日收盘价与 ATR）。
+
+    返回：
+        `{"receipts": 卖出落库回执列表, "ratchet": 棘轮刷新回执,
+        "stopcount": stopcount 刷新回执}`。
+
+    异常：
+        `GateFailure`: 卖出落库的既有校验（持仓行缺失、股数超持仓）。
+        `sqlite3.IntegrityError`: 由 SQLite 抛出，本模块不吞。
+
+    副作用：写 `trade` / `holding` / `account.cash_cents`（经 settle_sells），
+        再写 `ratchet` / `stopcount` 两张派生表。
+    """
+    now_utc = now_utc_text()
+    # 只把卖出决策交给 settle_sells：orders 现在含买入挂单（G-1），买侧是 settle-orders 的事
+    sell_orders = [
+        order for order in payload["orders"] if str(order.get("side")) == SIDE_SELL
+    ]
+    receipts = _commit_sells(conn, account, sell_orders, as_of, as_of_text)
+    # 卖出之后的在手持仓（被清仓的票已不在表里，刷新自然跳过）
+    holdings = load_holdings(conn, account.account_id, as_of_text)
+    ratchet_receipts = refresh_ratchet(
+        conn, account.account_id, holdings, port, as_of_text, now_utc
+    )
+    stopcount_receipts = refresh_stopcount(
+        conn, account.account_id, holdings, port, as_of_text, now_utc
+    )
+    return {
+        "receipts": receipts,
+        "ratchet": ratchet_receipts,
+        "stopcount": stopcount_receipts,
+    }
 
 
 def require_tables(conn: Any, db_path: Path) -> None:
@@ -730,6 +793,34 @@ def prev_trading_day(conn: Any, as_of_text: str) -> str | None:
     return str(row[0])
 
 
+def next_trading_day(conn: Any, as_of_text: str) -> str | None:
+    """取 `as_of` 之后最近一个已灌行情的交易日（契约 §1.3）。
+
+    功能：
+        买入挂单的 `exec_date`（次日执行日）取交易日历里的下一根，不按自然日推算：
+        周末与节假日自然日会错，库里的 `bar` 日历才是可用口径。与 `prev_trading_day`
+        同源，**不按 code 过滤**（按 code 过滤时该票停牌会把日历算短）。
+
+    参数：
+        conn: 已打开的连接（库里必须有 `bar` 表）。
+        as_of_text: 当日 `'YYYY-MM-DD'`。
+
+    返回：次一交易日 `'YYYY-MM-DD'`；当日是库里最后一根 bar、无次日行情时返回 None
+        （调用方据此把 `exec_date` 写 `""`，不编日期）。
+
+    异常：无。
+
+    副作用：只读（SQLite 查询）。
+    """
+    row = conn.execute(
+        "SELECT min(trade_date) FROM bar WHERE kind = 'daily' AND trade_date > ?",
+        (as_of_text,),
+    ).fetchone()
+    if row is None or row[0] is None:
+        return None
+    return str(row[0])
+
+
 def _profit_breakdown(
     port: HubDataPort,
     trade_rows: list[dict[str, Any]],
@@ -868,6 +959,20 @@ def build_payload(
 
     decisions = trader.apply_stops(holdings, as_of, port)
     candidates = trader.scan_candidates(as_of, port)
+    # G-1：候选 → 买入挂单（与卖出决策同放 orders，卖出在前、买入在后）
+    next_day = next_trading_day(conn, as_of_text)
+    buy_orders = build_buy_orders(
+        trader,
+        candidates,
+        as_of=as_of,
+        as_of_text=as_of_text,
+        cash_cents=cash_cents,
+        total_asset_cents=total_asset_cents,
+        holdings=holdings,
+        port=port,
+        next_date_text=next_day or "",
+        conn=conn,
+    )
     prices = {holding.code: last_close_cents(port, holding.code, as_of_text) for holding in holdings}
     return {
         "trader_id": account.account_id,
@@ -886,7 +991,8 @@ def build_payload(
         "unrealized_cents": unrealized_cents,
         "holdings": trader_view.holdings_payload(prices, holdings),
         "trades": trader_view.trades_payload(trade_rows, as_of_text),
-        "orders": trader_view.orders_payload(decisions),
+        "orders": trader_view.orders_payload(decisions) + buy_orders,
+        "monitors": monitors_payload(holdings, conn),
         "candidates": trader_view.candidates_payload(candidates),
         "candidate_count": len(candidates),
     }
@@ -901,6 +1007,7 @@ __all__ = [
     "load_holdings",
     "load_trade_rows",
     "market_value_cents",
+    "next_trading_day",
     "prev_trading_day",
     "replay_holdings",
     "require_tables",

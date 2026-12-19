@@ -638,6 +638,44 @@ trigger   = activate and (当日 close <= peak_high × 0.97)  → 次日开盘�
 
 ---
 
+### 2.9 次日产出：`orders` 与 `monitors` 两段（2026-12-17 开发经理裁定，W260 §九.4）
+
+**裁定依据**：`docs/决策/裁定_20261217_W260回填四项与条件监控单.md` §二；`ledger-backfill-contracts.md` §五 条件监控卖单条；样本 md 右长 12-11 第 45 行与 `:48`「两行卖出均为条件监控，非限价挂单」。
+
+**两段分工（硬约束）**：
+
+| 段 | 放什么 | 谁消费 |
+|---|---|---|
+| `orders` | 次日会被 `settle-orders` 判定成交的**可执行挂单**：①买入挂单——B 类已定价（`side="买入"`、`price_cents` 非空、`deferred=False`、带 `plan` 子对象，形态见 `ledger-write-contracts.md` §2.4.7.5）或 A 类开盘市价（`price_cents=None`）；②卖出执行单——当日已触发、次日执行的离场（乙已定价 / 甲 `price_cents=None, deferred=True` / 强制清仓） | `settle-orders` → `settle-orders carry` |
+| `monitors` | 当日收盘后对每个在手持仓产出的**条件监控行**（不论是否触发）：只描述「哪条线破了才卖、破多少才卖」，不参与成交判定、不写 carry、不进结算 | 报告「条件监控」段（`brief` 增加该段，空时写「无」）、监控页 |
+
+**条件监控卖单不进 `orders`**：`orders` 里一旦混入 `price_cents=None/deferred=True` 的监控行，`settle-orders` 的 A 类分支会把 `price_cents is None` 当「次日开盘市价卖」成交——样本 md 明确「若按卖单最高价 ≥ 挂单价即成交会误判为成交，实际按甲/乙条件判定 → 均未触发、不记成交」。故监控行不得混入 `orders`。
+
+**`monitors` 元素形态**（8 键，金额/价格整数分）：
+
+```
+{"code": str, "name": str, "side": "卖出", "line_cents": int, "line_type": str,
+ "five_line_cents": int, "qty": int, "trigger_rule": str}
+```
+
+| 键 | 取法（不许另算） |
+|---|---|
+| `line_cents` | 该仓有效防线 = `ratchet.effective_stop_cents(stop_price_cents, neckline_cents, chandelier_line_cents(holding, conn), cost_px_cents)`（`stockgroup/traders/rules.py:55`、`account/ratchet.py:107`）；三种线全 0 时该行不出 |
+| `line_type` | `line_cents` 来自哪条线：`止损价` / `颈线` / `吊灯`（取 max 来源；并列取先出现者，顺序止损价→颈线→吊灯） |
+| `five_line_cents` | `Holding.hard_stop_line_cents()`（含费成本 × 0.95，ROUND_HALF_UP） |
+| `qty` | 持仓股数（全仓监控） |
+| `trigger_rule` | 固定文本：「甲：连续 3 日收盘低于线→次日开盘卖；乙：盘中触及 5% 线按该价卖（跳空按开盘价）」 |
+
+**两段都为空时必须如实为空**：不许用 0 价、占位行、「无挂单」占位行充数（那是 legacy md 的写法，不是 program JSON 的形态）。
+
+**legacy 产物不变**：`trader=legacy` 的旧 md 适配器（`cli/legacy_trader.py`）仍把条件监控行放在 `orders`（`cli-contracts.md` A-16 期望 rightlong orders 2 / right 1 不变）；legacy 产物永不进执行链（A-18 已拦），仅作展示，不与 program 的 `monitors` 混比。
+
+**序 6 比对边界**（用户 2026-12-16 口径「与复盘 md 逐字段一致」）：program `orders` 对 md「次日交易计划」的可执行挂单行（买入行）；`monitors` 对 md「条件监控」卖出叙述行（右长 12-11：600941 102.2054×600、601398 8.7660×7700）；左长 md 写「无挂单」= `orders` 空，其 `monitors` 按持仓段止损线逐行比对。
+
+**实现归属**：`monitors` 的产出函数（`rules.effective_stop_line` + 新建 `stockgroup/cli/monitors.py::monitors_payload(holdings, conn)` + `build_payload` 加 `"monitors"` 键）与 `brief` 条件监控段（`Report/model.py::MonitorLine` / `AccountSummary.monitors` / `_monitors_table`）已由 `specs/001-stockgroup-pipeline/contracts/daily-write-gaps-contracts.md`（W265，2026-12-18）定接口，**归属该契约**；本契约只定口径。`orders` 的买入侧（`stockgroup/cli/buy_orders.py::build_buy_orders`、`orders_payload` 之后拼买入、`next_trading_day`）亦归该契约。`wechat.py` 不改（用户 12-11 拍板微信只写总盈亏 + 明日操作计划）；裁定见 `docs/决策/裁定_20261218_每日写库缺口Q1Q9与实现派工.md`。
+
+---
+
 ## 三、三个插件契约
 
 ### 3.1 `rightlong`（R_S，右侧长期持有）

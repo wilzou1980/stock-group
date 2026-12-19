@@ -35,6 +35,7 @@ from stockgroup.report.model import (
     AccountSummary,
     FunnelStat,
     HoldingLine,
+    MonitorLine,
     OrderLine,
     ScreenSummary,
     TeamSummary,
@@ -105,6 +106,19 @@ def build_account(payload: dict[str, Any], prev_total_cents: int | None) -> Acco
         )
         for item in payload["orders"]
     )
+    monitors = tuple(
+        MonitorLine(
+            code=str(item["code"]),
+            name=str(item.get("name") or ""),
+            side=str(item["side"]),
+            line_cents=as_int(item["line_cents"], "monitors.line_cents"),
+            line_type=str(item["line_type"]),
+            five_line_cents=as_int(item["five_line_cents"], "monitors.five_line_cents"),
+            qty=as_int(item["qty"], "monitors.qty"),
+            trigger_rule=str(item["trigger_rule"]),
+        )
+        for item in payload.get("monitors", [])
+    )
     trades = tuple(
         TradeLine(
             code=str(item["code"]),
@@ -133,6 +147,7 @@ def build_account(payload: dict[str, Any], prev_total_cents: int | None) -> Acco
         prev_total_cents=prev_total_cents,
         holdings=holdings,
         orders=orders,
+        monitors=monitors,
         trades=trades,
         candidate_count=as_int(payload["candidate_count"], "candidate_count"),
     )
