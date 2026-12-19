@@ -298,12 +298,16 @@ def test_copies_md5_ok_and_incomplete(tmp_path: Path) -> None:
 
 
 def test_stop_count_and_ban_period(monkeypatch: pytest.MonkeyPatch) -> None:
-    """C-1/止损计数 + 禁买期：挂单三数相等、止损代码不与候选重合才 OK。"""
+    """C-1/止损计数 + 禁买期：挂单三数相等、止损代码不与候选重合才 OK。
+
+    R-2 起三数只数 `side=卖出` 的离场单，故本用例的订单显式带卖出方向；
+    其断言与原版逐字一致，只补方向键。
+    """
     stop = gates.OP_TYPE_STOP_LOSS
     payloads = _balanced_payloads()
     for tid in ALL_IDS:
         payloads[tid]["orders"] = [
-            {"code": "600000", "op_type": stop, "close_reason": "止损"}
+            {"code": "600000", "side": "卖出", "op_type": stop, "close_reason": "止损"}
         ]
         payloads[tid]["candidates"] = [{"code": "000001"}]
 
@@ -320,6 +324,76 @@ def test_stop_count_and_ban_period(monkeypatch: pytest.MonkeyPatch) -> None:
     bad_ban = gates._gate_ban_period(payloads)
     assert bad_ban.status == gates.ITEM_FAIL
     assert "right 同日止损又推荐" in bad_ban.detail
+
+
+def test_stop_count_sell_side_only_when_buy_orders_mixed() -> None:
+    """R-4①：orders 混入形态正确的买入单 → 整体 OK，且 OK 明细只数卖出方向。"""
+    payloads = _balanced_payloads()
+    payloads["rightlong"]["orders"] = [
+        {
+            "code": "600941",
+            "side": "卖出",
+            "op_type": gates.OP_TYPE_STOP_LOSS,
+            "close_reason": "止损",
+        },
+        {"code": "600930", "side": "买入", "op_type": "买入", "close_reason": ""},
+    ]
+    item = gates._gate_stop_count(payloads)
+    assert item.status == gates.ITEM_OK, item.detail
+    assert item.detail.startswith("1 条离场挂单"), item.detail
+    assert "买入挂单 1 条" in item.detail, item.detail
+
+
+def test_stop_count_rejects_buy_order_with_close_reason() -> None:
+    """R-4②：买入单 close_reason 非空 → FAIL，明细含「买入挂单」与代码。"""
+    payloads = _balanced_payloads()
+    payloads["right"]["orders"] = [
+        {"code": "600930", "side": "买入", "op_type": "买入", "close_reason": "止损"}
+    ]
+    item = gates._gate_stop_count(payloads)
+    assert item.status == gates.ITEM_FAIL
+    assert "买入挂单" in item.detail, item.detail
+    assert "600930" in item.detail, item.detail
+
+
+def test_stop_count_rejects_unknown_side() -> None:
+    """R-4③：side 为未知值 → FAIL，明细含「方向未知」，不静默忽略。"""
+    payloads = _balanced_payloads()
+    payloads["leftlong"]["orders"] = [
+        {"code": "600000", "side": "加仓", "op_type": "止损", "close_reason": "止损"}
+    ]
+    item = gates._gate_stop_count(payloads)
+    assert item.status == gates.ITEM_FAIL
+    assert "方向未知" in item.detail, item.detail
+    assert "加仓" in item.detail, item.detail
+
+
+def test_stop_count_rejects_missing_side() -> None:
+    """R-2：卖出单缺 side → FAIL「方向未知」，不许把无方向单当离场单放行。"""
+    payloads = _balanced_payloads()
+    payloads["right"]["orders"] = [
+        {"code": "600000", "op_type": "止损", "close_reason": "止损"}
+    ]
+    item = gates._gate_stop_count(payloads)
+    assert item.status == gates.ITEM_FAIL
+    assert "方向未知" in item.detail, item.detail
+
+
+def test_stop_count_rejects_buy_order_with_stop_op_type() -> None:
+    """R-2 补：买入单 op_type 写成止损 → FAIL，明细含「买入挂单」与 op_type。"""
+    payloads = _balanced_payloads()
+    payloads["right"]["orders"] = [
+        {
+            "code": "600930",
+            "side": "买入",
+            "op_type": gates.OP_TYPE_STOP_LOSS,
+            "close_reason": "",
+        }
+    ]
+    item = gates._gate_stop_count(payloads)
+    assert item.status == gates.ITEM_FAIL
+    assert "买入挂单" in item.detail, item.detail
+    assert "op_type" in item.detail, item.detail
 
 
 # --------------------------------------------- C-2: 独立跳过态（DEFERRED / 阶段 SKIP）

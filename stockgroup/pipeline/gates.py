@@ -42,6 +42,7 @@ from typing import Any
 
 from stockgroup import config
 from stockgroup.account import ledger
+from stockgroup.account.models import OP_TYPE_BUY, SIDE_BUY, SIDE_SELL
 from stockgroup.cli.report_io import (
     MIRROR_BRIEF,
     MIRROR_WECHAT,
@@ -676,13 +677,24 @@ def _gate_copies_md5(
 
 
 def _gate_stop_count(trader_payloads: dict[str, dict[str, Any]]) -> GateItem:
-    """项 7：止损挂单数与清仓原因必须对齐。
+    """项 7：卖出挂单的止损数与清仓原因必须对齐，买入挂单另按买入口径校验。
 
     功能：
-        `orders` 里每一条都是离场计划，`op_type` 应为「止损」，且 `close_reason`
-        必须非空（006 迁移的 CHECK 要求卖出填清仓原因）。本项统计三账户的挂单数，
-        校「挂单条数 == 清仓原因非空条数 == op_type 为止损条数」，三个数不等即失败。
-        只数不参与买卖判断，纯一致性校验。
+        `orders` 自 W268 起是「卖出在前、买入在后」的混装数组（`cli/trader_run.py`
+        的 `orders_payload(decisions) + buy_orders`，裁定 R-1 保留该结构，下游
+        `settle-orders` 买入侧按混装消费）。本项按 `side` 分流：
+
+        - `side == "卖出"`：计入原有三数，校「卖出挂单数 == `op_type` 为止损数 ==
+          `close_reason` 非空数」，三个数不等即失败（口径与 W268 前一致）；
+        - `side == "买入"`：不参与上述三数，改校 `op_type == "买入"` 且
+          `close_reason` 为空串，违反即失败，明细写明账户、代码与违反项；
+        - `side` 缺失或为其它值：判失败并写「方向未知」，不静默忽略——防止以后
+          新增方向（加仓、调仓等）被漏统计。
+
+        只数卖出方向的理由：买入挂单的合法形态是 `op_type="买入"`、
+        `close_reason=""`，旧口径把它们当离场单，导致「当日只要有买入挂单，
+        三数必不等」的误判（W273 测出的 P1）。裁定见
+        `docs/决策/裁定_20261219_W273止损计数门禁与买入挂单.md` 的 R-2/R-3。
 
     参数：
         trader_payloads: 三个交易员载荷。
@@ -696,16 +708,40 @@ def _gate_stop_count(trader_payloads: dict[str, dict[str, Any]]) -> GateItem:
     total_orders = 0
     stop_orders = 0
     with_reason = 0
+    buy_orders = 0
+    problems: list[str] = []
     for trader_id in config.ACCOUNT_IDS:
         payload = trader_payloads.get(trader_id)
         if payload is None:
             return _item(GATE_STOP_COUNT, ITEM_FAIL, f"缺 {trader_id} 载荷")
         for order in payload.get("orders") or ():
-            total_orders += 1
-            if order.get("op_type") == OP_TYPE_STOP_LOSS:
-                stop_orders += 1
-            if str(order.get("close_reason") or "").strip():
-                with_reason += 1
+            side = order.get("side")
+            code = str(order.get("code") or "")
+            if side == SIDE_SELL:
+                total_orders += 1
+                if order.get("op_type") == OP_TYPE_STOP_LOSS:
+                    stop_orders += 1
+                if str(order.get("close_reason") or "").strip():
+                    with_reason += 1
+                continue
+            if side == SIDE_BUY:
+                buy_orders += 1
+                # 买入单 op_type 必须是「买入」，不得写成止损/止盈
+                if order.get("op_type") != OP_TYPE_BUY:
+                    problems.append(
+                        f"{trader_id} 代码 {code} 买入挂单 op_type="
+                        f"{order.get('op_type')!r}，应为「买入」"
+                    )
+                # 买入单不得填清仓原因：close_reason 是卖出侧字段（data-model §2.5）
+                if str(order.get("close_reason") or "").strip():
+                    problems.append(
+                        f"{trader_id} 代码 {code} 买入挂单 close_reason 非空："
+                        f"{order.get('close_reason')!r}，买入单须为空串"
+                    )
+                continue
+            problems.append(f"{trader_id} 代码 {code} 方向未知：{side!r}")
+    if problems:
+        return _item(GATE_STOP_COUNT, ITEM_FAIL, "；".join(problems))
     if not (total_orders == stop_orders == with_reason):
         return _item(
             GATE_STOP_COUNT,
@@ -713,7 +749,10 @@ def _gate_stop_count(trader_payloads: dict[str, dict[str, Any]]) -> GateItem:
             f"挂单 {total_orders} 条，op_type 止损 {stop_orders} 条，"
             f"清仓原因非空 {with_reason} 条，三者必须相等",
         )
-    return _item(GATE_STOP_COUNT, ITEM_OK, f"{total_orders} 条离场挂单，止损类型与清仓原因齐备")
+    detail = f"{total_orders} 条离场挂单，止损类型与清仓原因齐备"
+    if buy_orders:
+        detail += f"；另有买入挂单 {buy_orders} 条，op_type 与清仓原因合规"
+    return _item(GATE_STOP_COUNT, ITEM_OK, detail)
 
 
 def _gate_ban_period(trader_payloads: dict[str, dict[str, Any]]) -> GateItem:

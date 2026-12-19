@@ -425,6 +425,8 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 | 3 | **选股** | 等价命令 7 `screen`（主口径 + `tier_east` 两套） | 两套口径 `A+B+C+D == 可交易池` | `2` 分档不闭合 |
 | 4 | **交易员决策** | 等价命令 6 `trader` ×3（`rightlong`/`leftlong`/`right`，并行） | 三份 `trader_<id>_<d>.json` 全部产出且四等式平 | `2` 四等式不平 |
 | 5 | **全轮校验** | `pipeline/gates.py`：四式、漏斗闭合、止损计数、禁买期、附件指纹 | 六项全过（FR-155） | `2` 任一不过 |
+
+> **「止损计数」口径（2026-12-19 裁定 R-2/R-3，`docs/决策/裁定_20261219_W273止损计数门禁与买入挂单.md`）**：W268 起 `orders` 是**卖出在前、买入在后**的混装数组（`cli/trader_run.py:994`，下游 `settle-orders` 买入侧按此消费，不得拆开）。故本项只统计 `side == "卖出"` 的离场单，校「卖出挂单数 == `op_type` 为止损数 == `close_reason` 非空数」；`side == "买入"` 的单**不参与**该三数，改校 `op_type == "买入"` 且 `close_reason` 为空串；`side` 缺失或为其它值一律 FAIL「未知方向」，不静默忽略。
 | 6 | **报告** | 等价命令 8 `report`（不含发信） | 四份产物齐全且 `self-check` 三项 `OK` | `2` self-check 不过 |
 | 7 | **邮件** | 命令 8 的 `--send-mail` 段 | 实发成功且 `mail.log` 有记录 | `2` 未实发 |
 | — | （不是阶段）写 skip flag | `data/tmp/skip_daily_<d>.flag` | — | 写失败不改退出码，只记 stderr |
@@ -511,7 +513,7 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 
 退出码：落库失败（`GateFailure` 持仓行缺失/超卖/账户行缺失，或 `sqlite3.IntegrityError`）→ 阶段 4 记 `FAIL`、`error.code = gate_failure`、退出码 `2`，下游一个都不跑。落库成功或全 skip → 阶段 4 仍 `OK`，退出码不变。
 
-可观测：① 阶段 4 的 message（落在 `run_progress.json` 的 `stages[].message`、`--json` 的 `stages[].detail`）在 `--commit` 时追加 `commit trade=<带符号增量> holding=<带符号增量> ratchet=<带符号增量> stopcount=<带符号增量> cash=<三账户现金合计带符号增量分>`（例：`commit trade=+1 holding=-1 ratchet=-1 stopcount=-3 cash=+6130091`；清仓会减 `holding` 行并删 `ratchet`/`stopcount` 行，故增量可为负）；② `--json` 顶层多 `commit` 对象 `{"enabled":true,"tables":{...},"cash_cents":{...},"receipts":{"insert":N,"skip":N}}`，关闭时 `{"enabled":false}`；③ 不加 `--commit` 时四表与 `account.cash_cents` 逐项不变（回归用例断言六项全等）。
+可观测：① 阶段 4 的 message（落在 `run_progress.json` 的 `stages[].message`、`--json` 的 `stages[].detail`）在 `--commit` 时追加 `commit trade=<带符号增量> holding=<带符号增量> ratchet=<带符号增量> stopcount=<带符号增量> cash=<三账户现金合计带符号增量分>`（例：`commit trade=+1 holding=-1 ratchet=-1 stopcount=-3 cash=+6130091`；清仓会减 `holding` 行并删 `ratchet`/`stopcount` 行，故增量可为负）；② `--json` 顶层多 `commit` 对象 `{"enabled":true,"tables":{...},"cash_cents":<int>,"receipts":{"insert":N,"skip":N}}`，关闭时 `{"enabled":false}`；`cash_cents` 为**三账户现金合计增量（整数分）**，实测 `pipeline/runner.py:1088` 给 int（2026-12-19 裁定 R-3 订正：原写 `{...}` 字典，与实现不符，按实现改正文）；③ 不加 `--commit` 时四表与 `account.cash_cents` 逐项不变（回归用例断言六项全等）。
 
 ### 9.1 进度文件契约（UI 唯一进度来源）
 
