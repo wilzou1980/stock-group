@@ -16,6 +16,7 @@
 - 各命令末尾的「**退出码**」一行只列该命令可能返回的码；码的含义与触发条件见 **附录 B**。
 - 日期一律按**位置参数**传，两种书写格式的归一化规则见 **附录 A**。
 - `--json` 的通用形态、字段类型约定与各命令字段表见 **附录 D**。
+- 门禁明细 `gates_<YYYYMMDD>.json` 的结构与 UI 只读读取器（`stockgroup/ui/sources.py`）的字段契约，权威定义见 `specs/001-stockgroup-pipeline/data-model.md` §8（权威 data-model 在 `specs/001-stockgroup-pipeline/data-model.md`，非 `contracts/` 下）。
 
 **命令清单（本文 17 章 = 实测已注册 17 个子命令，差异已清零，见上条）**：`init`（命令 1）、`account init`（命令 2）、`ingest`（命令 3）、`ingest-hub`（命令 4）、`check`（命令 5）、`trader`（命令 6）、`screen`（命令 7）、`report`（命令 8）、`run`（命令 9）、`caliber-diff`（命令 10）、`bench`（命令 11）、`collect`（命令 12）、`ui`（命令 13，**2026-12-15 W238 已注册**，见该节状态注记）、`switches`（命令 14，**2026-12-15 W238 已实现**，见该节状态注记）、`settle-orders`（命令 15，**2026-12-15 W239 已实现**，见该节状态注记）、`settle-buys`（命令 16，**2026-12-15 W242 补专章**，实现早于本章，见该节状态注记）、`k1`（命令 17，**2026-12-15 W242 补专章**，实现早于本章，见该节状态注记）。
 

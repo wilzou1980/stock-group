@@ -65,7 +65,21 @@ from stockgroup.cli.schema import _display_path
 from stockgroup.data import check, db
 from stockgroup.data.port_impl import HubDataPort
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
-from stockgroup.pipeline.gates import GateResult, run_gates
+from stockgroup.pipeline.gates import (
+    GATE_ATTACHMENT_MD5,
+    GATE_BAN_PERIOD,
+    GATE_COPIES_MD5,
+    GATE_FUNNEL,
+    GATE_STOP_COUNT,
+    GATE_TEAM_EQUATIONS,
+    GATE_TEN_CRITERIA,
+    GATE_TIER_SUM,
+    ITEM_DEFERRED,
+    ITEM_FAIL,
+    ITEM_OK,
+    GateResult,
+    run_gates,
+)
 from stockgroup.pipeline.progress import (
     STAGE_CHECK,
     STAGE_COLLECT,
@@ -82,6 +96,28 @@ LOCK_FILE_NAME: str = ".lock"
 
 # 失败记录文件的名字（契约 L463 要求门禁失败时写）
 FAILED_FILE_NAME: str = "FAILED.json"
+
+# 当日门禁明细文件名模板（W115：门禁阶段结束即落盘，供 UI 读取）
+GATES_FILE_TEMPLATE: str = "gates_{compact}.json"
+
+# 门禁项中文名 → 固定 key（W115 契约，八项一一对应）
+_GATE_ITEM_KEYS: dict[str, str] = {
+    GATE_TEAM_EQUATIONS: "team_equations",
+    GATE_TIER_SUM: "tier_sum",
+    GATE_FUNNEL: "funnel",
+    GATE_TEN_CRITERIA: "ten_criteria",
+    GATE_ATTACHMENT_MD5: "attachment_md5",
+    GATE_COPIES_MD5: "copies_md5",
+    GATE_STOP_COUNT: "stop_count",
+    GATE_BAN_PERIOD: "ban_period",
+}
+
+# 门禁内部三值 → UI 三值（OK 显示 PASS；DEFERRED 中性，不染红）
+_GATE_STATUS: dict[str, str] = {
+    ITEM_OK: "PASS",
+    ITEM_FAIL: "FAIL",
+    ITEM_DEFERRED: "DEFERRED",
+}
 
 # skip flag 的文件名模板，落在 `data/tmp/` 下（`plan.md:196`）
 SKIP_FLAG_TEMPLATE: str = "skip_daily_{compact}.flag"
@@ -1193,6 +1229,8 @@ def _stage_gates(
     result, error = _call_gates(
         outcome, as_of, as_of_compact, out_dir, args, include_report_items=False
     )
+    # W115：门禁结束即落盘，失败路径在写 FAILED.json 之前写
+    _write_gates_detail(out_dir, as_of, as_of_compact, result, error, STAGE_GATES)
     if error is not None:
         _mark_failure(progress, outcome, STAGE_GATES, "gate_failure", error, 2)
         return False
@@ -1334,6 +1372,8 @@ def _stage_gates_recheck(
     result, error = _call_gates(
         outcome, as_of, as_of_compact, out_dir, args, include_report_items=True
     )
+    # W115：复核同样落盘（同日同一文件，以复核结果为准覆盖）
+    _write_gates_detail(out_dir, as_of, as_of_compact, result, error, STAGE_GATES)
     if error is not None:
         _mark_failure(progress, outcome, STAGE_GATES, "gate_failure", error, 2)
         return False
@@ -1411,6 +1451,81 @@ def _call_gates(
         if port is not None:
             port.close()
     return result, None
+
+
+def _write_gates_detail(
+    out_dir: Path,
+    as_of: date,
+    as_of_compact: str,
+    result: GateResult | None,
+    error: str | None,
+    stage: str,
+) -> Path:
+    """把门禁八项结论落盘成 UI 可读取的明细文件（W115）。
+
+    功能：
+        门禁阶段结束即写 `gates_<YYYYMMDD>.json`，失败路径在写 `FAILED.json` 之前也写。
+        有 `result` 时逐项映射原文；没有（执行异常）时八项记 DEFERRED 并写明原因，
+        保证结构固定、UI 不会把它误读成通过。
+
+    参数：
+        out_dir: 当日产物目录。
+        as_of: 跑批日。
+        as_of_compact: 紧凑形式日期，用于文件名。
+        result: 门禁结论；执行异常时为 None。
+        error: 执行异常的消息；正常时为 None。
+        stage: 该项归属阶段名。
+
+    返回：写出的文件路径。
+
+    异常：无（落盘失败由调用方外层统一处理）。
+
+    副作用：写一个 gates json 文件。
+    """
+    generated_at = datetime.now(UTC).strftime(config.DATETIME_FORMAT_UTC)
+    if result is None:
+        # 执行异常没有逐项结论：八项记 DEFERRED，message 写明原因，不误报通过或失败
+        reason = error or "门禁执行异常，未产出逐项结论"
+        items = [
+            {
+                "key": key,
+                "label": name,
+                "status": "DEFERRED",
+                "message": reason,
+                "blocks_downstream": False,
+                "stage": stage,
+            }
+            for name, key in _GATE_ITEM_KEYS.items()
+        ]
+    else:
+        by_name = {item.name: item for item in result.items}
+        items = []
+        for name, key in _GATE_ITEM_KEYS.items():
+            gate_item = by_name.get(name)
+            if gate_item is None:
+                continue
+            items.append(
+                {
+                    "key": key,
+                    "label": name,
+                    "status": _GATE_STATUS[gate_item.status],
+                    "message": gate_item.detail,
+                    "blocks_downstream": gate_item.status == ITEM_FAIL,
+                    "stage": stage,
+                }
+            )
+    payload = {
+        "as_of": as_of.strftime(config.DATE_FORMAT_DASHED),
+        "generated_at": generated_at,
+        "items": items,
+    }
+    target = out_dir / GATES_FILE_TEMPLATE.format(compact=as_of_compact)
+    target.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return target
 
 
 def _stage_mail(progress: RunProgress, outcome: _Outcome, args: argparse.Namespace) -> None:

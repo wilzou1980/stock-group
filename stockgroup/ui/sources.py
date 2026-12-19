@@ -486,3 +486,310 @@ def collect_snapshot() -> dict[str, Any]:
         "gaps": read_gaps_files(),
         "stages": STAGE_NAMES,
     }
+
+
+# ---------- W115/W276：界面数据接入的六个只读读取器 ----------
+
+
+def _compact_of(as_of: str) -> str:
+    """把带横线的交易日转成产物文件名用的 8 位紧凑形式。
+
+    功能：统一 `data/outputs/<YYYYMMDD>/<产品>_<YYYYMMDD>.json` 的日期口径，
+          避免各处各自 replace 造成文件名对不上。
+    参数：
+        as_of: 形如 "2026-12-11" 的带横线日期串。
+    返回：形如 "20261211" 的紧凑日期串。
+    异常：无。
+    副作用：无。
+    """
+    return str(as_of).replace("-", "")
+
+
+def _read_output_json(path: Path) -> tuple[dict[str, Any] | None, str | None]:
+    """只读解析一个产物 JSON 文件，失败时返回错误文本而不抛异常。
+
+    功能：给六个读取器共用的文件读取入口，统一「文件不存在 / 解析失败 / 非对象」
+          三种失败形态，六个读取器只管组装字段。
+    参数：
+        path: 产物 JSON 的绝对路径。
+    返回：
+        (payload, error)；成功时 payload 为字典、error 为 None；
+        失败时 payload 为 None、error 为可读原因。
+    异常：无（OSError / JSONDecodeError / UnicodeDecodeError 内部消化）。
+    副作用：只读打开一个文件，绝不写盘。
+    """
+    if not path.is_file():
+        return None, f"文件不存在：{path}"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        return None, f"解析失败：{exc}"
+    if not isinstance(payload, dict):
+        return None, f"文件内容不是 JSON 对象：{path}"
+    return payload, None
+
+
+def read_holdings_detail() -> dict[str, Any]:
+    """读持仓明细：holding join account，再取当日收盘价算市值与浮盈亏。
+
+    功能：给出每票的账户名、成本、止损价、颈线与最新价，市值和浮盈亏一律整数分，
+          取价日取 bar 表 kind='daily' 的全局 MAX(trade_date)，与看板数据日同口径；
+          某票当日无 bar 行时最新价/市值/浮盈亏为 None，不补 0（0 是真实价格）。
+    参数：无（路径取 config.DB_PATH）。
+    返回：
+        {"ok": bool, "rows": [...], "price_date": "YYYY-MM-DD"|None,
+         "error": str|None}；
+        rows 每项含 code/account_id/account_name/trader/name/qty/cost_total_cents/
+        cost_px_cents/stop_price_cents/neckline_cents/buy_date/last_cents/
+        market_value_cents/profit_cents。
+    异常：无（sqlite3.Error 内部消化）。
+    副作用：只读打开数据库一次，不写盘。
+    """
+    if not config.DB_PATH.is_file():
+        return {"ok": False, "rows": [], "price_date": None,
+                "error": f"数据库不存在：{config.DB_PATH}"}
+    try:
+        conn = _open_readonly(config.DB_PATH)
+        try:
+            # 全局最新 daily 交易日：与 read_bar_latest_date 同口径，保证各票同日可比
+            latest_row = conn.execute(
+                "SELECT MAX(trade_date) FROM bar WHERE kind = 'daily'"
+            ).fetchone()
+            latest = str(latest_row[0]) if latest_row and latest_row[0] else None
+            # 该日各票收盘价（整数分）；缺失的票不进 prices，渲染侧显示 null
+            prices: dict[str, int] = {}
+            if latest is not None:
+                for bar_row in conn.execute(
+                    "SELECT code, close_cents FROM bar "
+                    "WHERE kind = 'daily' AND trade_date = ?", (latest,)
+                ):
+                    prices[str(bar_row[0])] = int(bar_row[1])
+            raw = conn.execute(
+                "SELECT h.code, h.account_id, a.trader, h.name, h.qty, "
+                "h.cost_total_cents, h.cost_px_cents, h.stop_price_cents, "
+                "h.neckline_cents, h.buy_date FROM holding h "
+                "LEFT JOIN account a ON a.id = h.account_id "
+                "ORDER BY h.account_id, h.code"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return {"ok": False, "rows": [], "price_date": None,
+                "error": f"读取持仓明细失败：{exc}"}
+    rows: list[dict[str, Any]] = []
+    for item in raw:
+        code, account_id = str(item[0]), str(item[1])
+        trader, name = item[2], str(item[3])
+        qty, cost_total, cost_px = int(item[4]), int(item[5]), int(item[6])
+        stop, neckline, buy_date = int(item[7]), int(item[8]), item[9]
+        # 最新价为 None 时市值与浮盈亏也留 None，绝不拿 0 当价格
+        last = prices.get(code)
+        market_value = None if last is None else qty * last
+        profit = None if market_value is None else market_value - cost_total
+        rows.append({
+            "code": code,
+            "account_id": account_id,
+            "account_name": config.ACCOUNT_TRADER_NAMES.get(account_id, trader or ""),
+            "trader": trader,
+            "name": name,
+            "qty": qty,
+            "cost_total_cents": cost_total,
+            "cost_px_cents": cost_px,
+            "stop_price_cents": stop,
+            "neckline_cents": neckline,
+            "buy_date": buy_date,
+            "last_cents": last,
+            "market_value_cents": market_value,
+            "profit_cents": profit,
+        })
+    return {"ok": True, "rows": rows, "price_date": latest, "error": None}
+
+
+def read_trades(as_of: str) -> dict[str, Any]:
+    """读当日与前 5 个交易日的成交，含方向、离场类型与净额。
+
+    功能：取 trade 表中不晚于 as_of 的最近 6 个不同交易日（当日 + 前 5 个）
+          的全部流水，供 UI 展示近期买卖与净额。
+    参数：
+        as_of: 形如 "2026-12-07" 的带横线交易日。
+    返回：
+        {"ok": bool, "rows": [...], "dates": [...], "error": str|None}；
+        rows 每项含 trade 表 15 个原字段（含 side/op_type/close_reason/
+        net_proceeds_cents），dates 为取到的交易日倒序列表。
+    异常：无（sqlite3.Error 内部消化）。
+    副作用：只读打开数据库一次，不写盘。
+    """
+    if not config.DB_PATH.is_file():
+        return {"ok": False, "rows": [], "dates": [],
+                "error": f"数据库不存在：{config.DB_PATH}"}
+    try:
+        conn = _open_readonly(config.DB_PATH)
+        try:
+            # 最近 6 个交易日（含 as_of 当日，若当日非交易日则自然前移）
+            dates = [str(row[0]) for row in conn.execute(
+                "SELECT DISTINCT trade_date FROM trade WHERE trade_date <= ? "
+                "ORDER BY trade_date DESC LIMIT 6", (as_of,)
+            )]
+            if dates:
+                marks = ",".join("?" for _ in dates)
+                raw = conn.execute(
+                    "SELECT id, account_id, code, name, side, qty, price_raw_cents, "
+                    "cost_total_cents, net_proceeds_cents, fee_cents, tax_cents, "
+                    "trade_date, op_type, reason, close_reason FROM trade "
+                    f"WHERE trade_date IN ({marks}) ORDER BY trade_date DESC, id",
+                    dates,
+                ).fetchall()
+            else:
+                raw = []
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return {"ok": False, "rows": [], "dates": [],
+                "error": f"读取成交失败：{exc}"}
+    fields = (
+        "id", "account_id", "code", "name", "side", "qty", "price_raw_cents",
+        "cost_total_cents", "net_proceeds_cents", "fee_cents", "tax_cents",
+        "trade_date", "op_type", "reason", "close_reason",
+    )
+    return {"ok": True, "rows": [dict(zip(fields, row)) for row in raw],
+            "dates": dates, "error": None}
+
+
+def read_screen(as_of: str) -> dict[str, Any]:
+    """读当日选股产物：主池四档、m1_mode 三支与两成因、总计数。
+
+    功能：解析 `data/outputs/<d>/screen_<d>.json`，把主池 A/B/C/D 四档、
+          m1_mode 的 full/lite/none 三支与 none_no_source/none_suspended 两成因
+          以及总计 pool 如实呈现，缺字段留 None，不猜数。
+    参数：
+        as_of: 形如 "2026-12-11" 的带横线交易日（转紧凑定位产物）。
+    返回：
+        {"ok": bool, "as_of": str, "main": dict, "m1_mode": dict,
+         "pool": int|None, "error": str|None}；
+        文件缺失时 ok=False、main/m1_mode 为空字典、error 写明原因。
+    异常：无（文件读取内部消化）。
+    副作用：只读一个 JSON 文件，不写盘。
+    """
+    compact = _compact_of(as_of)
+    payload, error = _read_output_json(
+        config.OUTPUTS_DIR / compact / f"screen_{compact}.json"
+    )
+    if payload is None:
+        return {"ok": False, "as_of": as_of, "main": {}, "m1_mode": {},
+                "pool": None, "error": error}
+    main, m1_mode = payload.get("main") or {}, payload.get("m1_mode") or {}
+    return {
+        "ok": True,
+        "as_of": payload.get("as_of", as_of),
+        "main": {key: main.get(key) for key in ("A", "B", "C", "D", "sum")},
+        "m1_mode": {key: m1_mode.get(key) for key in (
+            "full", "lite", "none", "none_no_source", "none_suspended"
+        )},
+        "pool": payload.get("pool"),
+        "error": None,
+    }
+
+
+# 当日结论字段：逐字取 trader_<id>_<d>.json 的键，不改写成别名
+_TRADER_SUMMARY_KEYS: tuple[str, ...] = (
+    "as_of", "total_asset_cents", "principal_cents", "profit_cum_cents",
+    "profit_cum_pct", "profit_day_cents", "profit_day_pct", "cash_cents",
+    "market_value_cents", "candidate_count",
+)
+
+
+def read_trader_plans(as_of: str) -> dict[str, Any]:
+    """读三位交易员的当日结论与次日挂单：卖出按离场类型、买入按计划。
+
+    功能：解析三份 `trader_<id>_<d>.json`（id 取 config.ACCOUNT_IDS），
+          抽出当日结论摘要与次日挂单；卖出单保留 op_type/close_reason，
+          买入单保留完整 plan；某份缺失只在对应条目里记 error，不影响其余。
+    参数：
+        as_of: 形如 "2026-12-11" 的带横线交易日。
+    返回：
+        {"ok": bool, "traders": [...], "error": str|None}；
+        每个 trader 条目含 trader_id/ok/trader/as_of/summary/sell_orders/
+        buy_orders/error；三份全缺时 ok=False。
+    异常：无（文件读取内部消化）。
+    副作用：只读三个 JSON 文件，不写盘。
+    """
+    compact = _compact_of(as_of)
+    traders: list[dict[str, Any]] = []
+    any_ok = False
+    for trader_id in config.ACCOUNT_IDS:
+        payload, error = _read_output_json(
+            config.OUTPUTS_DIR / compact / f"trader_{trader_id}_{compact}.json"
+        )
+        if payload is None:
+            traders.append({"trader_id": trader_id, "ok": False, "error": error,
+                            "summary": {}, "sell_orders": [], "buy_orders": []})
+            continue
+        any_ok = True
+        sell_orders, buy_orders = [], []
+        # 卖出单按 op_type/close_reason 记，买入单按 plan 记，其余方向不收录
+        for order in payload.get("orders") or []:
+            if str(order.get("side")) == "卖出":
+                sell_orders.append({key: order.get(key) for key in (
+                    "code", "name", "op_type", "close_reason", "qty",
+                    "price_cents", "exec_date", "deferred", "reason"
+                )})
+            elif str(order.get("side")) == "买入":
+                buy_orders.append({key: order.get(key) for key in (
+                    "code", "name", "plan", "qty", "price_cents", "exec_date",
+                    "deferred", "reason"
+                )})
+        traders.append({
+            "trader_id": trader_id,
+            "ok": True,
+            "trader": payload.get("trader"),
+            "as_of": payload.get("as_of"),
+            "summary": {key: payload.get(key) for key in _TRADER_SUMMARY_KEYS},
+            "sell_orders": sell_orders,
+            "buy_orders": buy_orders,
+            "error": None,
+        })
+    return {"ok": any_ok, "traders": traders,
+            "error": None if any_ok else "三位交易员计划均未落盘"}
+
+
+def read_gates(as_of: str) -> dict[str, Any]:
+    """读门禁八项明细：runner.py 在门禁阶段落盘的 gates_<d>.json。
+
+    功能：原样透传门禁明细的 as_of/generated_at/items，items 每项保留
+          key/label/status(PASS|FAIL|DEFERRED)/message 原文/
+          blocks_downstream/stage，缺失时明确写「当日门禁明细未落盘」。
+    参数：
+        as_of: 形如 "2026-12-11" 的带横线交易日。
+    返回：
+        {"ok": bool, "as_of": str, "generated_at": str|None,
+         "items": [...], "error": str|None}；缺失时 items 为空、error 写明原因。
+    异常：无（文件读取内部消化）。
+    副作用：只读一个 JSON 文件，不写盘。
+    """
+    compact = _compact_of(as_of)
+    payload, error = _read_output_json(
+        config.OUTPUTS_DIR / compact / f"gates_{compact}.json"
+    )
+    if payload is None:
+        return {"ok": False, "as_of": as_of, "generated_at": None, "items": [],
+                "error": f"当日门禁明细未落盘：{error}"}
+    return {
+        "ok": True,
+        "as_of": payload.get("as_of", as_of),
+        "generated_at": payload.get("generated_at"),
+        "items": payload.get("items") or [],
+        "error": None,
+    }
+
+
+def read_equity_series() -> dict[str, Any]:
+    """净值序列读取入口：本轮不新造表，固定返回未落库空态。
+
+    功能：给 UI 一个稳定的调用点，但如实告知净值曲线尚未落库，
+          不拿总资产快照编造时间序列。
+    参数：无。
+    返回：{"ok": False, "rows": [], "error": "净值序列尚未落库"}。
+    异常：无。
+    副作用：无。
+    """
+    return {"ok": False, "rows": [], "error": "净值序列尚未落库"}

@@ -1684,3 +1684,31 @@ def cents_to_yuan(amount_cents: int) -> Decimal:
 5. **`account.id` 用可读标识 `'rightlong'` 还是 UUID**：规范允许 `TEXT PRIMARY KEY` 存 UUID 但未禁止业务键；我选了可读标识以便产物文件名与账户对应，需确认是否违规。（Q-20）
 6. ~~**`bar` 表体积从 193.2 MB 涨到 372.2 MB、灌库从 19.18 s 涨到 64.67 s 是否接受**~~ → **已接受**：用户 2026-12-05 原话「体积与灌库耗时翻倍接受，历史数据全量迁移」。最终形态（合规版 + `kind` 列）为 **409.2 MB / 82.67 s**，验收线定灌库 < 180 s、库 < 500 MB。（原 Q-21）
 7. ~~**历史迁移的区间不齐是否可接受**~~ → **已拍板（用户 2026-12-05）**：按推荐口径执行——A/B/C/C− 四段；截面统计强制 `trade_date >= '2024-04-17'`；无分位日按 B 段口径跑并标「无源」。全量迁的是**磁盘上存在的数据**，行情 `MIN(trade_date)`=2023-11-28 但只有 1 只（002731 停牌前移窗口），此前 92 天合计 4,349 行；`pct_local` 只有 8 天；10 表全齐只有 5 天。详见 §6.2 与 `plan.md`「历史数据全量迁移」章。（Q-25）
+
+## 八、界面数据接入的只读产物与读取器契约（W115/W276 一次性豁免新增）
+
+> 本节由开发经理一次性豁免（仅 W115/W276 有效，不自动继承后续单）新增，用于固化门禁明细落盘结构与 UI 只读读取器的返回字段。权威 data-model 在本文件（非 `contracts/` 下）。既有章节不受本节影响。
+
+### 8.1 门禁明细产物 `data/outputs/<YYYYMMDD>/gates_<YYYYMMDD>.json`
+
+- 落盘时机：阶段「全轮校验」门禁阶段结束即写；门禁失败时**先写 gates json，再写 FAILED.json**。
+- 顶层字段：`as_of`（`YYYY-MM-DD`）、`generated_at`（UTC，`%Y-%m-%d %H:%M:%S`）、`items`（数组）。
+- `items` 每项字段：
+  - `key`：八项固定键，顺序 `team_equations|tier_sum|funnel|ten_criteria|attachment_md5|copies_md5|stop_count|ban_period`。
+  - `label`：门禁中文名。
+  - `status`：三值枚举 `PASS|FAIL|DEFERRED`。`PASS`=已复核且通过；`FAIL`=已复核且不通过（阻断下游）；`DEFERRED`=本次未要求复核（UI 显示中性「未复核」，非红）。
+  - `message`：门禁原文说明，逐字保留，不改写。
+  - `blocks_downstream`：`bool`。逐项按 `gate_item.status == ITEM_FAIL` 推导——只有 `FAIL` 阻断下游，`DEFERRED` 不阻断（该属性在 `GateResult`，`GateItem` 本身无此字段）。
+  - `stage`：门禁所属阶段名。
+- 失败或异常时：八项全部记 `DEFERRED`，`message` 写明原因，文件仍落盘。
+
+### 8.2 UI 只读读取器字段契约（`stockgroup/ui/sources.py`）
+
+六个读取器全部返回 `{"ok": bool, ...}`，异常内部消化、`ok=False` 体现，绝不向上抛、绝不写盘。
+
+- `read_holdings_detail()` → `{ok, rows, price_date, error}`。`rows` 每项含 `code/account_id/account_name/trader/name/qty/cost_total_cents/cost_px_cents/stop_price_cents/neckline_cents/buy_date/last_cents/market_value_cents/profit_cents`；`price_date` 取 `MAX(trade_date) FROM bar WHERE kind='daily'`；某票当日无 bar 行时 `last_cents/market_value_cents/profit_cents` 为 `null`（不补 0）；金额一律整数分。
+- `read_trades(as_of)` → `{ok, rows, dates, error}`。取 `trade_date <= as_of` 最近 6 个不同交易日（含当日，非交易日自然前移）全部流水，`dates` 为该交易日倒序列表，`rows` 为 trade 表 15 字段（`id/account_id/code/name/side/qty/price_raw_cents/cost_total_cents/net_proceeds_cents/fee_cents/tax_cents/trade_date/op_type/reason/close_reason`）。
+- `read_screen(as_of)` → `{ok, as_of, main, m1_mode, pool, error}`。取 `data/outputs/<d>/screen_<d>.json`；`main` 为 `A/B/C/D/sum` 五档，`m1_mode` 为 `full/lite/none/none_no_source/none_suspended` 五字段，`pool` 为整数总计；缺字段留 `null`，文件缺失时 `ok=False`、`main/m1_mode` 为空字典。
+- `read_trader_plans(as_of)` → `{ok, traders, error}`。取三份 `trader_<id>_<d>.json`（`id` 取 `config.ACCOUNT_IDS`）；每个 trader 条目含 `trader_id/ok/trader/as_of/summary/sell_orders/buy_orders/error`；卖出单保留 `op_type/close_reason`，买入单保留 `plan`；单份缺失只在对应条目记 `error`，三份全缺时 `ok=False`、`error="三位交易员计划均未落盘"`。
+- `read_gates(as_of)` → `{ok, as_of, generated_at, items, error}`。原样透传 8.1 的 `as_of/generated_at/items`（含每项 `status` 三值、`blocks_downstream`、`stage`、`message` 原文）；缺失时 `items=[]`、`error` 含「当日门禁明细未落盘」。
+- `read_equity_series()` → `{ok: false, rows: [], error: "净值序列尚未落库"}`。本轮不新造表，固定返回未落库空态，不拿总资产快照编造时间序列。
