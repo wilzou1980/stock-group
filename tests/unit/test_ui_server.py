@@ -99,6 +99,36 @@ def _request(
 
 # ============ 零、真实产物目录守卫（任何用例都不许写进 data/outputs/） ============
 
+def _make_fake_db(path: Path) -> Path:
+    """造一个几 KB 的假库，供 `POST /api/run` 的用例当 `config.DB_PATH`。
+
+    功能：`stockgroup/ui/rollback.py::prepare()` 会在起子进程之前**整库复制**
+          `config.DB_PATH`。若用例没把 `DB_PATH` 指走，那次复制读的就是仓库里
+          真实的 433 MB 库；一旦哪个用例走到 abort/restore，还会拿快照覆盖真库。
+          这里造一个带 `schema_version` 表的小库顶上，复制成本可忽略。
+    参数：
+        path: 假库文件路径（父目录不存在时自动创建）。
+    返回：该路径。
+    异常：建表失败由 sqlite3 抛出（不吞）。
+    副作用：写一个 sqlite 文件（在 `data/tmp/` 下的临时目录里）。
+    """
+    import sqlite3 as _sqlite3
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = _sqlite3.connect(str(path))
+    try:
+        conn.execute(
+            "CREATE TABLE schema_version ("
+            "version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (1, 'test')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return path
+
 
 @pytest.fixture(autouse=True)
 def guard_real_outputs_dir() -> Any:
@@ -130,6 +160,34 @@ def guard_real_outputs_dir() -> Any:
         "用例污染了真实产物目录 data/outputs/："
         f"新增 {sorted(after - before)}，消失 {sorted(before - after)}。"
         "请把 config.OUTPUTS_DIR 指向临时目录，并替换 subprocess.Popen。"
+    )
+
+
+def _assert_db_not_real() -> None:
+    """断言当前 `config.DB_PATH` 不是仓库里那本真库（含它的 -wal/-shm）。
+
+    功能：把「用例绝不能拿真库当快照源」变成一条会当场红掉的判据。
+          `POST /api/run` 会 `rollback.prepare()` 整库复制 `config.DB_PATH`，
+          再走到 abort 就会用快照覆盖它——那是能弄丢数据的路径。
+          判据锚的是**真库文件本身**，不是「目录在 data/ 下」：本仓库的测试
+          临时目录本来就建在 `data/tmp/`（`out_root` fixture 用 `_w217_<uuid>`，
+          因为本机沙箱下 `tmp_path` 会 `PermissionError: [WinError 5]`），
+          按目录判会把所有正常隔离的用例一并判红。真库另有 `guard_real_outputs_dir`
+          守 `data/outputs/`，两者合起来覆盖「不许碰真实数据」这一条。
+    参数：无。
+    返回：无。
+    异常：
+        AssertionError: `config.DB_PATH` 解析后等于真库（或其旁挂文件）时抛出。
+    副作用：无（只读路径与模块常量）。
+    """
+    from stockgroup import config as _config
+
+    real_db = (Path(_config.DATA_DIR) / "stockgroup.db").resolve()
+    db_path = Path(_config.DB_PATH).resolve()
+    forbidden = {str(real_db), f"{real_db}-wal", f"{real_db}-shm"}
+    assert str(db_path) not in forbidden, (
+        f"测试不得指向真实库：config.DB_PATH={db_path} 就是仓库里那本真库。"
+        "请在用例里把它指到临时目录（见 _redirect_outputs）。"
     )
 
 
@@ -303,17 +361,32 @@ def out_root() -> Any:
 
 
 def _redirect_outputs(monkeypatch: pytest.MonkeyPatch, root: Path) -> Path:
-    """把 config.OUTPUTS_DIR 指向本用例的临时目录。
+    """把产物目录、库、临时目录三处一起指向本用例的临时目录。
 
-    功能：隔离 `.lock` 的位置，避免写到真实 `data/outputs/`。
+    功能：`POST /api/run` 现在会在起子进程之前调用
+          `stockgroup/ui/rollback.py::prepare()` **整库复制** `config.DB_PATH`。
+          只隔离 `OUTPUTS_DIR` 的三个后果都不轻：跑测试时反复复制仓库里那本
+          433 MB 真库；临时快照被写进真实的 `data/tmp/rollback/`；一旦某用例
+          走到 abort/restore，还会拿快照覆盖真库。故三处一起指走：
+            ① `OUTPUTS_DIR` → `root`（`.lock` 与当日产物目录）
+            ② `DB_PATH`     → `root/"db/stockgroup.db"`（几 KB 假库）
+            ③ `TMP_DIR`     → `root/"tmp"`（快照根与 skip flag）
     参数：
         monkeypatch: pytest 的 monkeypatch（用例结束自动还原）。
         root: `out_root` fixture 给出的临时目录。
     返回：该临时目录。
-    异常：无。
-    副作用：改一个模块级常量的指向，用后自动还原。
+    异常：
+        AssertionError: 三处指完后 `config.DB_PATH` 仍落在仓库 `data/` 下时抛出
+            （说明隔离没生效，绝不能让这种状态继续跑下去）。
+    副作用：改三个模块级常量的指向并建一个假库，用后由 monkeypatch 自动还原。
     """
     monkeypatch.setattr("stockgroup.config.OUTPUTS_DIR", root)
+    fake_db = _make_fake_db(root / "db" / "stockgroup.db")
+    monkeypatch.setattr("stockgroup.config.DB_PATH", fake_db)
+    tmp_dir = root / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr("stockgroup.config.TMP_DIR", tmp_dir)
+    _assert_db_not_real()
     return root
 
 
@@ -849,6 +922,103 @@ def test_post_unknown_api_is_404(running_server: tuple[str, int]) -> None:
     _host, port = running_server
     status, _headers, _payload = _request(port, "POST", "/api/anything")
     assert status == 404, f"未知 POST 路由必须 404，实际 {status}"
+
+
+def _sha256_file(path: Path) -> str:
+    """算文件的 sha256（分块读，真库 433 MB 也不吃内存）。
+
+    功能：给「真库一个字节都没动」提供可比的指纹。
+    参数：
+        path: 目标文件。
+    返回：十六进制摘要；文件不存在时返回空串。
+    异常：读取失败由 open 抛出。
+    副作用：只读。
+    """
+    import hashlib
+
+    if not path.is_file():
+        return ""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def test_prepare_snapshots_fake_db_and_never_touches_real_db(
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """启动前快照必须只复制隔离出来的假库，真库跑前跑后逐字节不变。
+
+    功能：这是「隔离生效」的反证。`POST /api/run` 在起子进程前会
+          `rollback.prepare()` 整库复制 `config.DB_PATH`：
+          ① 快照里的库必须与假库内容一致（sha256 相同），证明复制的是假库；
+          ② 仓库里真实 `data/stockgroup.db` 的 sha256 跑前跑后必须相同，
+             证明整条路径根本没打开过真库；
+          ③ 快照必须落在隔离出来的 `config.TMP_DIR` 下，不许写进真实
+             `data/tmp/rollback/`。
+    参数：
+        monkeypatch: pytest 的 monkeypatch（用例结束自动还原）。
+        out_root: 临时目录（`data/tmp/_w217_<uuid>`）。
+    返回：无。
+    异常：任一条件不满足即 AssertionError。
+    副作用：在临时目录里写快照；只读真库一次用于算摘要。
+    """
+    from stockgroup import config as _config
+    from stockgroup.ui import rollback
+
+    real_db = Path(_config.DATA_DIR) / "stockgroup.db"
+    real_before = _sha256_file(real_db)
+
+    _redirect_outputs(monkeypatch, out_root)
+    fake_db = Path(_config.DB_PATH)
+    fake_sha = _sha256_file(fake_db)
+    assert fake_sha, "前置：隔离出来的假库必须存在"
+
+    snap = rollback.prepare("2026-12-18", "20261218")
+    try:
+        assert snap.db_copy is not None and snap.db_copy.is_file(), (
+            f"快照里必须有库副本，实际 {snap}"
+        )
+        assert _sha256_file(snap.db_copy) == fake_sha, (
+            "快照里的库必须就是隔离出来的假库（sha256 不一致说明复制了别的库）"
+        )
+        snap_root = rollback.snapshot_root().resolve()
+        assert snap.dir_path.resolve().parent == snap_root, (
+            f"快照必须落在隔离的 TMP_DIR 下，实际 {snap.dir_path}，根 {snap_root}"
+        )
+        assert snap_root == (out_root / "tmp" / "rollback").resolve(), (
+            f"快照根必须来自隔离的 TMP_DIR，实际 {snap_root}"
+        )
+    finally:
+        rollback.discard(snap)
+
+    assert _sha256_file(real_db) == real_before, (
+        f"真库 {real_db} 在快照期间被读改：跑前 {real_before}，跑后 "
+        f"{_sha256_file(real_db)}（隔离没生效）"
+    )
+
+
+def test_redirect_outputs_isolates_db_and_tmp(
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """`_redirect_outputs()` 必须同时把库与临时目录指走，不是只指产物目录。"""
+    from stockgroup import config as _config
+
+    _redirect_outputs(monkeypatch, out_root)
+
+    assert Path(_config.OUTPUTS_DIR) == out_root, f"产物目录须指向临时根：{_config.OUTPUTS_DIR}"
+    assert Path(_config.DB_PATH) == out_root / "db" / "stockgroup.db", (
+        f"库须指向临时目录里的假库，实际 {_config.DB_PATH}"
+    )
+    assert Path(_config.TMP_DIR) == out_root / "tmp", (
+        f"临时目录须指向临时根下的 tmp，实际 {_config.TMP_DIR}"
+    )
+    assert Path(_config.DB_PATH).is_file(), "假库必须真的建出来"
+    # 隔离后仍能算作「不是真库」——这一条同时守住守卫本身没写错
+    _assert_db_not_real()
 
 
 # ============ 四、三页路由与空态 ============

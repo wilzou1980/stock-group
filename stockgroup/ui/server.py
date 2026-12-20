@@ -408,6 +408,30 @@ def _read_aborted_run(server: Any) -> dict[str, Any] | None:
     return record if isinstance(record, dict) else None
 
 
+def _discard_run_snapshot(server: Any) -> str | None:
+    """丢掉本次启动的启动前快照，返回被删的快照目录名。
+
+    功能：整轮跑成功后，这份快照**永远不会再被用到**（abort 只对在跑的子进程
+          有意义），而一份就是整个库的大小。故成功终态一到就删，不等
+          `prune(keep=3)` 慢慢轮换——否则连续几个成功日就会白占几 GB。
+          失败与「终止并回滚」的快照一律保留，供人工取证/回滚。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+    返回：被删掉的快照目录名；没有快照可删时返回 None。
+    异常：无（`shutil.rmtree` 在 `discard()` 里已 `ignore_errors=True`）。
+    副作用：删除 `data/tmp/rollback/<跑批日>_<时间戳>/` 整棵目录。
+    """
+    record = _read_launch_record(server)
+    if record is None:
+        return None
+    snapshot = record.get("snapshot")
+    if not isinstance(snapshot, rollback.Snapshot):
+        return None
+    name = snapshot.dir_path.name
+    rollback.discard(snapshot)
+    return name
+
+
 def _completed_progress_for(as_of: str) -> dict[str, Any] | None:
     """判断某交易日是否「真已完成」：进度文件存在且阶段状态表明整轮完成。
 
@@ -487,7 +511,11 @@ def _status_snapshot(server: Any) -> dict[str, Any]:
                             "stalled": False, "error": None, "path": None}
     # 读到终态（SUCCESS/FAILED）后就清掉本次启动记录，避免旧的已启动日期长期
     # 盖住后续新交易日；清掉之后下一次请求自然回落到最新交易日口径。
+    # 成功的那一轮顺手把启动前快照删掉：它再也不会被用到，而一份就是整个库。
+    # 失败的一轮保留快照（供人工取证/回滚），交给 prune(keep=3) 轮换。
     if launched and snap["progress"]["state"] in ("SUCCESS", "FAILED"):
+        if snap["progress"]["state"] == "SUCCESS":
+            _discard_run_snapshot(server)
         _clear_launch_record(server)
     return snap
 

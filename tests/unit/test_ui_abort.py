@@ -159,7 +159,12 @@ class _FakeProc:
         wrote: 子进程「写出来」的文件列表（回滚后应全部消失）。
     """
 
-    def __init__(self, lock_path: Path, day_dir: Path) -> None:
+    def __init__(
+        self,
+        lock_path: Path,
+        day_dir: Path,
+        progress_state: str = "RUNNING",
+    ) -> None:
         self.pid = 4321
         self.terminated = False
         self.killed = False
@@ -171,8 +176,15 @@ class _FakeProc:
         lock_path.write_text("pid=4321 at=test\n", encoding="utf-8")
         progress = day_dir / "run_progress.json"
         progress.write_text(
-            json.dumps({"as_of": RUN_DATE, "overall_status": "RUNNING"},
-                       ensure_ascii=False),
+            json.dumps(
+                {
+                    "as_of": RUN_DATE,
+                    "overall_status": progress_state,
+                    "exit_code": 0 if progress_state == "SUCCESS" else None,
+                    "stages": [],
+                },
+                ensure_ascii=False,
+            ),
             encoding="utf-8",
         )
         self.wrote.append(progress)
@@ -392,3 +404,104 @@ def test_abort_does_not_touch_data_collect(sandbox: Any, monkeypatch: pytest.Mon
 
     assert keep.is_file(), "回滚不得删除采集目录里的文件"
     assert _sha256(keep) == before, "回滚不得改动采集目录里的文件内容"
+
+
+def _snapshot_dirs() -> list[Path]:
+    """列出当前隔离快照根下的全部快照目录（按名字升序）。
+
+    功能：给「快照该留 / 该删」两类断言提供同一口径。
+    参数：无。
+    返回：快照目录列表；根不存在时为空列表。
+    异常：无。
+    副作用：只读目录项。
+    """
+    from stockgroup.ui import rollback
+
+    root = rollback.snapshot_root()
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.iterdir() if p.is_dir())
+
+
+def test_abort_keeps_snapshot_for_later(sandbox: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """终止并回滚之后，本次快照必须仍在（供人工取证/再回滚），只受 keep=3 轮换。"""
+    from stockgroup.ui import server as srv
+
+    day_dir = sandbox.outputs / RUN_COMPACT
+    lock_path = srv._run_lock_path(RUN_DATE)
+    monkeypatch.setattr(
+        srv.subprocess,
+        "Popen",
+        lambda argv, **_kwargs: _FakeProc(lock_path, day_dir),
+    )
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 2.0)
+
+    with _fresh_server() as port:
+        assert _request(port, "POST", "/api/run")[0] == 202
+        assert len(_snapshot_dirs()) == 1, "启动后必须正好留下一份启动前快照"
+        assert _request(port, "POST", "/api/run/abort")[0] == 200
+
+    dirs = _snapshot_dirs()
+    assert len(dirs) == 1, f"回滚后快照必须保留（供人工取证），实际 {dirs}"
+    assert (dirs[0] / "stockgroup.db").is_file(), (
+        f"保留下来的快照必须含库副本，实际 {sorted(p.name for p in dirs[0].iterdir())}"
+    )
+
+
+def test_success_terminal_discards_snapshot(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """整轮跑成功后，启动前快照必须当场删掉——它再也不会被用到，而一份就是整个库。
+
+    这条同时守住「只靠 prune(keep=3) 慢慢轮换」的错法：连续几个成功日会把
+    三份整库副本一直占着盘。失败/终止的快照仍保留（另两条用例守）。
+    """
+    from stockgroup.ui import server as srv
+
+    day_dir = sandbox.outputs / RUN_COMPACT
+    lock_path = srv._run_lock_path(RUN_DATE)
+    monkeypatch.setattr(
+        srv.subprocess,
+        "Popen",
+        lambda argv, **_kwargs: _FakeProc(lock_path, day_dir, progress_state="SUCCESS"),
+    )
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 2.0)
+
+    with _fresh_server() as port:
+        assert _request(port, "POST", "/api/run")[0] == 202
+        assert len(_snapshot_dirs()) == 1, "启动后必须先有一份启动前快照"
+        status, _headers, payload = _request(port, "GET", "/api/run-status")
+        data = json.loads(payload.decode("utf-8"))
+        assert status == 200, f"状态端点应 200，实际 {status}"
+        assert data["overall_status"] == "SUCCESS", f"前置：应读到成功终态，实际 {data}"
+
+    assert _snapshot_dirs() == [], (
+        f"成功后快照必须删掉，实际残留 {[p.name for p in _snapshot_dirs()]}"
+    )
+
+
+def test_failed_terminal_keeps_snapshot(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """失败终态必须保留快照：那天可能已经写了一半，需要人工取证或回滚。"""
+    from stockgroup.ui import server as srv
+
+    day_dir = sandbox.outputs / RUN_COMPACT
+    lock_path = srv._run_lock_path(RUN_DATE)
+    monkeypatch.setattr(
+        srv.subprocess,
+        "Popen",
+        lambda argv, **_kwargs: _FakeProc(lock_path, day_dir, progress_state="FAILED"),
+    )
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 2.0)
+
+    with _fresh_server() as port:
+        assert _request(port, "POST", "/api/run")[0] == 202
+        status, _headers, payload = _request(port, "GET", "/api/run-status")
+        data = json.loads(payload.decode("utf-8"))
+        assert status == 200, f"状态端点应 200，实际 {status}"
+        assert data["overall_status"] == "FAILED", f"前置：应读到失败终态，实际 {data}"
+
+    assert len(_snapshot_dirs()) == 1, (
+        f"失败后快照必须保留，实际 {[p.name for p in _snapshot_dirs()]}"
+    )
