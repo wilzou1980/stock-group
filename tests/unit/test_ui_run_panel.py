@@ -197,3 +197,30 @@ def test_js_polls_while_stalled_and_stops_on_terminal_states() -> None:
     assert 'overall === "NOT_STARTED"' in text
     assert "stopPolling();" in text
     assert 'if (overall === "SUCCESS") { announce("复盘完成"); }' in text, "SUCCESS 时须读屏播报「复盘完成」"
+
+
+def test_home_command_text_matches_latest_date_and_commit(running_server: tuple[str, int]) -> None:
+    """首页文案里的命令必须写明「最新交易日」且带 --commit，并与副标题一致。"""
+    _host, port = running_server
+    status, _headers, payload = _request(port, "GET", "/")
+    assert status == 200
+    text = payload.decode("utf-8")
+    assert "python -m stockgroup run &lt;最新交易日&gt; --commit" in text, (
+        "首页须给出带 --commit 的正确命令文案"
+    )
+    assert "&lt;当日&gt;" not in text, "首页不得残留旧占位符「<当日>」"
+    assert text.count("python -m stockgroup run &lt;最新交易日&gt; --commit") >= 2, (
+        "启动区说明与页脚文案都要同步为最新交易日 + --commit"
+    )
+    assert "启动最新交易日复盘" in text, "首页启动区标题须写明最新交易日"
+    assert "启动今日复盘" not in text, "首页不得残留「启动今日复盘」旧标题"
+    assert "真跑复盘并落库" in text, "启动区说明须写清会落库（--commit）"
+
+
+def test_js_comment_does_not_claim_no_db_write() -> None:
+    """前端脚本头注释不得再写「不写库」这种与 --commit 矛盾的说法。"""
+    text = JS_PATH.read_text(encoding="utf-8")
+    assert "不直接写库（落库由 CLI 子进程按 --commit 完成）" in text, (
+        "脚本头注释须如实说明落库由 CLI 子进程按 --commit 完成"
+    )
+    assert "不发任何业务参数" in text, "脚本仍须声明不发业务参数"

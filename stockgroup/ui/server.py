@@ -2,7 +2,8 @@
 
 功能：用 Python 标准库 `http.server` 提供三页只读看板与两个只读 `/api` 端点；
       唯一的写入口 POST /api/run 以 `subprocess` 调用
-      `python -m stockgroup run <当日>` 真跑流水线，并发第二个请求返回 409，
+      `python -m stockgroup run <最新交易日> --commit` 真跑流水线并落库，
+      并发第二个请求返回 409，
       绝不在 HTTP 处理器里直接写库、直接改表或直接调交易员函数。
 参数：create_server(port=0) 的端口；0 表示由系统分配空闲端口。
 返回：create_server 返回已绑定但未 serve_forever 的 HTTPServer 实例。
@@ -39,13 +40,14 @@ from stockgroup.ui import DEFAULT_HOST, DEFAULT_PORT
 from stockgroup.ui.render import render_page, render_run_status
 from stockgroup.ui.sources import (
     collect_snapshot,
+    read_bar_latest_date,
     read_equity_series,
     read_gates,
     read_holdings_detail,
+    read_run_progress,
     read_screen,
     read_trader_plans,
     read_trades,
-    today_dashed,
 )
 
 # ---------- 静态白名单：只有这里列出的路径可被取到，其余一律 404 ----------
@@ -84,6 +86,16 @@ API_RUN_PATH: str = "/api/run"
 # 两套锁必然出现「UI 认为在跑、CLI 认为没在跑」（契约 §13.11）。
 RUN_LOCK_FILE_NAME: str = ".lock"
 
+# 进度文件名：与 `pipeline/progress.py::PROGRESS_FILE_NAME` 同值，只读不写
+RUN_PROGRESS_FILE_NAME: str = "run_progress.json"
+
+# 已完成判定：阶段状态全部落在这一集合里（与契约 §9.1 一致）
+_COMPLETED_STAGE_STATUSES: frozenset[str] = frozenset({"OK", "SKIP"})
+
+# 本进程内「最近一次启动的 as_of」记录，挂在 server 实例上；
+# 该锁只保护这个内存属性的读写，不是第二套锁文件。
+_LAUNCH_STATE_LOCK = threading.Lock()
+
 # 起子进程后等它真正拿到锁的时限与轮询间隔。
 # 子进程要先 import 一遍包再走到阶段 0，给 5 秒足够；超时即如实报「未取得锁」。
 RUN_LOCK_CONFIRM_SECONDS: float = 5.0
@@ -103,28 +115,29 @@ def _run_command_text(as_of: str) -> str:
 
     功能：生成与 CLI 手册逐字一致的那条命令，供响应体 `command` 字段与测试比对。
     参数：
-        as_of: 跑批日，形如 2026-12-13。
+        as_of: 最新交易日，形如 2026-12-18。
     返回：
-        形如 `python -m stockgroup run 2026-12-13` 的字符串。
+        形如 `python -m stockgroup run 2026-12-18 --commit` 的字符串。
     异常：无。
     副作用：无（纯函数）。
     """
-    return f"python -m stockgroup run {as_of}"
+    return f"python -m stockgroup run {as_of} --commit"
 
 
 def _run_argv(as_of: str) -> list[str]:
     """拼出实际交给 subprocess 的参数表。
 
-    功能：用当前解释器（`sys.executable`）执行 `-m stockgroup run <当日>`，
+    功能：用当前解释器（`sys.executable`）执行
+          `-m stockgroup run <最新交易日> --commit`，
           保证与手动敲同一条命令完全等价，不另写一套启动逻辑。
     参数：
-        as_of: 跑批日。
+        as_of: 最新交易日。
     返回：
-        参数列表，首项为解释器绝对路径。
+        参数列表，首项为解释器绝对路径，末项恒为 `--commit`。
     异常：无。
     副作用：无（纯函数）。
     """
-    return [sys.executable, "-m", "stockgroup", "run", as_of]
+    return [sys.executable, "-m", "stockgroup", "run", as_of, "--commit"]
 
 
 def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
@@ -209,6 +222,125 @@ def _wait_for_lock(lock_path: Path, proc: Any) -> bool:
     return lock_path.is_file()
 
 
+def _record_launch_as_of(server: Any, as_of: str) -> None:
+    """记住本次按钮启动的 as_of（进程内状态，供 /api/run-status 定位进度文件）。
+
+    功能：把已确认拿到 CLI 锁的日期写到 server 实例属性上；新一次覆盖旧的。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+        as_of: 最新交易日，形如 2026-12-18。
+    返回：无。
+    异常：无。
+    副作用：改 server 实例上的一个属性；只动内存，不写盘。
+    """
+    with _LAUNCH_STATE_LOCK:
+        server.launched_as_of = as_of
+
+
+def _read_launch_as_of(server: Any) -> str | None:
+    """读取本次按钮启动的 as_of；没有启动记录时返回 None。
+
+    功能：供 /api/run-status 判断该读哪个输出目录。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+    返回：as_of 字符串（YYYY-MM-DD）或 None。
+    异常：无。
+    副作用：只读内存，不写盘。
+    """
+    with _LAUNCH_STATE_LOCK:
+        value = getattr(server, "launched_as_of", None)
+    return value if isinstance(value, str) and value else None
+
+
+def _clear_launch_as_of(server: Any) -> None:
+    """清理启动记录（仅当读到该日期进度已是终态 SUCCESS 时调用）。
+
+    功能：避免已完成的旧日期长期覆盖后续的新交易日口径。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+    返回：无。
+    异常：无。
+    副作用：删 server 实例上的属性；只动内存，不写盘。
+    """
+    with _LAUNCH_STATE_LOCK:
+        if hasattr(server, "launched_as_of"):
+            delattr(server, "launched_as_of")
+
+
+def _completed_progress_for(as_of: str) -> dict[str, Any] | None:
+    """判断某交易日是否「真已完成」：进度文件存在且阶段状态表明整轮完成。
+
+    功能：CLI 遇 skip flag 直接退出码 1，但不看退出码一条不认；
+          必须同时满足「进度文件存在」与「overall_status=SUCCESS 且各阶段全 OK/SKIP」，
+          两条件同时成立才返回进度字典，否则返回 None（由调用方按真失败回报）。
+    参数：
+        as_of: 跑批日期，形如 2026-12-18。
+    返回：
+        进度文件解析后的 dict；不满足条件时为 None。
+    异常：无（读取/解析失败一律视为「不满足」）。
+    副作用：只读一个 JSON 文件，不写盘。
+    """
+    compact = as_of.replace("-", "")
+    path = config.OUTPUTS_DIR / compact / RUN_PROGRESS_FILE_NAME
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("as_of") != as_of:
+        return None
+    if raw.get("overall_status") != "SUCCESS":
+        return None
+    stages = raw.get("stages")
+    if not isinstance(stages, list) or not stages:
+        return None
+    for stage in stages:
+        if not isinstance(stage, dict):
+            return None
+        if stage.get("status") not in _COMPLETED_STAGE_STATUSES:
+            return None
+    return raw
+
+
+def _status_snapshot(server: Any) -> dict[str, Any]:
+    """构造 /api/run-status 用的快照：进度目录优先取本次按钮启动的 as_of。
+
+    功能：有启动记录时读该 as_of 对应的 data/outputs/<紧凑日>/run_progress.json；
+          无启动记录时回落到库中最新交易日口径，并在响应里写明 date 与 date_source，
+          不猜日期。页面自身的 collect_snapshot 口径不受影响。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server），读其启动记录属性。
+    返回：
+        在 collect_snapshot 基础上改写 run_date/run_date_compact/progress，
+        并追加 date / date_source 字段的快照字典。
+    异常：无（读取失败由子函数内部消化）。
+    副作用：只读文件与内存，不写盘。
+    """
+    snap = collect_snapshot()
+    launched = _read_launch_as_of(server)
+    if launched:
+        target_date = launched
+        date_source = "launch_record"
+    else:
+        latest = read_bar_latest_date()
+        target_date = str(latest["date"])
+        date_source = str(latest.get("source") or "unavailable")
+    compact = target_date.replace("-", "")
+    snap["run_date"] = target_date
+    snap["run_date_compact"] = compact
+    snap["progress"] = read_run_progress(compact)
+    snap["date"] = target_date
+    snap["date_source"] = date_source
+    # 读到终态（SUCCESS/FAILED）后就清掉本次启动记录，避免旧的已启动日期长期
+    # 盖住后续新交易日；清掉之后下一次请求自然回落到最新交易日口径。
+    if launched and snap["progress"]["state"] in ("SUCCESS", "FAILED"):
+        _clear_launch_as_of(server)
+    return snap
+
+
 def _is_loopback_origin(origin: str, port: int) -> bool:
     """判断 Origin 是否为本页自身的回环来源。
 
@@ -278,7 +410,7 @@ def _run_failed_payload(
         "started": False,
         "reason": reason,
         "date": as_of,
-        "date_source": "server",
+        "date_source": "bar",
         "command": command,
     }
     payload.update(extra)
@@ -303,9 +435,36 @@ def _run_started_payload(as_of: str, command: str, pid: int) -> dict[str, Any]:
         "started": True,
         "reason": "已启动，进度见 data/outputs/<跑批日>/run_progress.json。",
         "date": as_of,
-        "date_source": "server",
+        "date_source": "bar",
         "command": command,
         "pid": pid,
+    }
+
+
+def _run_completed_payload(as_of: str, command: str) -> dict[str, Any]:
+    """拼「该交易日已完成、未重跑」的回包体（HTTP 200）。
+
+    功能：CLI 遇 skip flag 直接退出码 1，但只有同时确认进度文件存在且
+          阶段状态全为 OK/SKIP 时才会走到这里，故名正言顺地回 200 + started=false。
+    参数：
+        as_of: 最新交易日。
+        command: 本次实际拼出的命令行文本（不含 --force）。
+    返回：
+        可直接 JSON 序列化的字典；`completed=True` 供前端区分于被拒。
+    异常：无。
+    副作用：无。
+    """
+    return {
+        "ok": True,
+        "started": False,
+        "completed": True,
+        "reason": (
+            f"该交易日（{as_of}）已完成，未重跑；"
+            f"要重跑请用 run {as_of} --force"
+        ),
+        "date": as_of,
+        "date_source": "bar",
+        "command": command,
     }
 
 
@@ -546,7 +705,7 @@ class _BoardHandler(BaseHTTPRequestHandler):
             return False
         self._check_origin()
         if path == API_STATUS_PATH:
-            self._send_json(HTTPStatus.OK, render_run_status(collect_snapshot()))
+            self._send_json(HTTPStatus.OK, render_run_status(_status_snapshot(self.server)))
             return True
         self._send_json(
             HTTPStatus.NOT_FOUND,
@@ -583,14 +742,15 @@ class _BoardHandler(BaseHTTPRequestHandler):
         """处理 POST：唯一受控写入口 /api/run。
 
         功能：只接受 /api/run；其余路径 404。以 `subprocess` 起
-              `python -m stockgroup run <当日>`，并发控制复用 CLI 自己的
-              `data/outputs/<当日>/.lock`：锁已在（或本进程内已有一次正在起）
+              `python -m stockgroup run <最新交易日> --commit`，并发控制复用 CLI 自己的
+              `data/outputs/<最新交易日>/.lock`：锁已在（或本进程内已有一次正在起）
               → 409，不排队、不并发；真起起来了 → 202 + `started=true`。
-              请求体里的任何业务参数一律不采纳，日期取服务器当日。
+              请求体里的任何业务参数一律不采纳，日期取库中 bar 最新交易日。
         参数：无（从 self.path 与 self.rfile 取）。
         返回：无。
         异常：内部异常转 500。
-        副作用：起一个 CLI 子进程；不写库、不写文件、不碰 CLI 的锁文件。
+        副作用：起一个 CLI 子进程；写库、进度文件与 skip flag 均由该子进程按
+                `--commit` 契约完成，HTTP 处理器本身不直接写库、不碰 CLI 的锁文件。
         """
         raw_path = urlsplit(self.path).path
         path = unquote(raw_path)
@@ -622,6 +782,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
         """处理 /api/run：拿窗口期互斥后交给真实启动流程。
 
         功能：见模块级锁文件说明——并发以 CLI 的 `.lock` 为准。
+              as_of 取库中 bar 最新交易日（`read_bar_latest_date`，与页面同一来源）；
+              取不到就如实返回失败，不猜日期、不回退服务器当日。
               本方法只负责「进程内窗口期互斥 + 兜底异常」，具体分支见
               `_launch_or_reject`；拆开是为了单函数不超 60 行（代码规范 D-05 硬约束）。
         参数：无。
@@ -629,7 +791,18 @@ class _BoardHandler(BaseHTTPRequestHandler):
         异常：内部异常转 500（已在本方法内消化并打完整栈）。
         副作用：可能起 CLI 子进程、可能终止未取到锁的子进程。
         """
-        as_of = today_dashed()
+        latest = read_bar_latest_date()
+        if latest.get("source") != "bar" or not latest.get("date"):
+            detail = str(latest.get("error") or "bar 表无可用交易日")
+            self._reply_run_failure(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                "",
+                "",
+                f"取不到最新交易日：{detail}",
+                date_source="unavailable",
+            )
+            return
+        as_of = str(latest["date"])
         lock_path = _run_lock_path(as_of)
         command = _run_command_text(as_of)
 
@@ -669,8 +842,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
         功能：把 409/500 各分支的重复字典拼装收成一处，避免同一字段
               在多分支里写法走样（`started` 恒 False，不许被写成 True）。
         参数：
-            status: HTTP 状态码（409 或 500）。
-            as_of: 跑批日。
+            status: HTTP 状态码（409、500 或 503）。
+            as_of: 最新交易日。
             command: 实际执行的命令行文本。
             reason: 给用户看的中文原因。
             **extra: 附加字段，如 `lock_file`、`pid`、`exit_code`。
@@ -728,6 +901,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
             self._report_launch_not_confirmed(as_of, command, proc)
             return
 
+        # 记住本次按钮启动的 as_of，供 /api/run-status 定位进度文件（新一次覆盖旧的）
+        _record_launch_as_of(self.server, as_of)
         self._send_json(
             HTTPStatus.ACCEPTED,
             _dumps(_run_started_payload(as_of, command, proc.pid)),
@@ -755,6 +930,15 @@ class _BoardHandler(BaseHTTPRequestHandler):
                 f"{RUN_LOCK_CONFIRM_SECONDS:g} 秒内未取得 CLI 锁，"
                 "无法确认流水线在跑。请查 data/outputs/ 与进程状态。",
                 pid=proc.pid,
+            )
+            return
+        if exit_code == 1 and _completed_progress_for(as_of) is not None:
+            # 双重确认：退出码 1（skip flag 的约定退码）+ 进度文件为整轮完成，
+            # 才判「已完成、未重跑」；否则仍按真失败回报。
+            _record_launch_as_of(self.server, as_of)
+            self._send_json(
+                HTTPStatus.OK,
+                _dumps(_run_completed_payload(as_of, command)),
             )
             return
         self._reply_run_failure(

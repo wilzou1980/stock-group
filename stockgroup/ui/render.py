@@ -185,7 +185,7 @@ def _rail(current: str) -> str:
         '<span class="rail__sub">A 股程序化流水线</span>'
         "</div>"
         f'<div class="rail__nav">{"".join(links)}</div>'
-        '<div class="rail__foot">本机看板 · 只读<br>127.0.0.1</div>'
+        '<div class="rail__foot">本机看板 · 默认只读<br>127.0.0.1</div>'
         "</nav>"
     )
 
@@ -407,13 +407,13 @@ def _run_hero(kind: str, label: str) -> str:
     """
     behavior_note = (
         "点击后调用 <span class=\"num\">POST /api/run</span>，由 CLI "
-        "<span class=\"num\">python -m stockgroup run &lt;当日&gt;</span> 真跑复盘，"
+        "<span class=\"num\">python -m stockgroup run &lt;最新交易日&gt; --commit</span> 真跑复盘并落库，"
         "并在弹窗里每秒轮询进度；运行中按钮禁用，同一时刻只允许一个复盘（第二个请求返回 409）。"
     )
     return (
         '<section class="run-hero" aria-labelledby="run-title">'
         '<div class="run-hero__text">'
-        '<h2 class="run-hero__title" id="run-title">启动今日复盘</h2>'
+        '<h2 class="run-hero__title" id="run-title">启动最新交易日复盘</h2>'
         '<p class="run-hero__dek">'
         "一次跑完整条流水线：采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件。"
         "运行中按钮禁用，同一时刻只允许一个复盘。"
@@ -607,7 +607,7 @@ def _page_index(snap: dict[str, Any]) -> str:
         + _footline(
             (
                 '本机看板 · 只绑 <span class="num">127.0.0.1</span> · 唯一写入口 '
-                + '<span class="num">python -m stockgroup run &lt;当日&gt;</span>',
+                + '<span class="num">python -m stockgroup run &lt;最新交易日&gt; --commit</span>',
                 _as_of_note(snap),
             )
         )
@@ -1800,6 +1800,8 @@ def render_run_status(snapshot: dict[str, Any]) -> str:
         "as_of_error": snapshot["as_of_error"],
         "run_date": snapshot["run_date"],
         "run_date_compact": snapshot["run_date_compact"],
+        "date": snapshot.get("date", snapshot["run_date"]),
+        "date_source": snapshot.get("date_source", "run_date"),
         "overall_status": prog["state"],
         "lock_held": prog["lock_held"],
         "stalled": prog["stalled"],

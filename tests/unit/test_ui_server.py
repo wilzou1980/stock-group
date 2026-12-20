@@ -20,6 +20,7 @@ import json
 import re
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -239,6 +240,36 @@ def test_api_unknown_route_is_404(running_server: tuple[str, int]) -> None:
 
 # ============ 三、唯一写入口 = 真起 CLI 子进程（契约 §13.8 / §13.11 的 A 方案） ============
 
+# 本组用例固定的「库中最新交易日」。用常量而不是真实库值，避免真实数据换日后
+# 用例跟着漂移；与系统当天刻意不同，便于断言启动的是最新交易日而非服务器当日。
+LATEST_TRADE_DATE: str = "2026-12-18"
+
+
+def _pin_latest_trade_date(monkeypatch: pytest.MonkeyPatch, latest: str) -> None:
+    """把服务端读到的「最新交易日」钉成指定值，并把时钟钉到另一天。
+
+    功能：POST /api/run 的 as_of 必须来自 `read_bar_latest_date()`（与页面同源），
+          不是 `today_dashed()`。本函数同时替换两者：若实现退回服务器时钟，
+          断言会立刻看到 2026-12-19 而不是 2026-12-18。
+    参数：
+        monkeypatch: pytest 的 monkeypatch（用例结束自动还原）。
+        latest: 要钉成的最新交易日，形如 2026-12-18。
+    返回：无。
+    异常：无。
+    副作用：改三个模块属性，用后自动还原。
+    """
+    from stockgroup.ui import server as srv
+    from stockgroup.ui import sources as ui_sources
+
+    monkeypatch.setattr(
+        srv,
+        "read_bar_latest_date",
+        lambda: {"ok": True, "date": latest, "source": "bar", "error": None},
+    )
+    monkeypatch.setattr(ui_sources, "today_dashed", lambda: "2026-12-19")
+    # 若实现回退成 import today_dashed 后直接调用，这里也必须钉成 12-19
+    monkeypatch.setattr(srv, "today_dashed", lambda: "2026-12-19", raising=False)
+
 
 @pytest.fixture
 def out_root() -> Any:
@@ -297,6 +328,62 @@ class _FakeProc:
         return
 
 
+class _FastExitProc:
+    """替身进程：一被轮询就报指定的退出码（模拟 CLI 遇 skip flag 立即退出）。"""
+
+    def __init__(self, exit_code: int, pid: int = 4321) -> None:
+        self.pid = pid
+        self.exit_code = exit_code
+
+    def poll(self) -> int:
+        """报出预设退出码，触发服务端走「未确认到锁」分支。"""
+        return self.exit_code
+
+
+@contextmanager
+def _fresh_server() -> Any:
+    """起一个本用例专用的临时 UI 服务（不共享模块级 running_server）。
+
+    功能：用于需要干净「本次启动的 as_of」进程内状态的用例，避免模块级
+          服务上残留的前序用例启动记录污染断言。
+    参数：无。
+    返回：生成器，产出 (绑定地址, 端口)。
+    异常：绑定失败由 create_server 抛出。
+    副作用：起/停一次只绑 127.0.0.1 的 HTTP 服务。
+    """
+    from stockgroup.ui.server import create_server
+
+    server = create_server(port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[0], server.server_address[1]
+    try:
+        yield host, port
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _write_progress(root: Path, compact: str, payload: dict[str, Any]) -> Path:
+    """在临时 outputs 根目录的指定日期目录下写一份 run_progress.json。
+
+    功能：构造「进度文件已存在」的夹具，供已完成判定与目录定位断言使用。
+    参数：
+        root: `out_root` fixture 给出的临时 outputs 根。
+        compact: 紧凑日期串，如 20261218。
+        payload: 要写入的进度字典。
+    返回：写出的进度文件路径。
+    异常：写文件失败由 write_text 抛出。
+    副作用：在临时目录内写一个 JSON 文件（不触碰真实 data/outputs/）。
+    """
+    day_dir = root / compact
+    day_dir.mkdir(parents=True, exist_ok=True)
+    path = day_dir / "run_progress.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
 def _fake_popen_factory(
     lock_path: Path,
     calls: list[list[str]],
@@ -342,7 +429,8 @@ def test_post_run_starts_real_cli_subprocess(
     from stockgroup.ui import server as srv
 
     _redirect_outputs(monkeypatch, out_root)
-    lock_path = srv._run_lock_path(srv.today_dashed())
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    lock_path = srv._run_lock_path(LATEST_TRADE_DATE)
     calls: list[list[str]] = []
     monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
 
@@ -355,6 +443,7 @@ def test_post_run_starts_real_cli_subprocess(
     assert data["started"] is True, f"必须 started=True，实际 {data}"
     assert data["pid"] == 4321, f"响应须给出真实 pid，实际 {data}"
     assert len(calls) == 1, f"必须恰好起一次子进程，实际 {len(calls)} 次"
+    assert calls[0][-1] == "--commit", f"argv 末尾必须是 --commit，实际 {calls[0]}"
     # 反向守卫：501 已经不可能是这条端点的正常返回
     assert status != 501
 
@@ -368,22 +457,24 @@ def test_post_run_command_field_matches_actual_argv(
     from stockgroup.ui import server as srv
 
     _redirect_outputs(monkeypatch, out_root)
-    lock_path = srv._run_lock_path(srv.today_dashed())
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    lock_path = srv._run_lock_path(LATEST_TRADE_DATE)
     calls: list[list[str]] = []
     monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
 
     _host, port = running_server
     status, _headers, payload = _request(port, "POST", "/api/run")
     data = json.loads(payload.decode("utf-8"))
-    today = srv.today_dashed()
+    today = LATEST_TRADE_DATE
 
     assert status == 202, f"实际 {status}，响应 {data}"
     assert calls, "没有起子进程，断言会空转"
     argv = calls[0]
-    assert argv == [sys.executable, "-m", "stockgroup", "run", today], (
-        f"子进程参数必须是解释器 + -m stockgroup run <当日>，实际 {argv}"
+    assert argv == [sys.executable, "-m", "stockgroup", "run", today, "--commit"], (
+        f"子进程参数必须是解释器 + -m stockgroup run <最新交易日> --commit，实际 {argv}"
     )
-    assert data["command"] == f"python -m stockgroup run {today}", (
+    assert argv[-1] == "--commit", f"argv 末尾必须是 --commit，实际 {argv}"
+    assert data["command"] == f"python -m stockgroup run {today} --commit", (
         f"command 字段与实际命令不一致：{data['command']}"
     )
     # 不允许出现「占位符当日」这种糊弄写法
@@ -399,7 +490,8 @@ def test_post_run_conflict_when_cli_lock_held(
     from stockgroup.ui import server as srv
 
     _redirect_outputs(monkeypatch, out_root)
-    lock_path = srv._run_lock_path(srv.today_dashed())
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    lock_path = srv._run_lock_path(LATEST_TRADE_DATE)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock_path.write_text("pid=999 at=test\n", encoding="utf-8")
     calls: list[list[str]] = []
@@ -425,7 +517,8 @@ def test_post_run_second_concurrent_request_is_409(
     from stockgroup.ui import server as srv
 
     _redirect_outputs(monkeypatch, out_root)
-    lock_path = srv._run_lock_path(srv.today_dashed())
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    lock_path = srv._run_lock_path(LATEST_TRADE_DATE)
     calls: list[list[str]] = []
     monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
 
@@ -453,7 +546,8 @@ def test_post_run_reports_failure_when_lock_never_appears(
     from stockgroup.ui import server as srv
 
     _redirect_outputs(monkeypatch, out_root)
-    lock_path = srv._run_lock_path(srv.today_dashed())
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    lock_path = srv._run_lock_path(LATEST_TRADE_DATE)
     calls: list[list[str]] = []
     # create_lock=False：替身永远不写出 .lock，模拟「起了但没在跑流水线」
     monkeypatch.setattr(
@@ -477,7 +571,7 @@ def test_post_run_ignores_business_params(
     monkeypatch: pytest.MonkeyPatch,
     out_root: Path,
 ) -> None:
-    """请求体里的业务参数一律不采纳，日期取服务器当日。
+    """请求体里的业务参数一律不采纳，日期取库中最新交易日。
 
     注意：必须同样替换 Popen 并把 OUTPUTS_DIR 指向临时目录——
     早期版本漏了这两步，会让用例真的起一个 CLI 子进程、
@@ -486,7 +580,8 @@ def test_post_run_ignores_business_params(
     from stockgroup.ui import server as srv
 
     _redirect_outputs(monkeypatch, out_root)
-    lock_path = srv._run_lock_path(srv.today_dashed())
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    lock_path = srv._run_lock_path(LATEST_TRADE_DATE)
     calls: list[list[str]] = []
     monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
 
@@ -502,11 +597,251 @@ def test_post_run_ignores_business_params(
     data = json.loads(payload.decode("utf-8"))
 
     assert status == 202, f"替身已取到锁，应当 202，实际 {status}，响应 {data}"
-    assert data["date_source"] == "server", f"日期必须取服务器当日，实际 {data}"
-    assert data["date"] == srv.today_dashed(), f"日期必须是服务器当日，实际 {data}"
+    assert data["date_source"] == "bar", f"日期必须取库中最新交易日，实际 {data}"
+    assert data["date"] == LATEST_TRADE_DATE, f"日期必须是最新交易日，实际 {data}"
     assert "2020-01-01" not in payload.decode("utf-8"), "请求体日期不得被采纳"
     assert calls and "2020-01-01" not in calls[0], f"请求体日期不得进命令行，实际 {calls}"
     assert "send_mail" not in payload.decode("utf-8"), "请求体开关不得回显"
+
+
+def test_post_run_uses_latest_trade_date_not_server_today(
+    running_server: tuple[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """启动的 as_of 必须是库中最新的交易日，不是服务器当天的日期。
+
+    特意把时钟（2026-12-19）与最新交易日（2026-12-18）造成不同值：
+    若实现退回 `today_dashed()`，argv 里就会是 2026-12-19，本用例立即红。
+    """
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    _pin_latest_trade_date(monkeypatch, "2026-12-18")
+    lock_path = srv._run_lock_path("2026-12-18")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
+
+    _host, port = running_server
+    status, _headers, payload = _request(port, "POST", "/api/run")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 202, f"实际 {status}，响应 {data}"
+    assert len(calls) == 1, f"必须恰好起一次子进程，实际 {len(calls)} 次"
+    argv = calls[0]
+    assert argv == [sys.executable, "-m", "stockgroup", "run", "2026-12-18", "--commit"], (
+        f"argv 必须用最新交易日 2026-12-18 而不是系统当天 2026-12-19：{argv}"
+    )
+    assert "2026-12-19" not in argv, f"argv 里不得出现服务器当日：{argv}"
+    assert data["date"] == "2026-12-18", f"回包 date 必须是最新交易日：{data}"
+    assert data["command"] == "python -m stockgroup run 2026-12-18 --commit", (
+        f"command 字段必须用最新交易日并带 --commit：{data}"
+    )
+
+
+def test_post_run_fails_honestly_when_latest_trade_date_unavailable(
+    running_server: tuple[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """取不到最新交易日时不得猜日期，必须返回失败 JSON 且不起子进程。"""
+    from stockgroup.ui import server as srv
+
+    monkeypatch.setattr(
+        srv,
+        "read_bar_latest_date",
+        lambda: {
+            "ok": True,
+            "date": "2026-12-20",
+            "source": "server",
+            "error": "bar 表无 daily 行，数据日回退为服务器当日",
+        },
+    )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(
+        srv.subprocess, "Popen", _fake_popen_factory(srv._run_lock_path("2026-12-20"), calls)
+    )
+
+    _host, port = running_server
+    status, _headers, payload = _request(port, "POST", "/api/run")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 503, f"取不到最新交易日应如实报 503，实际 {status}，响应 {data}"
+    assert data["ok"] is False and data["started"] is False, f"不得报启动成功：{data}"
+    assert "取不到最新交易日" in data["reason"], f"reason 必须写明原因：{data}"
+    assert data.get("date_source") == "unavailable", f"date_source 不得伪称 bar：{data}"
+    assert calls == [], f"取不到最新交易日时不许起子进程，实际起了 {len(calls)} 次"
+
+
+def test_run_argv_and_command_text_include_commit() -> None:
+    """底层拼装函数：argv 末尾恒为 --commit，文案与 argv 逐字对应。"""
+    from stockgroup.ui import server as srv
+
+    as_of = "2026-12-18"
+    assert srv._run_argv(as_of) == [sys.executable, "-m", "stockgroup", "run", as_of, "--commit"]
+    assert srv._run_argv(as_of)[-1] == "--commit"
+    assert srv._run_command_text(as_of) == f"python -m stockgroup run {as_of} --commit"
+
+
+def test_post_run_already_completed_is_200_not_error(
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """skip flag 导致子进程 exit_code=1 且进度文件确认已完成 → 200「已完成，未重跑」。
+
+    两条判定依据必须同时成立：退出码 1 + progress 文件 overall_status=SUCCESS 且
+    各阶段全 OK/SKIP；并且不以 --force 自动重跑。
+    """
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    _write_progress(
+        out_root,
+        "20261218",
+        {
+            "as_of": LATEST_TRADE_DATE,
+            "overall_status": "SUCCESS",
+            "exit_code": 0,
+            "error": None,
+            "stages": [
+                {"name": "采集行情", "status": "OK"},
+                {"name": "报告", "status": "OK"},
+                {"name": "邮件", "status": "SKIP"},
+            ],
+        },
+    )
+    calls: list[list[str]] = []
+
+    def _fake_popen(argv: list[str], **_kwargs: Any) -> _FastExitProc:
+        calls.append(list(argv))
+        return _FastExitProc(1)
+
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 0.2)
+
+    with _fresh_server() as (_host, port):
+        status, _headers, payload = _request(port, "POST", "/api/run")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 200, f"已完成应回 200，实际 {status}，响应 {data}"
+    assert data["ok"] is True and data["started"] is False, f"不得报启动成功：{data}"
+    assert data.get("completed") is True, f"必须带 completed=true 供前端区分：{data}"
+    assert "已完成" in data["reason"], f"reason 必须写明已完成：{data}"
+    assert LATEST_TRADE_DATE in data["reason"], f"reason 必须写明日期：{data}"
+    assert data["date"] == LATEST_TRADE_DATE, f"date 必须照旧如实填：{data}"
+    assert data["date_source"] == "bar", f"date_source 必须照旧如实填：{data}"
+    assert len(calls) == 1, f"应恰好起过一次，实际 {len(calls)} 次"
+    argv = calls[0]
+    assert argv == [
+        sys.executable, "-m", "stockgroup", "run", LATEST_TRADE_DATE, "--commit"
+    ], f"argv 不得被自动加上 --force：{argv}"
+    assert "--force" not in argv, f"不得自动 --force：{argv}"
+
+
+def test_post_run_fast_exit_without_completed_progress_is_still_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """仅 exit_code=1 但进度文件不是 SUCCESS/全 OK-SKIP → 仍按真失败报 500。"""
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    _write_progress(
+        out_root,
+        "20261218",
+        {
+            "as_of": LATEST_TRADE_DATE,
+            "overall_status": "FAILED",
+            "exit_code": 1,
+            "error": {"code": "skip_blocked", "stage": "启动"},
+            "stages": [{"name": "采集行情", "status": "FAIL"}],
+        },
+    )
+    calls: list[list[str]] = []
+
+    def _fake_popen(argv: list[str], **_kwargs: Any) -> _FastExitProc:
+        calls.append(list(argv))
+        return _FastExitProc(1)
+
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 0.2)
+
+    with _fresh_server() as (_host, port):
+        status, _headers, payload = _request(port, "POST", "/api/run")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 500, f"未确认完成必须按真失败报 500，实际 {status}，响应 {data}"
+    assert data["ok"] is False and data["started"] is False, f"不得报成功：{data}"
+    assert data.get("completed") is not True, f"不得误判为已完成：{data}"
+    assert "子进程立即退出" in data["reason"], f"必须如实报立即退出：{data}"
+    assert len(calls) == 1, f"应恰好起过一次，实际 {len(calls)} 次"
+    assert "--force" not in calls[0], f"不得自动 --force：{calls[0]}"
+
+
+def test_run_status_reads_launched_as_of_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    out_root: Path,
+) -> None:
+    """/api/run-status 读「本次按钮启动的 as_of」目录，不串服务器当日目录。"""
+    from stockgroup.ui import server as srv
+
+    _redirect_outputs(monkeypatch, out_root)
+    _pin_latest_trade_date(monkeypatch, LATEST_TRADE_DATE)
+    # 启动日目录：进度 SUCCESS + 专属标记
+    _write_progress(
+        out_root,
+        "20261218",
+        {
+            "as_of": LATEST_TRADE_DATE,
+            "overall_status": "SUCCESS",
+            "exit_code": 0,
+            "error": None,
+            "stages": [{"name": "标记应来自20261218", "status": "OK"}],
+        },
+    )
+    # 服务器当日目录（today_dashed 钉成 2026-12-19）：进度 FAILED + 另一标记
+    _write_progress(
+        out_root,
+        "20261219",
+        {
+            "as_of": "2026-12-19",
+            "overall_status": "FAILED",
+            "exit_code": 3,
+            "error": {"code": "data_missing", "stage": "数据门禁"},
+            "stages": [{"name": "标记不应出现", "status": "FAIL"}],
+        },
+    )
+    lock_path = srv._run_lock_path(LATEST_TRADE_DATE)
+    calls: list[list[str]] = []
+    monkeypatch.setattr(srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls))
+
+    with _fresh_server() as (_host, port):
+        started_status, _headers, started_payload = _request(port, "POST", "/api/run")
+        assert started_status == 202, f"先确认启动受理，实际 {started_status}：{started_payload!r}"
+        status, _headers, payload = _request(port, "GET", "/api/run-status")
+    data = json.loads(payload.decode("utf-8"))
+    text = payload.decode("utf-8")
+
+    assert status == 200, f"实际 {status}，响应 {data}"
+    assert data["overall_status"] == "SUCCESS", f"必须读 20261218 的进度：{data}"
+    assert (data["progress"] or {}).get("stages", [{}])[0].get("name") == "标记应来自20261218", (
+        f"进度内容必须来自 20261218：{data}"
+    )
+    assert "标记不应出现" not in text, "不得串到服务器当日 20261219 的进度文件"
+    assert data["run_date"] == LATEST_TRADE_DATE, f"run_date 必须用启动的 as_of：{data}"
+    assert data["run_date_compact"] == "20261218", f"run_date_compact 必须一致：{data}"
+    assert data["date"] == LATEST_TRADE_DATE, f"date 必须写明：{data}"
+    assert data["date_source"] == "launch_record", f"须注明来源为启动记录：{data}"
+
+    # 读到终态后启动记录已清理：下一次请求回落到最新交易日口径并写明 date_source
+    with _fresh_server() as (_host, port):
+        status2, _headers, payload2 = _request(port, "GET", "/api/run-status")
+    data2 = json.loads(payload2.decode("utf-8"))
+    assert status2 == 200, f"实际 {status2}，响应 {data2}"
+    assert data2["date"] == LATEST_TRADE_DATE, f"回落最新交易日：{data2}"
+    assert data2["date_source"] == "bar", f"回落时须写明 date_source=bar：{data2}"
+    assert data2["run_date_compact"] == "20261218", f"回落读最新交易日目录：{data2}"
 
 
 def test_post_unknown_api_is_404(running_server: tuple[str, int]) -> None:

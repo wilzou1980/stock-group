@@ -5,7 +5,7 @@
          并在弹窗里轮询只读端点 `GET /api/run-status` 展示七阶段进度。
    边界（宪章 v1.2 第五条）：
      · 不引框架、不引第三方库、无构建步骤、纯原生 JS；
-     · 只管视图：不发任何业务参数，不写库、不删锁、不自动重跑；
+     · 只管视图：不发任何业务参数，不直接写库（落库由 CLI 子进程按 --commit 完成）、不删锁、不自动重跑；
      · 所有显示文字来自服务端响应（响应体字段或错误原文），不编造数字；
      · 轮询间隔 1 秒，页面隐藏（visibilitychange）时暂停、回来立即续上；
      · 弹窗关闭不影响已起的 CLI 子进程（重开页面仍按 run_progress.json 显示）。
@@ -59,6 +59,7 @@
     launching: false,   // POST /api/run 尚未返回
     graceUntil: 0,      // 202 受理后的轮询宽限期（毫秒时间戳）
     reject: null,       // 最近一次启动被拒：{status, reason}
+    completed: null,    // 最近一次启动被受理为「该交易日已完成，未重跑」：{date, reason}
     lastOverall: ""     // 上一次应用的整体状态（用于读屏播报只在状态变化时响）
   };
 
@@ -283,6 +284,9 @@
         show($("runLoading"), false);
         renderNotice("warn", "启动请求未成功（HTTP " + state.reject.status + "）",
           state.reject.reason);
+      } else if (state.completed) {
+        show($("runLoading"), false);
+        renderNotice("info", "该交易日已完成，未重跑", state.completed.reason || "");
       } else {
         show($("runLoading"), false);
         renderNotice("idle", "未运行",
@@ -299,6 +303,9 @@
         renderNotice("warn",
           (stIdx > 0 ? "阶段 " + stIdx + " " : "") + "「" + st + "」失败 · 派生层未就绪，请先让数据整理员出数",
           "error.code = data_missing：采集到的行情与本仓库派生层不是同一份数据；当日 data_hub 未产出。这不是程序故障，重跑采集无用。");
+      } else if (state.completed) {
+        renderNotice("info", "该交易日已完成，未重跑",
+          state.completed.reason || "");
       } else {
         renderNotice(null);
       }
@@ -394,6 +401,7 @@
     if (state.launching || isStarting()) { return; }
     state.launching = true;
     state.reject = null;
+    state.completed = null;
     state.graceUntil = 0;
 
     var label = $("dlgStateLabel");
@@ -425,6 +433,16 @@
       if (result.status === 202 && data.started === true) {
         // 受理：进入宽限期，按 1 秒轮询真实进度文件
         state.graceUntil = Date.now() + START_GRACE_MS;
+        state.completed = null;
+        poll();
+        return;
+      }
+      if (result.status === 200 && data.completed === true) {
+        // 该交易日已完成（CLI 遇 skip flag 退出，进度文件确认为 SUCCESS）：
+        // 不是启动失败，如实显示已完成、不重跑，并继续读取真实进度。
+        state.completed = { date: data.date, reason: data.reason || "" };
+        state.reject = null;
+        state.graceUntil = 0;
         poll();
         return;
       }
