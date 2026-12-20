@@ -333,6 +333,10 @@ _TRADING_SPECS: tuple[HubDatasetSpec, ...] = (
             ("is_suspended", "is_suspended", _KIND_BOOL),
         ),
         required=("code", "name", "last", "prev_close", "is_suspended"),
+        # 上游 2026-12-16 起日更并入两列（用户拍板口径）：18 列 = 主表 16 列 +
+        # pct_chg + as_of。这两列只登记为「已知但不落库」——DDL 里没有对应列，
+        # 也不做 as_of 与文件名日期的一致性校验，只放行表头校验。
+        header_extra=("pct_chg", "as_of"),
         special="snapshot",
     ),
     HubDatasetSpec(
