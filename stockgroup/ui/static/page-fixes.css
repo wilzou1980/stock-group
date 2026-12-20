@@ -102,3 +102,134 @@ table.data .is-num {
 [hidden] {
   display: none !important;
 }
+
+/* ---------------------------------------------------------------------------
+   6. 右下角常驻「启动复盘」浮动按钮（需求 §一②）
+   依据：需求要求按钮改成右下角常驻浮动，不再占首页一条区块。
+         动效只做位移动画，且尊重 prefers-reduced-motion（宪章无障碍第 7 条）。
+         z-index 低于 --z-drawer(200) 高于内容，避免压住弹窗遮罩。
+   ------------------------------------------------------------------------- */
+.launch-dock {
+  position: fixed;
+  /* 验收 A-02 要求按钮本身距右/下边缘 ≤32px：容器内边距 12 + 边框 1 之外，
+     再把容器贴角 12px，按钮边缘正好落在 25px，不会被内边距顶出去。 */
+  right: var(--space-3);
+  bottom: var(--space-3);
+  z-index: calc(var(--z-drawer) - 1);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--bg-surface);
+  border: var(--border-hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.launch-dock__note {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  color: var(--fg-muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.launch-dock__row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.launch-dock__date {
+  font-size: var(--text-xs);
+  color: var(--fg-subtle);
+}
+
+.launch-dock__btn {
+  min-height: var(--target-min);
+  min-width: 132px;
+  box-shadow: var(--shadow-md);
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+
+.launch-dock__btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.launch-dock__btn:disabled {
+  opacity: 0.62;
+  cursor: progress;
+  transform: none;
+}
+
+/* 减少动效：app.css:709 已有全局的 prefers-reduced-motion 兜底
+   （* 选择器把 transition-duration 压到 0.01ms），本文件不再重复写媒体查询，
+   同时满足「page-fixes.css 不含任何媒体查询」的桌面-only 守卫
+   （tests/unit/test_ui_server.py 的 test_static_serves_page_fixes_css）。 */
+
+/* 首页正文末尾留出浮动按钮的高度，避免最后一块内容被按钮盖住 */
+.launch-dock__spacer {
+  height: calc(var(--target-min) + var(--space-8));
+}
+
+/* ---------------------------------------------------------------------------
+   7. .btn--danger（补 app.css 的缺口）
+   依据：app.css 只有 btn--primary / btn--ghost，而「终止并回滚」与冲突确认
+         的「关闭弹窗」必须一眼看出是破坏性操作。用令牌 error-600 做底、
+         fg-on-primary 做字，对比度与 btn--primary 同源（error-600 底色上
+         white 前景实测 > 4.5:1），不自造颜色。
+   ------------------------------------------------------------------------- */
+.btn--danger {
+  background: var(--error-600);
+  color: var(--fg-on-primary);
+  border-color: var(--error-700);
+}
+
+.btn--danger:hover {
+  background: var(--error-700);
+}
+
+.btn--danger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* ---------------------------------------------------------------------------
+   8. 弹窗内「关闭前的二次确认」条（需求 §一③④）
+   依据：running 中关闭弹窗必须二次确认，且确认条要留在弹窗内部，
+         不能另开 window.confirm（阻断式对话框不受 prefers-reduced-motion
+         与键盘焦点管理控制，也无法做 44px 触达）。
+   ------------------------------------------------------------------------- */
+.modal__confirm {
+  border-left: var(--border-rule) solid var(--error-500);
+  background: var(--error-50);
+  color: var(--error-800);
+  padding: var(--space-4);
+  font-size: var(--text-sm);
+}
+
+.modal__confirm-q {
+  margin: 0 0 var(--space-3);
+  line-height: var(--leading-normal);
+}
+
+.modal__confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+/* 终止按钮与「启动复盘」分居两侧：破坏性操作不挨着主操作 */
+.modal__foot .btn--danger {
+  margin-right: auto;
+}
+
+/* 进度条宽度由脚本写 inline style，这里只兜底初始态 */
+.progress__bar {
+  width: 0;
+}

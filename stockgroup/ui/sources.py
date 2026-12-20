@@ -240,6 +240,60 @@ def read_bar_latest_date() -> dict[str, Any]:
     return {"ok": True, "date": str(latest), "source": "bar", "error": None}
 
 
+def read_pool_counts() -> dict[str, Any]:
+    """读「全池 / 可交易池」的只数（`universe` 与 `tradable_pool` 两表行数）。
+
+    功能：首页「最新行情层交付」区块要给出全池与可交易池两个数，二者只能来自
+          库里的 `universe` / `tradable_pool` 两张表；两表可能存在但为空，
+          此时如实报 0 行并由渲染层走空态，不拿 `trade_data/meta.json` 的
+          `stocks` 冒充当池规模（那是行情层交付口径，不是池口径）。
+    参数：无（路径取 config.DB_PATH）。
+    返回：
+        {"ok": bool, "universe": int, "tradable": int, "universe_as_of": str|None,
+         "tradable_as_of": str|None, "error": str|None}；
+        表不存在或库打不开时 ok=False、两个计数为 0、error 写明原因。
+    异常：无（sqlite3.Error 内部消化）。
+    副作用：只读打开数据库一次，两表各一次 COUNT(*)。
+    """
+    if not config.DB_PATH.is_file():
+        return {
+            "ok": False,
+            "universe": 0,
+            "tradable": 0,
+            "universe_as_of": None,
+            "tradable_as_of": None,
+            "error": "数据库不存在",
+        }
+    try:
+        conn = _open_readonly(config.DB_PATH)
+        try:
+            universe_row = conn.execute(
+                "SELECT COUNT(*), MAX(as_of) FROM universe"
+            ).fetchone()
+            tradable_row = conn.execute(
+                "SELECT COUNT(*), MAX(as_of) FROM tradable_pool"
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return {
+            "ok": False,
+            "universe": 0,
+            "tradable": 0,
+            "universe_as_of": None,
+            "tradable_as_of": None,
+            "error": f"读取池表失败：{exc}",
+        }
+    return {
+        "ok": True,
+        "universe": int(universe_row[0]),
+        "tradable": int(tradable_row[0]),
+        "universe_as_of": universe_row[1],
+        "tradable_as_of": tradable_row[1],
+        "error": None,
+    }
+
+
 def read_table_row_counts() -> dict[str, Any]:
     """读交易类四表与 account 的真实行数，用于如实呈现「有没有数据」。
 

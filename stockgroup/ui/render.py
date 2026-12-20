@@ -191,60 +191,78 @@ def _rail(current: str) -> str:
 
 
 def _run_dialog() -> str:
-    """渲染首页「启动复盘」弹窗的静态骨架（无数据、无内联脚本）。
+    """渲染「启动复盘」弹窗的静态骨架（无数据、无内联脚本）。
 
-    功能：按原型 00-首页.html 的 DOM 结构（dialog.modal）输出骨架，
-          进度与错误内容全部由 /static/run-panel.js 从 /api/run-status 填。
-          初始隐藏各内容区，默认显示「未运行」；不写任何示例数字。
+    功能：需求 §一③ 的四项要求落在这份骨架上——
+          ① 八个阶段以人话描述列出（文案见 /static/run-panel.js 的 STEPS）；
+          ② 顶部一条总进度条（第 x / 7 阶段 + 百分比）；
+          ③ 失败只显示一句人话原因，不暴露堆栈与文件名；
+          ④ 运行中关闭要二次确认，并另有「终止并回滚」按钮。
+          进度与状态全部由 /static/run-panel.js 从 /api/run-status 填，
+          这里只写结构与中性文案，不含任何示例数字。
     参数：无。
     返回：
-        <dialog> 的 HTML 片段。
+        `<dialog>` 的 HTML 片段。
     异常：无。
     副作用：无（纯函数）。
     """
     return (
-        '<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle">\n'
+        '<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle" '
+        'aria-describedby="runDlgDesc">\n'
         '  <div class="modal__head">\n'
-        '    <h2 class="modal__title" id="runDlgTitle">复盘流程 · '
+        '    <h2 class="modal__title" id="runDlgTitle">启动最新交易日复盘 · '
         '<span id="dlgStateLabel">未运行</span></h2>\n'
         '    <button type="button" class="modal__close" aria-label="关闭弹窗" '
         'data-close-dialog>×</button>\n'
         "  </div>\n"
         '  <div class="modal__body">\n'
-        '    <div class="run-notice run-notice--idle" id="runNotice" role="status" hidden>\n'
+        '    <p class="modal__dek" id="runDlgDesc">复盘会按顺序跑完 8 个阶段，'
+        "进度在这里逐段亮起。运行中可以关掉弹窗让它在后台继续，"
+        "也可以选择终止本次运行，回到点击启动之前的状态。</p>\n"
+        '    <div class="run-notice" id="runNotice" role="status" hidden>\n'
         '      <div class="run-notice__title" id="runNoticeTitle"></div>\n'
         '      <div class="run-notice__body" id="runNoticeBody"></div>\n'
         "    </div>\n"
         '    <div class="progress" id="progressWrap" hidden>\n'
         '      <div class="progress__meta">\n'
-        '        <span id="progressText">整体进度 — / 7</span>\n'
-        '        <span class="num" id="progressPct">—</span>\n'
+        '        <span id="progressText">第 0 / 8 阶段</span>\n'
+        '        <span class="num" id="progressPct">0%</span>\n'
         "      </div>\n"
         '      <div class="progress__track" role="progressbar" id="progressBar" '
-        'aria-label="复盘整体进度" aria-valuemin="0" aria-valuemax="7" aria-valuenow="0">\n'
+        'aria-label="复盘总进度" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0">\n'
         '        <span class="progress__bar" id="progressFill"></span>\n'
         "      </div>\n"
         "    </div>\n"
         '    <div id="runLoading" class="run-loading" role="status" hidden>\n'
         '      <span class="run-loading__spin" aria-hidden="true"></span>\n'
-        '      <span>正在读取进度文件 <span class="num">run_progress.json</span>…</span>\n'
+        "      <span>正在读取复盘进度…</span>\n"
         "    </div>\n"
-        # 状态变化播报（视觉隐藏）：只为读屏软件，不重复朗读步骤列表
+        # 状态变化播报（视觉隐藏）：只为读屏软件，不重复朗读阶段列表
         '    <span class="sr-only" id="runAnnounce" role="status" aria-live="polite"></span>\n'
-        '    <div class="steps" id="stepList" role="list" aria-live="polite"></div>\n'
+        '    <div class="steps" id="stepList" role="list"></div>\n'
         '    <div class="run-error" id="runError" role="alert" hidden>\n'
         '      <div class="run-error__title" id="runErrorTitle"></div>\n'
-        "      <pre id=\"runErrorText\"></pre>\n"
+        '      <p class="run-error__body" id="runErrorText"></p>\n'
         "    </div>\n"
-        '    <p class="source-note" id="sourceNote">\n'
-        '      进度数据来源：<span class="num">data/outputs/&lt;YYYYMMDD&gt;/run_progress.json</span>'
-        "（紧凑 8 位日期）。本弹窗每 1 秒只读该文件，不读 SQLite、不写不删任何文件。\n"
-        "    </p>\n"
+        '    <div class="modal__confirm" id="closeConfirm" role="alertdialog" '
+        'aria-labelledby="closeConfirmQ" hidden>\n'
+        '      <p class="modal__confirm-q" id="closeConfirmQ">'
+        "终止本次复盘？将回滚今天的所有操作。</p>\n"
+        '      <div class="modal__confirm-actions">\n'
+        '        <button type="button" class="btn btn--ghost" id="confirmStay">'
+        "继续运行</button>\n"
+        '        <button type="button" class="btn btn--danger" id="confirmClose">'
+        "终止并回滚</button>\n"
+        "      </div>\n"
+        "    </div>\n"
         "  </div>\n"
         '  <div class="modal__foot">\n'
-        '    <button type="button" class="btn btn--ghost" data-close-dialog>关闭</button>\n'
-        '    <button type="button" class="btn btn--primary" id="launchInDlg">启动复盘</button>\n'
-        '    <button type="button" class="btn btn--primary" id="viewResultBtn" hidden>查看结果</button>\n'
+        '    <button type="button" class="btn btn--danger" id="abortBtn" hidden>'
+        "终止并回滚</button>\n"
+        '    <button type="button" class="btn btn--primary" id="launchInDlg">'
+        "启动复盘</button>\n"
+        '    <button type="button" class="btn btn--ghost" data-close-dialog>'
+        "关闭</button>\n"
         "  </div>\n"
         "</dialog>\n"
     )
@@ -386,301 +404,220 @@ def _run_state_badge(state: str) -> tuple[str, str]:
         "FAILED": ("fail", "已失败"),
         "STALLED": ("lite", "疑似中断"),
         "MALFORMED": ("fail", "进度文件异常"),
+        # 需求 §一④：用户在弹窗里「终止并回滚」后，进度文件已随产物一起还原，
+        # 靠 server 的内存标记报出 ABORTED，页面须如实显示「已终止」而非「未运行」。
+        "ABORTED": ("none", "已终止"),
     }
     return badge_map.get(state, ("none", state))
 
 
-def _run_hero(kind: str, label: str) -> str:
-    """渲染首页顶部启动区（按钮已接入前端脚本 + 真实行为说明）。
+def _metric_card(label: str, value: str, foot: str) -> str:
+    """渲染一个指标卡（标签 / 数值 / 口径脚注）。
 
-    功能：`/static/run-panel.js` 已把按钮接到真实写入口 `POST /api/run`，
-          点击后打开弹窗并每秒轮询 `GET /api/run-status`；运行中由脚本禁用按钮。
-          服务端默认渲染可点（未运行态）；若页面加载时状态为 RUNNING/STALLED，
-          脚本会立即禁用按钮。按钮不带 disabled，方便无脚本时也能看到真实按钮样式。
+    功能：首页 01 区块的四个指标卡结构一致，抽出来避免各处手抄 `.metric`
+          结构走样；脚注一律写字段名或表名，保证每个数字可追溯。
     参数：
-        kind: 徽标种类。
-        label: 徽标标签。
+        label: 指标名。
+        value: 已渲染好的数值 HTML（可含 `<span class="num">`）。
+        foot: 口径来源说明（纯文本，函数内转义）。
     返回：
-        启动区 HTML。
+        `div.metric` 的 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
-    behavior_note = (
-        "点击后调用 <span class=\"num\">POST /api/run</span>，由 CLI "
-        "<span class=\"num\">python -m stockgroup run &lt;最新交易日&gt; --commit</span> 真跑复盘并落库，"
-        "并在弹窗里每秒轮询进度；运行中按钮禁用，同一时刻只允许一个复盘（第二个请求返回 409）。"
-    )
     return (
-        '<section class="run-hero" aria-labelledby="run-title">'
-        '<div class="run-hero__text">'
-        '<h2 class="run-hero__title" id="run-title">启动最新交易日复盘</h2>'
-        '<p class="run-hero__dek">'
-        "一次跑完整条流水线：采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件。"
-        "运行中按钮禁用，同一时刻只允许一个复盘。"
-        "</p>"
-        '<p class="runtime-note" id="runDisableNote">'
-        f"{_badge(kind, label)}"
-        f"<span>{behavior_note}</span>"
-        "</p>"
+        '<div class="metric">'
+        f'<div class="metric__label">{esc(label)}</div>'
+        f'<div class="metric__value">{value}</div>'
+        f'<div class="metric__foot">{esc(foot)}</div>'
         "</div>"
-        '<button type="button" class="btn btn--primary btn--launch" id="launchBtn" '
-        'aria-describedby="runDisableNote">启动复盘</button>'
-        "</section>"
     )
 
 
-def _progress_block(snap: dict[str, Any], state: str) -> str:
-    """渲染 A 区块（复盘进度）：未运行就是未运行。
+def _launch_dock(snap: dict[str, Any]) -> str:
+    """渲染固定在右下角的「启动复盘」浮动按钮（需求 §一②）。
 
-    功能：按契约，进度文件不存在即「未运行」，不显示为失败，也不凭数据库猜进度。
+    功能：按钮与数据日一起常驻视口右下角（距右/距下 24px，见 page-fixes.css
+          `.launch-dock__btn`），滚到页面任何位置都能点到；旁边给出一条等价命令，
+          让人一眼看出点下去到底会跑什么、会不会落库。
     参数：
-        snap: collect_snapshot() 的快照字典。
-        state: 进度状态。
+        snap: collect_snapshot() 的快照字典（取数据日做按钮旁注）。
     返回：
-        进度区块 HTML。
+        `div.launch-dock` 的 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
-    if state == "NOT_STARTED":
-        return _empty(
-            "复盘尚未运行",
-            f"跑批日进度文件 <span class=\"num\">data/outputs/{esc(snap['run_date_compact'])}/"
-            "run_progress.json</span> 不存在。<br>"
-            "按契约，文件不存在即「未运行」，不显示为失败，也不凭数据库猜测进度。",
-        )
-    return _render_progress_detail(snap["progress"])
-
-
-def _bar_block(snap: dict[str, Any]) -> str:
-    """渲染 B 区块（行情覆盖）：只写能追溯的事实。
-
-    功能：bar 表 GROUP BY kind 的行数与覆盖区间逐类列出；读不到就空态写明原因。
-    参数：
-        snap: collect_snapshot() 的快照字典。
-    返回：
-        行情覆盖区块 HTML。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    if not snap["bar"]["ok"]:
-        return _empty("行情表读不到", esc(snap["bar"]["error"]))
-    facts: list[str] = []
-    for kind_name, info in snap["bar"]["kinds"].items():
-        facts.append(
-            '<div class="statusrow statusrow--coverage" role="row">'
-            f'<span class="statusrow__name" role="cell">{esc(kind_name)}</span>'
-            f'<span class="statusrow__num" role="cell">{_thousands(info["rows"])} 行</span>'
-            f'<span role="cell">{esc(info["min"])} ~ {esc(info["max"])}</span>'
-            "</div>"
-        )
-    facts.insert(
-        0,
-        '<div class="statusrow statusrow--coverage statusrow--head" role="row">'
-        '<span role="columnheader">行情 kind</span>'
-        '<span role="columnheader" style="text-align:right">行数</span>'
-        '<span role="columnheader">覆盖区间</span>'
-        "</div>",
-    )
-    return f'<div class="statuslist" role="table" aria-label="行情覆盖">{"".join(facts)}</div>'
-
-
-def _meta_block(snap: dict[str, Any]) -> str:
-    """渲染 C 区块（行情层交付）：trade_data/meta.json 的四项事实。
-
-    功能：四个指标全部来自 meta 文件字段，并附「数据日 vs meta.last_day」差异提示。
-    参数：
-        snap: collect_snapshot() 的快照字典。
-    返回：
-        元数据区块 HTML。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    meta = snap["trade_meta"]
-    if not (meta["ok"] and meta["meta"]):
-        return _empty("行情层元数据读不到", esc(meta["error"]))
-    m = meta["meta"]
     return (
-        '<div class="metrics">'
-        '<div class="metric"><div class="metric__label">标的只数</div>'
-        f'<div class="metric__value">{_thousands(m.get("stocks"))}</div>'
-        '<div class="metric__foot">meta.stocks</div></div>'
-        '<div class="metric"><div class="metric__label">最新数据日</div>'
-        f'<div class="metric__value num">{esc(m.get("last_day"))}</div>'
-        '<div class="metric__foot">meta.last_day</div></div>'
-        '<div class="metric"><div class="metric__label">采集失败数</div>'
-        f'<div class="metric__value">{_thousands(m.get("fail"))}</div>'
-        '<div class="metric__foot">meta.fail</div></div>'
-        '<div class="metric"><div class="metric__label">最近生成</div>'
-        f'<div class="metric__value num" style="font-size:var(--text-md)">'
-        f'{esc(m.get("generated_at"))}</div>'
-        '<div class="metric__foot">meta.generated_at</div></div>'
-        "</div>" + _lag_notice(snap, m)
+        '<div class="launch-dock" role="group" aria-label="启动复盘">'
+        '<p class="launch-dock__note" id="launchNote">'
+        '等价命令 <span class="num">python -m stockgroup run &lt;最新交易日&gt; --commit</span>'
+        "（真跑复盘并落库）"
+        "</p>"
+        '<div class="launch-dock__row">'
+        f'<span class="launch-dock__date num" id="launchDate">数据日 {esc(snap["as_of"])}</span>'
+        '<button type="button" class="btn btn--primary btn--launch launch-dock__btn" '
+        'id="launchBtn" aria-describedby="launchNote">启动复盘</button>'
+        "</div>"
+        "</div>"
     )
 
 
-def _result_blocks(snap: dict[str, Any], trade_empty: bool) -> tuple[str, str]:
-    """渲染结果区（持仓情况与资金曲线）。
+def _delivery_block(snap: dict[str, Any]) -> str:
+    """渲染首页 01 区块「最新行情层交付」：四个可追溯的数字。
 
-    功能：四表零行时按空态呈现，不画示例持仓、不画任何曲线点。
+    功能：最新交易日 / 全池标的 / 可交易池 / 日 K 行数，逐个写明来源；
+          任一读不到就显示「—」并在脚注写原因，绝不用采集层口径顶替池口径。
     参数：
-        snap: collect_snapshot() 的快照字典。
-        trade_empty: 四张交易表是否全空。
+        snap: collect_snapshot() 的快照字典（含 ui_data.pools）。
     返回：
-        (持仓区块 HTML, 曲线区块 HTML)。
+        指标组 HTML（含 meta 与 bar 日期不一致的提示）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    ui = _ui_data(snap)
+    pools = ui.get("pools") or {}
+    bar = snap["bar"]
+    meta = snap["trade_meta"]
+    meta_ok = bool(meta["ok"] and meta["meta"])
+    meta_obj = meta["meta"] if meta_ok else {}
+
+    # 日 K 行数只认 bar 表 kind='daily' 的真实行数；读不到就给「—」，不猜
+    daily_rows: int | None = None
+    if bar["ok"]:
+        info = bar["kinds"].get("daily")
+        daily_rows = int(info["rows"]) if info else None
+
+    stock_value = _thousands(meta_obj.get("stocks")) if meta_ok else "—"
+    if pools.get("ok") and pools.get("tradable"):
+        tradable_value = _thousands(pools["tradable"])
+        tradable_foot = "tradable_pool 表行数"
+    else:
+        tradable_value = "—"
+        tradable_foot = "tradable_pool 表 0 行，池未落库"
+    rows_value = _thousands(daily_rows) if daily_rows is not None else "—"
+
+    cards = (
+        _metric_card("最新交易日", f'<span class="num">{esc(snap["as_of"])}</span>',
+                     "bar 表 daily 最新 trade_date")
+        + _metric_card("全池标的", stock_value, "meta.stocks（行情层交付口径）")
+        + _metric_card("可交易池", tradable_value, tradable_foot)
+        + _metric_card("日 K 行数", rows_value, "bar 表 kind='daily' 行数")
+    )
+    return f'<div class="metrics">{cards}</div>' + _lag_notice(snap, meta_obj)
+
+
+def _holdings_section(snap: dict[str, Any]) -> str:
+    """渲染首页 02 区块「持仓情况」：读到什么画什么，零行就是空态。
+
+    功能：三账户持仓明细全部来自 account/holding/bar 联读；四张交易表全空时
+          按空态呈现，不画示例持仓（设计方案 §1A.7）。
+    参数：
+        snap: collect_snapshot() 的快照字典（含 ui_data.holdings）。
+    返回：
+        持仓表格 HTML，或空态 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
     ui = _ui_data(snap)
     holdings_block = _holdings_table(ui)
     if holdings_block:
-        return holdings_block, _curve_block(ui)
-    result_block = _empty_state(
+        return holdings_block
+    return _empty_state(
         "数据未接入 · 持仓为空",
         '<span class="num">trade</span> / <span class="num">holding</span> / '
         '<span class="num">ratchet</span> / <span class="num">stopcount</span> '
         "四张表当前实际零行，按空态呈现，不画示例持仓。",
         "trade/holding/ratchet/stopcount → 0 行",
     )
-    curve_block = (
-        '<div class="curve-empty">'
-        '<div class="curve-empty__title">数据未接入 · 曲线为空</div>'
-        '<p class="curve-empty__body">'
-        '资金曲线需要逐日净值序列，<span class="num">account</span> 表只有期初本金、没有净值历史，'
-        "故此处空态，不画任何点。"
-        "</p>"
-        "</div>"
-    )
-    return result_block, curve_block
 
 
 def _page_index(snap: dict[str, Any]) -> str:
-    """渲染首页（启动复盘 + 运营实况）。
+    """渲染首页（三块：最新行情层交付 / 持仓情况 / 近 5 个交易日净值）。
 
-    功能：主操作区按后端状态如实呈现；「启动复盘」按钮由 /static/run-panel.js
-          接入真实写入口 POST /api/run（点击开弹窗、每秒轮询 /api/run-status），
-          运行中由脚本禁用。其余区块只呈现能从库里/磁盘读到的真实事实。
+    功能：按 `docs/需求/需求_20261220_首页UI改版.md` §一① 把首页收成三块，
+          每个数字可追溯到 SQLite 或磁盘产物，读不到即空态；
+          「启动复盘」做成右下角常驻浮动按钮（§一②），由 /static/run-panel.js
+          接入 POST /api/run 与 POST /api/run/abort。
+          旧版的数据健康 / 筛选结果 / 任务卡片 / 阶段耗时 / 校验明细五块已按需求删除。
     参数：
-        snap: collect_snapshot() 的快照字典。
+        snap: collect_snapshot()+_attach_ui_data() 的快照字典。
     返回：
         首页正文 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
     state = snap["progress"]["state"]
-    row_counts = snap["row_counts"]
-    counts = row_counts["counts"] if row_counts["ok"] else {}
-    # 交易四表是否全空：决定「数据未接入」结论，不靠猜
-    trade_empty = row_counts["ok"] and all(
-        counts.get(t, 0) == 0 for t in ("trade", "holding", "ratchet", "stopcount")
-    )
     kind, label = _run_state_badge(state)
-    result_block, curve_block = _result_blocks(snap, trade_empty)
-
-    body = (
+    ui = _ui_data(snap)
+    head = (
         '<div class="pagehead">'
         '<span class="pagehead__kicker">复盘总览 · 默认落地页</span>'
-        '<div class="pagehead__row"><h1 class="pagehead__title">一天的事，从这一个按钮开始</h1></div>'
-        '<p class="pagehead__dek">'
-        "启动一次完整复盘。全过程在弹窗里逐步呈现，跑完首页展示持仓与资金曲线。"
-        "</p>"
+        '<div class="pagehead__row">'
+        '<h1 class="pagehead__title">一天的事，从这一个按钮开始</h1></div>'
+        '<p class="pagehead__dek">点右下角「启动最新交易日复盘」，真跑一次完整流水线：'
+        "采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件。</p>"
         "</div>"
-        f"{_run_hero(kind, label)}"
-        f'<section class="section" aria-labelledby="runstate">'
-        f'{_section_head("A", "复盘进度", f"跑批日 {snap["run_date"]}")}'
-        f"{_progress_block(snap, state)}</section>"
-        f'<section class="section" aria-labelledby="datastate">'
-        f'{_section_head("B", "行情覆盖（真实读库）", "bar 表 GROUP BY kind")}'
-        f"{_bar_block(snap)}</section>"
-        f'<section class="section" aria-labelledby="metastate">'
-        f'{_section_head("C", "行情层交付（只读外部目录）", "trade_data/meta.json")}'
-        f"{_meta_block(snap)}</section>"
-        f'<section class="result-phase" aria-labelledby="result-title">'
-        '<div class="result-phase__head">'
-        '<h2 class="result-phase__title" id="result-title">持仓情况与资金曲线</h2>'
-        f'{_badge("idle", "复盘尚未完成 · 完成后显示")}'
-        "</div>"
-        f"{result_block}"
-        '<div class="section__head" style="margin-top:var(--space-10)">'
-        '<h3 class="section__title" style="font-size:var(--text-lg)">资金曲线</h3>'
-        '<span class="section__note">分母为三账户本金合计 · 逐日净值</span></div>'
-        f"{curve_block}</section>"
+    )
+    section_01 = (
+        '<section class="section" aria-labelledby="delivery">'
+        + _section_head(
+            "01",
+            "最新行情层交付",
+            f"数据日 {snap['as_of']} · 跑批日 {snap['run_date']}",
+        )
+        + _delivery_block(snap)
+        + "</section>"
+    )
+    section_02 = (
+        '<section class="section" aria-labelledby="holdings">'
+        + _section_head("02", "持仓情况", "account/holding/bar 联读 · 三个账户")
+        + _holdings_section(snap)
+        + "</section>"
+    )
+    section_03 = (
+        '<section class="section" aria-labelledby="curve">'
+        + _section_head(
+            "03",
+            "近 5 个交易日净值",
+            "equity_curve 逐日快照 · 分母为三账户本金合计",
+        )
+        + _curve_block(ui, 5)
+        + "</section>"
+    )
+    body = (
+        head
+        + section_01
+        + section_02
+        + section_03
+        + _launch_dock(snap)
         + _footline(
             (
-                '本机看板 · 只绑 <span class="num">127.0.0.1</span> · 唯一写入口 '
-                + '<span class="num">python -m stockgroup run &lt;最新交易日&gt; --commit</span>',
+                (
+                    "本机看板 · 只绑 "
+                    '<span class="num">127.0.0.1</span> · 唯一写入口 '
+                    '<span class="num">python -m stockgroup run &lt;最新交易日&gt; --commit</span>'
+                ),
                 _as_of_note(snap),
             )
         )
+        # 浮动按钮是 position:fixed，末尾留一行等高占位，页脚不会被压住
+        + '<div class="launch-dock__spacer" aria-hidden="true"></div>'
     )
-    return _shell("/", "首页", f'{_badge(kind, label)}<span class="num">数据日 {esc(snap["as_of"])}</span>', body)
-
-
-def _render_progress_detail(prog: dict[str, Any]) -> str:
-    """渲染进度文件已存在时的阶段列表。
-
-    功能：按契约字段逐个呈现阶段名、状态、耗时与错误原文。
-    参数：
-        prog: read_run_progress() 的返回。
-    返回：
-        进度区块 HTML。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    raw = prog["progress"] or {}
-    rows = []
-    rows.append(
-        '<div class="statusrow statusrow--head" role="row">'
-        '<span role="columnheader">阶段</span>'
-        '<span role="columnheader">状态</span>'
-        '<span role="columnheader">说明</span>'
-        '<span role="columnheader" style="text-align:right">耗时</span>'
-        "</div>"
+    return _shell(
+        "/",
+        "首页",
+        f'{_badge(kind, label)}<span class="num">数据日 {esc(snap["as_of"])}</span>',
+        body,
     )
-    status_kind = {"PENDING": "pending", "RUNNING": "running", "OK": "ok", "FAIL": "fail", "SKIP": "skip"}
-    status_text = {
-        "PENDING": "待运行",
-        "RUNNING": "进行中",
-        "OK": "完成",
-        "FAIL": "失败",
-        # 文案逐字取设计方案 §3A：SKIP 只用于「按参数本就不该跑」（未给 --send-mail 的邮件步）
-        "SKIP": "已跳过（未要求发信）",
-    }
-    for stage in raw.get("stages") or []:
-        st = str(stage.get("status", "PENDING"))
-        elapsed = stage.get("elapsed_sec")
-        rows.append(
-            '<div class="statusrow" role="row">'
-            f'<span class="statusrow__name" role="cell">{esc(stage.get("name"))}</span>'
-            f'<span role="cell">{_badge(status_kind.get(st, "none"), status_text.get(st, st))}</span>'
-            f'<span role="cell">{esc(stage.get("message") or "")}</span>'
-            f'<span class="statusrow__num" role="cell">'
-            f'{"—" if elapsed is None else f"{elapsed:.1f}s"}</span>'
-            "</div>"
-        )
-    err = raw.get("error")
-    if isinstance(err, dict):
-        rows.append(
-            '<div class="run-error" role="alert">'
-            f'<div class="run-error__title">{esc(err.get("stage"))} · {esc(err.get("code"))}</div>'
-            f"<pre>{esc(err.get('message'))}</pre></div>"
-        )
-    if prog["stalled"]:
-        rows.append(
-            '<div class="notice notice--warn" role="alert">'
-            '<span class="notice__tag">疑似中断</span>'
-            "<span>进度文件标记为进行中，但 <span class=\"num\">updated_at</span> 距今已超过 30 分钟。"
-            "只读展示该状态，不修改文件、不删 <span class=\"num\">.lock</span>、不自动重跑。</span></div>"
-        )
-    return f'<div class="statuslist" role="table" aria-label="复盘流程阶段">{"".join(rows)}</div>'
 
 
-# ============ 真实数据块（server 注入的 ui_data 六读取器结果） ============
+# ============ 真实数据块（server 注入的 ui_data 各读取器结果） ============
 
 
 def _ui_data(snap: dict[str, Any]) -> dict[str, Any]:
     """取 server 注入的真实数据块。
 
-    功能：六读取器结果放在 snap["ui_data"]；缺省返回空字典，各块据此走空态。
+    功能：各读取器结果放在 snap["ui_data"]；缺省返回空字典，各块据此走空态。
     参数：
         snap: collect_snapshot()+_attach_ui_data() 的快照字典。
     返回：
@@ -802,12 +739,13 @@ def _holdings_table(ui: dict[str, Any]) -> str:
     )
 
 
-def _curve_block(ui: dict[str, Any]) -> str:
+def _curve_block(ui: dict[str, Any], limit: int | None = None) -> str:
     """渲染资金曲线区。
 
     功能：有净值序列才画点；没有就如实空态，绝不画示意曲线。
     参数：
         ui: ui_data 字典。
+        limit: 只显示最近几个交易日；None 表示全部（首页 03 区块取 5）。
     返回：
         曲线区块 HTML。
     异常：无。
@@ -816,15 +754,19 @@ def _curve_block(ui: dict[str, Any]) -> str:
     equity = ui.get("equity") or {}
     points = equity.get("points") or []
     if equity.get("ok") and points:
+        shown = points[-limit:] if limit is not None and limit > 0 else points
         rows = [
             "<tr>"
             f'<td class="is-mono">{esc(point.get("date"))}</td>'
             f'<td class="is-num">{money(point.get("total_asset_cents"))}</td>'
             f'<td class="is-num">{esc(point.get("nav_pct"))}</td>'
             "</tr>"
-            for point in points
+            for point in shown
         ]
-        return _data_table("来源：equity_curve 表逐日净值 · 分母为三账户本金合计",
+        caption = "来源：equity_curve 表逐日净值 · 分母为三账户本金合计"
+        if limit is not None and 0 < limit < len(points):
+            caption = f"最近 {limit} 个交易日 · " + caption
+        return _data_table(caption,
                            ("日期", "总资产", "净值%"), rows, numeric_cols=(1, 2))
     reason = equity.get("error") or "净值序列尚未落库"
     return (

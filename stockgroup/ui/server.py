@@ -36,7 +36,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from stockgroup import config
-from stockgroup.ui import DEFAULT_HOST, DEFAULT_PORT
+from stockgroup.ui import DEFAULT_HOST, DEFAULT_PORT, rollback
 from stockgroup.ui.render import render_page, render_run_status
 from stockgroup.ui.sources import (
     collect_snapshot,
@@ -44,6 +44,7 @@ from stockgroup.ui.sources import (
     read_equity_series,
     read_gates,
     read_holdings_detail,
+    read_pool_counts,
     read_run_progress,
     read_screen,
     read_trader_plans,
@@ -79,6 +80,13 @@ API_STATUS_PATH: str = "/api/run-status"
 
 # 唯一写入口
 API_RUN_PATH: str = "/api/run"
+
+# 需求 §一④：终止并回滚（只允许终止「本次界面启动」的那一个子进程）
+API_ABORT_PATH: str = "/api/run/abort"
+
+# 终止子进程：先 terminate 给 grace 秒优雅退出，再 kill 兜底
+ABORT_GRACE_SECONDS: float = 5.0
+ABORT_KILL_WAIT_SECONDS: float = 3.0
 
 # 与 CLI 共用的锁文件名：由 `python -m stockgroup run` 阶段 0 以
 # `O_CREAT|O_EXCL` 独占创建（`pipeline/runner.py:LOCK_FILE_NAME`），落在
@@ -141,7 +149,7 @@ def _run_argv(as_of: str) -> list[str]:
 
 
 def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
-    """把六个只读读取器的结果挂到快照上，供渲染层取真实数据。
+    """把只读读取器的结果挂到快照上，供渲染层取真实数据。
 
     功能：每次页面请求只读一次库与产物，结果放进 snap["ui_data"]；
           读取器内部已消化异常（各自带 ok/error），此处不抛。
@@ -160,6 +168,8 @@ def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
         "plans": read_trader_plans(as_of),
         "gates": read_gates(as_of),
         "equity": read_equity_series(),
+        # 首页「最新行情层交付」要的全池 / 可交易池只数（两表当前可能为空）
+        "pools": read_pool_counts(),
     }
     return snap
 
@@ -222,6 +232,40 @@ def _wait_for_lock(lock_path: Path, proc: Any) -> bool:
     return lock_path.is_file()
 
 
+def _terminate_process(proc: Any) -> int | None:
+    """终止一个子进程：先 terminate，grace 秒内不退再 kill。
+
+    功能：给 CLI 一点收尾时间（它可能在写进度文件），超时后强杀，
+          保证「终止」这个动作一定会结束、不会把 HTTP 请求挂死。
+    参数：
+        proc: subprocess.Popen 实例（或测试替身，只需 `terminate/kill/poll`）。
+    返回：子进程退出码；两种方式都没退掉时返回 None。
+    异常：无（`ProcessLookupError` 视为已退出，按 poll 结果返回）。
+    副作用：向子进程发信号，可能强杀。
+    """
+    try:
+        proc.terminate()
+    except ProcessLookupError:
+        return proc.poll()
+    deadline = time.monotonic() + ABORT_GRACE_SECONDS
+    while time.monotonic() < deadline:
+        code = proc.poll()
+        if code is not None:
+            return code
+        time.sleep(RUN_LOCK_POLL_SECONDS)
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        return proc.poll()
+    deadline = time.monotonic() + ABORT_KILL_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        code = proc.poll()
+        if code is not None:
+            return code
+        time.sleep(RUN_LOCK_POLL_SECONDS)
+    return proc.poll()
+
+
 def _record_launch_as_of(server: Any, as_of: str) -> None:
     """记住本次按钮启动的 as_of（进程内状态，供 /api/run-status 定位进度文件）。
 
@@ -265,6 +309,103 @@ def _clear_launch_as_of(server: Any) -> None:
     with _LAUNCH_STATE_LOCK:
         if hasattr(server, "launched_as_of"):
             delattr(server, "launched_as_of")
+
+
+def _record_launch(
+    server: Any, as_of: str, proc: Any, snapshot: rollback.Snapshot
+) -> None:
+    """记录本次启动的子进程句柄与启动前快照，供「终止并回滚」使用。
+
+    功能：把 Popen 句柄与 `rollback.Snapshot` 一起挂到 server 实例上，使
+          `/api/run/abort` 能终止**本次界面启动**的那个子进程并还原库与产物；
+          同时清掉上一轮的「已终止」标记，避免新一轮被旧状态盖住。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+        as_of: 本次启动的交易日。
+        proc: subprocess.Popen 实例。
+        snapshot: `rollback.prepare()` 的返回。
+    返回：无。
+    异常：无。
+    副作用：改 server 实例上的属性；只动内存，不写盘。
+    """
+    with _LAUNCH_STATE_LOCK:
+        server.launch_record = {
+            "as_of": as_of,
+            "compact": as_of.replace("-", ""),
+            "proc": proc,
+            "snapshot": snapshot,
+            "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        server.launched_as_of = as_of
+        if hasattr(server, "aborted_run"):
+            delattr(server, "aborted_run")
+
+
+def _read_launch_record(server: Any) -> dict[str, Any] | None:
+    """读本次界面启动的记录（含子进程句柄与快照）；没有则返回 None。
+
+    功能：供 `/api/run/abort` 判断「有没有本界面启动的复盘在跑」。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+    返回：记录字典或 None。
+    异常：无。
+    副作用：只读内存，不写盘。
+    """
+    with _LAUNCH_STATE_LOCK:
+        record = getattr(server, "launch_record", None)
+    return record if isinstance(record, dict) else None
+
+
+def _clear_launch_record(server: Any) -> None:
+    """清掉启动记录（子进程已终止或已到终态时调用）。
+
+    功能：避免已结束的子进程句柄与快照长期占着内存、挡住下一次启动。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+    返回：无。
+    异常：无。
+    副作用：删 server 实例上的属性；只动内存，不写盘。
+    """
+    with _LAUNCH_STATE_LOCK:
+        if hasattr(server, "launch_record"):
+            delattr(server, "launch_record")
+        if hasattr(server, "launched_as_of"):
+            delattr(server, "launched_as_of")
+
+
+def _record_aborted_run(server: Any, as_of: str) -> None:
+    """记下「本次启动被终止并已回滚」，供页面把状态显示成「已终止」。
+
+    功能：回滚会把进度文件随产物目录一起还原/删除，若不留内存标记，
+          `/api/run-status` 只能报 NOT_STARTED，页面会退回「未运行」，与事实不符。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+        as_of: 被终止的交易日。
+    返回：无。
+    异常：无。
+    副作用：改 server 实例上的属性；只动内存，不写盘。
+    """
+    with _LAUNCH_STATE_LOCK:
+        server.aborted_run = {
+            "as_of": as_of,
+            "compact": as_of.replace("-", ""),
+            "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+
+
+def _read_aborted_run(server: Any) -> dict[str, Any] | None:
+    """读「已终止」标记；没有则返回 None。
+
+    功能：`_status_snapshot` 据此把该跑批日的状态改写为 ABORTED。
+    参数：
+        server: ThreadingHTTPServer 实例（self.server）。
+    返回：标记字典或 None。
+    异常：无。
+    副作用：只读内存，不写盘。
+    """
+    with _LAUNCH_STATE_LOCK:
+        record = getattr(server, "aborted_run", None)
+    return record if isinstance(record, dict) else None
 
 
 def _completed_progress_for(as_of: str) -> dict[str, Any] | None:
@@ -334,10 +475,20 @@ def _status_snapshot(server: Any) -> dict[str, Any]:
     snap["progress"] = read_run_progress(compact)
     snap["date"] = target_date
     snap["date_source"] = date_source
+    # 本次启动被「终止并回滚」后，进度文件已随产物目录一起被还原/删除，
+    # 若不留内存标记就只能报 NOT_STARTED，页面会退回「未运行」，与事实不符。
+    aborted = _read_aborted_run(server)
+    if (
+        aborted is not None
+        and aborted.get("compact") == compact
+        and snap["progress"]["state"] == "NOT_STARTED"
+    ):
+        snap["progress"] = {"state": "ABORTED", "progress": None, "lock_held": False,
+                            "stalled": False, "error": None, "path": None}
     # 读到终态（SUCCESS/FAILED）后就清掉本次启动记录，避免旧的已启动日期长期
     # 盖住后续新交易日；清掉之后下一次请求自然回落到最新交易日口径。
     if launched and snap["progress"]["state"] in ("SUCCESS", "FAILED"):
-        _clear_launch_as_of(server)
+        _clear_launch_record(server)
     return snap
 
 
@@ -739,18 +890,21 @@ class _BoardHandler(BaseHTTPRequestHandler):
     # ---------- POST：唯一写入口 ----------
 
     def do_POST(self) -> None:
-        """处理 POST：唯一受控写入口 /api/run。
+        """处理 POST：唯一受控写入口 /api/run，以及配套的终止端点 /api/run/abort。
 
-        功能：只接受 /api/run；其余路径 404。以 `subprocess` 起
+        功能：接受 /api/run 与 /api/run/abort；其余路径 404。以 `subprocess` 起
               `python -m stockgroup run <最新交易日> --commit`，并发控制复用 CLI 自己的
               `data/outputs/<最新交易日>/.lock`：锁已在（或本进程内已有一次正在起）
               → 409，不排队、不并发；真起起来了 → 202 + `started=true`。
+              /api/run/abort 只终止**本次界面启动**的那个子进程，并把库与当日产物
+              还原到点击启动之前（需求 §一④）。
               请求体里的任何业务参数一律不采纳，日期取库中 bar 最新交易日。
         参数：无（从 self.path 与 self.rfile 取）。
         返回：无。
         异常：内部异常转 500。
         副作用：起一个 CLI 子进程；写库、进度文件与 skip flag 均由该子进程按
                 `--commit` 契约完成，HTTP 处理器本身不直接写库、不碰 CLI 的锁文件。
+                 终止端点会杀子进程并按快照还原库与当日产物。
         """
         raw_path = urlsplit(self.path).path
         path = unquote(raw_path)
@@ -767,6 +921,10 @@ class _BoardHandler(BaseHTTPRequestHandler):
                 HTTPStatus.FORBIDDEN,
                 '{"ok": false, "error": "origin not allowed: only loopback same-port is accepted"}',
             )
+            return
+
+        if path == API_ABORT_PATH:
+            self._handle_abort_request()
             return
 
         if path != API_RUN_PATH:
@@ -853,19 +1011,121 @@ class _BoardHandler(BaseHTTPRequestHandler):
         """
         self._send_json(status, _dumps(_run_failed_payload(as_of, command, reason, **extra)))
 
+    def _handle_abort_request(self) -> None:
+        """处理 /api/run/abort：终止本次界面启动的子进程，并回滚库与当日产物。
+
+        功能：需求 §一④「终止并回滚」的服务端实现：
+              ① 没有「本界面启动」的记录 → 409，绝不误杀别的进程；
+              ② 子进程已自行结束 → 409，且明确说明「未做任何回滚」；
+              ③ 子进程还活着 → terminate（grace 秒后 kill），再按启动前快照
+                 还原整库与 `<跑批日>` 产物目录，并清掉 `.lock` 与当日完成标记；
+              ④ 回滚是否成功如实写进响应，成功才报 `rolled_back=true`。
+        参数：无（从 self.server 取启动记录）。
+        返回：无。
+        异常：无（快照还原失败转 500 并如实说明「库未还原」）。
+        副作用：杀子进程；覆盖 `config.DB_PATH`；删除/还原产物目录与锁文件。
+        """
+        record = _read_launch_record(self.server)
+        if record is None:
+            self._reply_abort_failure(
+                HTTPStatus.CONFLICT, "本次界面没有启动中的复盘，无可终止的子进程。"
+            )
+            return
+
+        as_of = str(record.get("as_of") or "")
+        proc = record.get("proc")
+        snapshot = record.get("snapshot")
+        exit_code = proc.poll() if proc is not None else None
+        if proc is None or exit_code is not None:
+            _clear_launch_record(self.server)
+            self._reply_abort_failure(
+                HTTPStatus.CONFLICT,
+                f"子进程已自行结束（exit_code={exit_code}），无需终止；本次未做任何回滚。",
+                exit_code=exit_code,
+            )
+            return
+
+        exit_code = _terminate_process(proc)
+        try:
+            facts = rollback.restore(snapshot) if isinstance(
+                snapshot, rollback.Snapshot
+            ) else {"db_restored": False, "outputs_action": "kept",
+                   "removed_files": [], "db_sha256": ""}
+        except (OSError, sqlite3.Error) as exc:
+            # 回滚失败必须如实报「未回滚」，不能杀完进程就宣称已还原
+            self.log_message("POST %s 回滚失败：%r", self.path, exc)
+            traceback.print_exc(file=sys.stderr)
+            _clear_launch_record(self.server)
+            _record_aborted_run(self.server, as_of)
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                _dumps({
+                    "ok": False,
+                    "aborted": True,
+                    "rolled_back": False,
+                    "as_of": as_of,
+                    "exit_code": exit_code,
+                    "error": f"子进程已终止，但回滚失败：{exc}",
+                }),
+            )
+            return
+
+        rollback.prune()
+        _clear_launch_record(self.server)
+        _record_aborted_run(self.server, as_of)
+        self._send_json(
+            HTTPStatus.OK,
+            _dumps({
+                "ok": True,
+                "aborted": True,
+                "rolled_back": bool(facts.get("db_restored"))
+                or facts.get("outputs_action") in ("restored", "removed"),
+                "as_of": as_of,
+                "exit_code": exit_code,
+                "db_restored": facts.get("db_restored"),
+                "outputs_action": facts.get("outputs_action"),
+                "removed_files": facts.get("removed_files"),
+                "reason": "已终止并回滚到启动前状态",
+            }),
+        )
+
+    def _reply_abort_failure(self, status: int, reason: str, **extra: Any) -> None:
+        """回一个「没有终止成功」的 JSON，如实带原因。
+
+        功能：把 409/500 的字典拼装收成一处，`aborted`/`rolled_back` 恒 False，
+              不许被写成 True（未终止就不能报终止）。
+        参数：
+            status: HTTP 状态码。
+            reason: 给用户看的中文原因。
+            **extra: 附加字段，如 `exit_code`。
+        返回：无。
+        异常：无。
+        副作用：写响应。
+        """
+        payload: dict[str, Any] = {
+            "ok": False,
+            "aborted": False,
+            "rolled_back": False,
+            "error": reason,
+        }
+        payload.update(extra)
+        self._send_json(status, _dumps(payload))
+
     def _launch_or_reject(self, as_of: str, lock_path: Path, command: str) -> None:
         """真起子进程并在确认取到 CLI 锁后回 202；任何不确定都如实拒。
 
-        功能：② 锁已在 → 409；③ Popen 失败 → 500；④ 起不来锁 → 409/500；
-              ⑤ 拿到锁 → 202。所有判断都以 CLI 的 `.lock` 为准，
-              不拿 `Popen` 返回对象成功冒充「流水线在跑」。
+        功能：② 锁已在 → 409；③ 拍启动前快照（库 + 当日产物）；④ Popen 失败 → 500；
+              ⑤ 起不来锁 → 409/500（并把没用上的快照丢掉）；⑥ 拿到锁 → 202，
+              同时记下子进程句柄与快照供 /api/run/abort 使用。
+              所有判断都以 CLI 的 `.lock` 为准，不拿 `Popen` 返回对象成功冒充
+              「流水线在跑」。
         参数：
             as_of: 跑批日。
             lock_path: 本跑批日对应的 CLI 锁文件路径。
             command: 命令行文本（仅用于回包展示）。
         返回：无。
         异常：OSError / ValueError / sqlite3.Error 由调用方兜底。
-        副作用：起子进程；写响应。
+        副作用：拍一份快照（复制整库与当日产物）并裁到 3 份；起子进程；写响应。
         """
         if lock_path.is_file():
             self._reply_run_failure(
@@ -879,6 +1139,11 @@ class _BoardHandler(BaseHTTPRequestHandler):
             )
             return
 
+        # 需求 §一④：只有「点击启动之前」的快照才可能把库与产物真的还原回去，
+        # 所以快照必须在起子进程之前拍；拍不出来就不许起子进程（宁可报失败）。
+        snapshot = rollback.prepare(as_of, as_of.replace("-", ""))
+        rollback.prune()
+
         try:
             proc = subprocess.Popen(
                 _run_argv(as_of),
@@ -889,6 +1154,7 @@ class _BoardHandler(BaseHTTPRequestHandler):
                 close_fds=True,
             )
         except OSError as exc:
+            rollback.discard(snapshot)
             self._reply_run_failure(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 as_of,
@@ -898,11 +1164,14 @@ class _BoardHandler(BaseHTTPRequestHandler):
             return
 
         if not _wait_for_lock(lock_path, proc):
+            # 没拿到锁说明这轮没真跑起来，快照用不上，丢掉免得挤掉可用的旧快照
+            rollback.discard(snapshot)
             self._report_launch_not_confirmed(as_of, command, proc)
             return
 
-        # 记住本次按钮启动的 as_of，供 /api/run-status 定位进度文件（新一次覆盖旧的）
-        _record_launch_as_of(self.server, as_of)
+        # 记住本次按钮启动的 as_of（供 /api/run-status 定位进度文件）与子进程句柄 /
+        # 启动前快照（供 /api/run/abort 终止并回滚）；新一次覆盖旧的
+        _record_launch(self.server, as_of, proc, snapshot)
         self._send_json(
             HTTPStatus.ACCEPTED,
             _dumps(_run_started_payload(as_of, command, proc.pid)),
