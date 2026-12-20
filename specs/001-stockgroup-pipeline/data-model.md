@@ -367,7 +367,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 
 ### 2.8 迁移脚本清单
 
-规范 3.1-5 要求「迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号」。本方案**十四个**文件（`001`~`014`），序号从 001 起连排。其中 `001`~`006` 是行情层与账户层，`007`~`014` 是派生层（`data_hub` 入库，W139 于 2026-12-10 定稿，详见 §2.9）：
+规范 3.1-5 要求「迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号」。本方案**十六个**文件（`001`~`016`），序号从 001 起连排。其中 `001`~`006` 是行情层与账户层，`007`~`014` 是派生层（`data_hub` 入库，W139 于 2026-12-10 定稿，详见 §2.9），`015`~`016` 是资金曲线（账户层扩展，W121 建表、W279 重建为规范八列）：
 
 **⚠️ 路径前缀必须看清**：迁移脚本在**包内** `stockgroup/data/migrations/`，不是仓库根的 `data/migrations/`。仓库根的 `data/` 是运行期产物目录（`stockgroup.db`、`outputs/`），**不进 git**；包内 `stockgroup/data/` 是源码目录，**进 git**。两者同名不同物，`tools/check_sql.py` 默认扫包内路径、同时兼容根路径以免放错漏检。
 
@@ -387,6 +387,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | 012 | `stockgroup/data/migrations/012_建财务派生表.sql` | `financial_derived` + `financial_working_capital` + 3 条索引（§2.9.6） | 是 |
 | 013 | `stockgroup/data/migrations/013_建事件与政策表.sql` | `event_lhb` + `event_block` + `event_audit` + `event_bank` + `event_connect` + `policy` + 7 条索引（§2.9.7） | 是 |
 | 014 | `stockgroup/data/migrations/014_建缺口表.sql` | `ingest_gap` + 2 条索引 + 2 条 `CHECK`（三值 `missing_reason`，§2.9.8） | 是（写缺口按 `uk_ingest_gap_as_of_dataset` 覆盖，不累加） |
+| 015 | `stockgroup/data/migrations/015_建资金曲线表.sql` | `equity_curve`（三账户逐日净值快照，五列：`account_id`/`trade_date`/`cash_cents`/`market_value_cents`/`total_asset_cents`）+ 复合主键 `pk_equity_curve (account_id, trade_date)` + `fk_equity_curve_account` | 是（`CREATE TABLE IF NOT EXISTS`；同账户同日写快照按主键 UPSERT **覆盖**，不累加） |
+| 016 | `stockgroup/data/migrations/016_重建资金曲线表.sql` | **重建** `equity_curve` 为八列：新增 `id INTEGER PRIMARY KEY`、`created_at`、`updated_at`（规范 1.6 必备三件套，`docs/规范/代码编写规范_20261204.md:104`/`:123`/`:132`），账户+交易日唯一性改由 `uk_equity_curve_account_trade_date UNIQUE (account_id, trade_date)` 承担，保留 `fk_equity_curve_account`；旧表五列 `INSERT … SELECT` 搬迁 → `DROP` → `RENAME`，末尾另有一条 `CREATE TABLE IF NOT EXISTS equity_curve`（no-op，仅供 `cli/schema.py` 静态解析取八列期望值） | **否**（不可重跑，依赖 `db.apply_migrations` 的 `schema_version` 登记跳过，G-05 `docs/规范/团队协作规范_20261207.md:220`。**已于 2026-12-20 10:34（`schema_version.applied_at` 记 `2026-12-20 02:34:11` UTC）在真库执行**，随提交 `ffcdf5c` 合入；2026-12-20 10:50 实测 `schema_version=16`、用户表 34 张、`equity_curve` 八列且 **0 行**，`account 3 / trade 25 / holding 5 / ratchet 5 / stopcount 15 / bar 2,908,096` 行数均未变） |
 
 > **006 尚未创建**（截至 2026-12-07 21:09 实测，`ls stockgroup/data/migrations/` 只有 `001`~`005`）。本行是**契约先行登记**，后端开发工程师实现时按以下三点对齐 §2.3：列名 `close_reason`、类型 `TEXT`、CHECK 措辞 `close_reason IS NULL OR close_reason IN ('主动止损','吊灯离场','ST强制','退市强制','逻辑失效')`。**注意书写形态**：`006` 只能用**列级内联 CHECK**（`ALTER TABLE trade ADD COLUMN close_reason TEXT CHECK (...)`），不能照抄 §2.3 `CREATE TABLE` 里的 `CONSTRAINT ck_trade_close_reason CHECK (...)` 表级命名约束——后者在 `ALTER` 里是语法错误（实测 `near ",": syntax error`）。**允许的差异只有「约束有没有名字」，列名/类型/5 项字面量必须完全一致。** **4 项 vs 5 项待用户确认，见 §2.3。**
 
@@ -1421,6 +1423,41 @@ CREATE INDEX IF NOT EXISTS idx_ingest_gap_dataset ON ingest_gap(dataset);
 | 唯一键真生效 | 重复插同一 `(as_of, dataset)` 缺口 | 抛 `IntegrityError`（`uk_ingest_gap_as_of_dataset`） |
 | Markdown 围栏配对 | 全文 ``` 计数 | **48 个（偶数，配对）** |
 
+### 2.10 资金曲线每日快照（`equity_curve`，写入口径）
+
+依据：用户 2026-12-20 10:08 拍板 + `docs/决策/裁定_20261220_016迁移与兜底口径.md` R-3/R-4/R-5；实现全在 `stockgroup/pipeline/runner.py`。本节只登记口径，不改表结构（表结构见 §2.8 的 016 行）。
+
+**写入时点与开关**
+
+- **只在 `run --commit` 时写**：`_stage_traders()`（`runner.py:1288` 起）取 `commit_enabled = bool(getattr(args, "commit", False))`（`:1301`），三位交易员全部 `_do_one_trader` 成功后，才在 `if commit_enabled:` 分支里调 `_write_equity_snapshot(db_path, as_of_text)`（`:1323-1327`）；非 `--commit` 集一处不写（契约 §9.0.2「缺省 false 时凡与 commit 相关的分支一个都不进」）。
+- **写失败不跳过**：捕获 `GateFailure` / `sqlite3.Error` 后 `_mark_failure(..., "gate_failure", "资金曲线快照写入失败：{err}", 2)` 并让该阶段返回失败（`:1327-1337`），不允许「快照写不进就继续出简报」。
+- 一行 = 一个账户 × 一个交易日。`trade_date` 取 `as_of` 的 `'YYYY-MM-DD'`（本地交易日，与 UTC 时刻无关）；`created_at` / `updated_at` 取 `datetime.now(UTC).strftime(config.DATETIME_FORMAT_UTC)`（UTC TEXT `'YYYY-MM-DD HH:MM:SS'`）。
+
+**取价顺序与两类兜底（R-4）**
+
+`_account_equity(conn, trader_id, trade_date) -> (cash_cents, market_value_cents, last_close_rows, cost_fallback_rows)`（`runner.py:1129-1190`）：
+
+1. 当日 `bar` 收盘价：`kind='daily'` 且 `trade_date = as_of` 的 `close_cents`；
+2. 否则取**该日之前最近一个** `trade_date < as_of` 且 `close_cents > 0` 的收盘价（停牌/未落库按前收盘计值），该笔计入 `last_close_rows`；
+3. 连一条历史收盘价都没有，才退回 `holding.cost_px_cents`，该笔计入 `cost_fallback_rows`。
+
+现金取 `account.cash_cents`；只统计 `holding.qty > 0` 的行（`qty=0` 的历史行不参与市值，也不参与兜底计数）；`market_value_cents = Σ(qty × 取到的单价)`，`total_asset_cents = cash_cents + market_value_cents`（整数分，精确相等，不引入 float）。账户行缺失抛 `GateFailure`（三账户恒存在，缺即库不完整）。
+
+**两类兜底分开上报，不许合成一个数（R-5）**
+
+- 四元组返回、两个笔数并列返回；`_write_equity_snapshot()` 只返回 `(last_close_rows, cost_fallback_rows)`；
+- 日志原文（`runner.py:1339-1344`）：`[run] {STAGE_TRADERS}  资金曲线：{last_close_rows} 笔按最近有效收盘价计值，{cost_fallback_rows} 笔无任何历史收盘价，按成本价计值`；两者都为 0 时不打这条（当日收盘价全部取到，无兜底）。
+- 「按前收盘计值」与「按成本价计值」是不同信号：前者是停牌/未落库，后者是连历史都没有，不得合并成「兜底 N 笔」。
+
+**写入与覆盖（R-3）**
+
+- 单个 `db.transaction()`（`BEGIN IMMEDIATE`）内三账户各一次 `INSERT INTO equity_curve (account_id, trade_date, cash_cents, market_value_cents, total_asset_cents, created_at, updated_at)`，`id` 不显式写（自增）；
+- `ON CONFLICT(account_id, trade_date) DO UPDATE SET cash_cents = excluded.cash_cents, market_value_cents = excluded.market_value_cents, total_asset_cents = excluded.total_asset_cents, updated_at = excluded.updated_at`——**只更新这四列，`created_at` 保留首次写入时刻**；
+- 冲突键自 016 起是 `uk_equity_curve_account_trade_date`，故同一交易日重跑**行数不变、数值取最后一次**。
+
+**实测（2026-12-20，开发经理探针 `data/tmp/mgr_precheck/probe_fallback.py`，副本库 10 项全 PASS）**：当日有价 → 两类兜底全 0、市值 13,197,100 分；当日缺价但有历史 → `last=1, cost=0`、市值 13,158,700 分（前收 10,471 分）；无任何历史价 → `last=0, cost=1`、市值 12,997,900 分（成本 10,203 分）；二次写仍 3 行、`created_at` 未变、`updated_at` 刷新、不带 `id` 插入自增得 4。真库 `equity_curve` 至 2026-12-20 10:50 仍 **0 行**（尚未跑过 `--commit`）。
+
+**消费方**：`stockgroup/ui/sources.py::read_equity_series`（字段契约见 §8.2），按 `trade_date` 合计三账户总资产，分母取 `SUM(account.principal_cents)`（三账户合计 60,000,000 分）。
 
 ---
 
@@ -1708,7 +1745,7 @@ def cents_to_yuan(amount_cents: int) -> Decimal:
 
 - `read_holdings_detail()` → `{ok, rows, price_date, error}`。`rows` 每项含 `code/account_id/account_name/trader/name/qty/cost_total_cents/cost_px_cents/stop_price_cents/neckline_cents/buy_date/last_cents/market_value_cents/profit_cents`；`price_date` 取 `MAX(trade_date) FROM bar WHERE kind='daily'`；某票当日无 bar 行时 `last_cents/market_value_cents/profit_cents` 为 `null`（不补 0）；金额一律整数分。
 - `read_trades(as_of)` → `{ok, rows, dates, error}`。取 `trade_date <= as_of` 最近 6 个不同交易日（含当日，非交易日自然前移）全部流水，`dates` 为该交易日倒序列表，`rows` 为 trade 表 15 字段（`id/account_id/code/name/side/qty/price_raw_cents/cost_total_cents/net_proceeds_cents/fee_cents/tax_cents/trade_date/op_type/reason/close_reason`）。
-- `read_screen(as_of)` → `{ok, as_of, main, m1_mode, pool, error}`。取 `data/outputs/<d>/screen_<d>.json`；`main` 为 `A/B/C/D/sum` 五档，`m1_mode` 为 `full/lite/none/none_no_source/none_suspended` 五字段，`pool` 为整数总计；缺字段留 `null`，文件缺失时 `ok=False`、`main/m1_mode` 为空字典。
+- `read_screen(as_of)` → `{ok, as_of, main, m1_mode, pool, funnel, error}`。取 `data/outputs/<d>/screen_<d>.json`；`main` 为 `A/B/C/D/sum` 五档，`m1_mode` 为 `full/lite/none/none_no_source/none_suspended` 五字段，`pool` 为整数总计；`funnel` 为**六层漏斗列表**（不是字典），每项形状 `{stage, in, out, dropped, reasons}`，与 `stockgroup/screener/tier.py::funnel_stages`（`:579`）输出逐层一致，顺序固定 ①「全池（含 ST 与退市整理）→ 可交易池」②「F 四项全过」③「M1 可判」④「M 过 2 项以上」⑤「P 任一项成立」⑥「A 档（M 全过 3 项 + P1 或 P2）」，每层 `dropped = in - out`、下一层 `in` 等于上一层 `out`（第 2 层 `reasons` 四条可重叠、之和 ≥ `dropped`；第 3~6 层成因互斥、之和 = `dropped`）。12-11 真库只读实测六层 in/out 链 = `4606 → 4422 → 300 → 278 → 144 → 122 → 35`（`data/tmp/w121_funnel_out.txt`，六层闭合与两条恒等式全 OK）。缺字段留 `null`；`funnel` 缺键或非列表时返回 `null`（不拿旧日期顶替、不补 0）；文件缺失时 `ok=False`、`main/m1_mode` 为空字典。**现状差异**：已落盘的 `screen_*.json`（20261204/1207/1209/1211/1220）**均无 `funnel` 键**，原因是这些产物生成于 W121 提交 `ea0942d`（2026-12-20 01:09）之前。`funnel_stages` 的调用方是 `stockgroup/cli/commands.py:54`（import）与 `:802-803`（`if getattr(result, "rows", None) is not None:` 才 `payload["funnel"] = funnel_stages(result, pool_raw)`），**重跑 `screen` 即写入该键**；对上述旧产物读取器返回 `null`，UI 按 `stockgroup/ui/render.py:1060 _funnel_block` 的空态呈现。
 - `read_trader_plans(as_of)` → `{ok, traders, error}`。取三份 `trader_<id>_<d>.json`（`id` 取 `config.ACCOUNT_IDS`）；每个 trader 条目含 `trader_id/ok/trader/as_of/summary/sell_orders/buy_orders/error`；卖出单保留 `op_type/close_reason`，买入单保留 `plan`；单份缺失只在对应条目记 `error`，三份全缺时 `ok=False`、`error="三位交易员计划均未落盘"`。
 - `read_gates(as_of)` → `{ok, as_of, generated_at, items, error}`。原样透传 8.1 的 `as_of/generated_at/items`（含每项 `status` 三值、`blocks_downstream`、`stage`、`message` 原文）；缺失时 `items=[]`、`error` 含「当日门禁明细未落盘」。
-- `read_equity_series()` → `{ok: false, rows: [], error: "净值序列尚未落库"}`。本轮不新造表，固定返回未落库空态，不拿总资产快照编造时间序列。
+- `read_equity_series()` → `{ok, points, error}`（实现 `stockgroup/ui/sources.py:833`）。读 `equity_curve` 表，不做逐账户快照、按交易日合计：`SELECT e.trade_date, SUM(e.total_asset_cents), SUM(a.principal_cents) FROM equity_curve e JOIN account a ON a.id = e.account_id GROUP BY e.trade_date ORDER BY e.trade_date`。`points` 每项 `{date, total_asset_cents, nav_pct}`：`date` 为 `'YYYY-MM-DD'`、按日期升序，`total_asset_cents` 为整数分（三账户合计），`nav_pct` 为 `Decimal` 计算、`ROUND_HALF_UP` 两位的字符串（如 `"-1.23%"`）。净值分母取 `account.principal_cents` 的**库内实时合计**（不写死常量；2026-12-20 实测三账户各 20,000,000 分，合计 **60,000,000 分**）。表空、库不存在、表未建或本金合计 ≤ 0 时 `ok=False`、`points=[]`、`error` 以「净值序列尚未落库」开头，不编造时间序列、不用总资产快照顶替。
