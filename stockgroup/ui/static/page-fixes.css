@@ -104,55 +104,31 @@ table.data .is-num {
 }
 
 /* ---------------------------------------------------------------------------
-   6. 右下角常驻「启动复盘」浮动按钮（需求 §一②）
-   依据：需求要求按钮改成右下角常驻浮动，不再占首页一条区块。
-         动效只做位移动画，且尊重 prefers-reduced-motion（宪章无障碍第 7 条）。
+   6. 右下角常驻「启动最新交易日复盘」单按钮（需求 §一②；W137 按用户口径收紧）
+   依据：用户 2026-12-20 否决首版的悬浮卡片——不要容器外观、不要说明行，
+         只留一个纯按钮贴在视口右下角。故 `.launch-dock` 只负责定位：
+         无背景、无边框、无圆角、无阴影、无内边距（内边距会把按钮顶离角落，
+         验收 A-02 要求按钮本身距右/下边缘 ≤32px，这里直接贴 24px）。
          z-index 低于 --z-drawer(200) 高于内容，避免压住弹窗遮罩。
+         动效仍是位移，尊重 prefers-reduced-motion（宪章无障碍第 7 条）。
    ------------------------------------------------------------------------- */
 .launch-dock {
   position: fixed;
-  /* 验收 A-02 要求按钮本身距右/下边缘 ≤32px：容器内边距 12 + 边框 1 之外，
-     再把容器贴角 12px，按钮边缘正好落在 25px，不会被内边距顶出去。 */
-  right: var(--space-3);
-  bottom: var(--space-3);
+  right: var(--space-6);
+  bottom: var(--space-6);
   z-index: calc(var(--z-drawer) - 1);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  background: var(--bg-surface);
-  border: var(--border-hairline) solid var(--line-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-}
-
-.launch-dock__note {
+  display: block;
   margin: 0;
-  font-size: var(--text-xs);
-  line-height: var(--leading-snug);
-  color: var(--fg-muted);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-.launch-dock__row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.launch-dock__date {
-  font-size: var(--text-xs);
-  color: var(--fg-subtle);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .launch-dock__btn {
   min-height: var(--target-min);
   min-width: 132px;
-  box-shadow: var(--shadow-md);
   transition: transform var(--dur-slow) var(--ease-out);
 }
 
@@ -232,4 +208,56 @@ table.data .is-num {
 /* 进度条宽度由脚本写 inline style，这里只兜底初始态 */
 .progress__bar {
   width: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   8. 首页「持仓情况」按交易员分块（W138，用户 2026-12-20 口径）
+   依据：一位交易员一块——块标题用人名，顶部只放资产总额/持仓总额/现金三个数，
+         下面跟该交易员的 7 列明细。app.css 的 .metrics 是四列账簿行，这里加
+         .metrics--trio 收成三列，其余（label/value/foot 排版与分割线）照旧复用，
+         不另造一套指标样式，也不改 app.css（那是设计资产，只读）。
+         块与块之间只用一条细线分隔，不堆圆角卡片。
+   ------------------------------------------------------------------------- */
+.trader-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.trader-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: var(--border-hairline) solid var(--line-hairline);
+}
+
+.trader-block:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.trader-block__title {
+  font-size: var(--text-md);
+  font-weight: var(--weight-bold);
+  color: var(--fg-strong);
+  margin: 0;
+}
+
+.metrics--trio {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.trader-block__warn {
+  font-size: var(--text-xs);
+  color: var(--error-800);
+  margin: 0;
+}
+
+.trader-block__empty {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  margin: 0;
+  padding: var(--space-4) 0;
+  border-bottom: var(--border-hairline) solid var(--line-strong);
 }

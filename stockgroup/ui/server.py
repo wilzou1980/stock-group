@@ -40,6 +40,7 @@ from stockgroup.ui import DEFAULT_HOST, DEFAULT_PORT, rollback
 from stockgroup.ui.render import render_page, render_run_status
 from stockgroup.ui.sources import (
     collect_snapshot,
+    read_accounts,
     read_bar_latest_date,
     read_equity_series,
     read_gates,
@@ -163,6 +164,8 @@ def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
     as_of = str(snap.get("as_of") or "")
     snap["ui_data"] = {
         "holdings": read_holdings_detail(),
+        # 首页「持仓情况」按交易员分块：现金与块清单都取自 account 表
+        "accounts": read_accounts(),
         "trades": read_trades(as_of),
         "screen": read_screen(as_of),
         "plans": read_trader_plans(as_of),

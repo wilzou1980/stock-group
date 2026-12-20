@@ -341,7 +341,7 @@
     if (dialogBtn) {
       dialogBtn.disabled = busy || state.running;
     }
-    var dockBtn = byId("launchBtn");
+    var dockBtn = byId("run-launch");
     if (dockBtn) {
       dockBtn.disabled = busy || state.running;
     }
@@ -589,7 +589,7 @@
   }
 
   function bind() {
-    var dock = byId("launchBtn");
+    var dock = byId("run-launch");
     if (dock) {
       dock.addEventListener("click", onLaunchClick);
     }

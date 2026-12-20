@@ -24,6 +24,8 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
+from stockgroup import config
+
 # 导航三项：顺序与原型一致，第四项「各 Bot 工作情况页」用户尚未要求落地，故只放三项
 NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("01", "/", "首页"),
@@ -182,7 +184,7 @@ def _rail(current: str) -> str:
         '<nav class="rail" aria-label="主导航">'
         '<div class="rail__brand">'
         '<span class="rail__mark">stockgroup</span>'
-        '<span class="rail__sub">A 股程序化流水线</span>'
+        '<span class="rail__sub">A 股每日复盘</span>'
         "</div>"
         f'<div class="rail__nav">{"".join(links)}</div>'
         '<div class="rail__foot">本机看板 · 默认只读<br>127.0.0.1</div>'
@@ -434,30 +436,24 @@ def _metric_card(label: str, value: str, foot: str) -> str:
     )
 
 
-def _launch_dock(snap: dict[str, Any]) -> str:
-    """渲染固定在右下角的「启动复盘」浮动按钮（需求 §一②）。
+def _launch_dock() -> str:
+    """渲染固定在视口右下角的单个「启动最新交易日复盘」按钮（需求 §一②，W137 收紧）。
 
-    功能：按钮与数据日一起常驻视口右下角（距右/距下 24px，见 page-fixes.css
-          `.launch-dock__btn`），滚到页面任何位置都能点到；旁边给出一条等价命令，
-          让人一眼看出点下去到底会跑什么、会不会落库。
-    参数：
-        snap: collect_snapshot() 的快照字典（取数据日做按钮旁注）。
+    功能：只输出一个按钮 + 定位容器，**不含任何说明文字**：
+          用户 2026-12-20 否决了首版的悬浮卡片——容器不再有背景、圆角、边框、
+          阴影与内边距，也不再挂「等价命令 / 数据日」两行旁注。定位与尺寸全部
+          由 page-fixes.css 的 `.launch-dock`（`position: fixed`，距右/距下 24px）
+          与 `.launch-dock__btn`（`min-height: var(--target-min)`，可点目标 ≥44px）承担。
+    参数：无。
     返回：
-        `div.launch-dock` 的 HTML。
+        `div.launch-dock` 包一个 `button#run-launch` 的 HTML（无旁注节点）。
     异常：无。
     副作用：无（纯函数）。
     """
     return (
-        '<div class="launch-dock" role="group" aria-label="启动复盘">'
-        '<p class="launch-dock__note" id="launchNote">'
-        '等价命令 <span class="num">python -m stockgroup run &lt;最新交易日&gt; --commit</span>'
-        "（真跑复盘并落库）"
-        "</p>"
-        '<div class="launch-dock__row">'
-        f'<span class="launch-dock__date num" id="launchDate">数据日 {esc(snap["as_of"])}</span>'
-        '<button type="button" class="btn btn--primary btn--launch launch-dock__btn" '
-        'id="launchBtn" aria-describedby="launchNote">启动复盘</button>'
-        "</div>"
+        '<div class="launch-dock">'
+        '<button type="button" class="btn btn--primary launch-dock__btn" '
+        'id="run-launch">启动最新交易日复盘</button>'
         "</div>"
     )
 
@@ -506,29 +502,178 @@ def _delivery_block(snap: dict[str, Any]) -> str:
     return f'<div class="metrics">{cards}</div>' + _lag_notice(snap, meta_obj)
 
 
-def _holdings_section(snap: dict[str, Any]) -> str:
-    """渲染首页 02 区块「持仓情况」：读到什么画什么，零行就是空态。
+def _trader_title(account_id: str, trader: Any) -> str:
+    """取交易员的中文显示名。
 
-    功能：三账户持仓明细全部来自 account/holding/bar 联读；四张交易表全空时
-          按空态呈现，不画示例持仓（设计方案 §1A.7）。
+    功能：块标题必须是人名而不是账户 id：先查 `config.ACCOUNT_TRADER_NAMES`，
+          再退 account 表的 trader 列，最后才退账户 id（保证标题永不为空）。
     参数：
-        snap: collect_snapshot() 的快照字典（含 ui_data.holdings）。
+        account_id: account 表主键（如 "leftlong"）。
+        trader: account.trader 列原值，可能为空或 None。
     返回：
-        持仓表格 HTML，或空态 HTML。
+        交易员显示名。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    named = config.ACCOUNT_TRADER_NAMES.get(account_id)
+    if named:
+        return str(named)
+    text = str(trader or "").strip()
+    return text or account_id
+
+
+def _trader_block(
+    account_id: str,
+    trader: Any,
+    cash_cents: int | None,
+    rows: Sequence[dict[str, Any]],
+) -> str:
+    """渲染一位交易员的「持仓情况」块：三个指标 + 该交易员的持仓明细。
+
+    功能：按用户 2026-12-20 口径，一位交易员一块——顶部只放
+          「资产总额 / 持仓总额 / 现金」三个数，下面跟 7 列明细
+          （代码/名称/股数/成本价/现价/市值/浮盈亏）。
+          资产总额 = account.cash_cents + 该账户所有持仓市值之和；
+          任一持仓当日无收盘价（last_cents 为 None）时，持仓总额与资产总额
+          一律显示「—」并在块内注明原因，绝不拿 0 或成本价顶替。
+          空仓的交易员同样渲染这一块，明细处写「空仓」。
+    参数：
+        account_id: account 表主键，用于 data-account 标记。
+        trader: account.trader 列原值（标题兜底用）。
+        cash_cents: 该账户现金（整数分），None 表示读不到。
+        rows: 该账户的 holding 明细行（sources.read_holdings_detail 的 rows 子集）。
+    返回：
+        `article.trader-block` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    missing_price = any(row.get("last_cents") is None for row in rows)
+    market_sum = sum(int(row.get("market_value_cents") or 0) for row in rows)
+    if missing_price or cash_cents is None:
+        total_text = "—"
+        market_text = "—" if missing_price else money(market_sum)
+    else:
+        market_text = money(market_sum)
+        total_text = money(int(cash_cents) + market_sum)
+    cash_text = money(cash_cents)
+
+    metrics = (
+        '<div class="metrics metrics--trio">'
+        + _metric_card(
+            "资产总额",
+            total_text if total_text == "—" else f'<span class="num">{total_text}</span>',
+            "account.cash_cents + 持仓市值",
+        )
+        + _metric_card(
+            "持仓总额",
+            market_text if market_text == "—" else f'<span class="num">{market_text}</span>',
+            "Σ holding 市值（数量×当日收盘价）",
+        )
+        + _metric_card(
+            "现金",
+            cash_text if cash_text == "—" else f'<span class="num">{cash_text}</span>',
+            "account.cash_cents",
+        )
+        + "</div>"
+    )
+
+    if missing_price:
+        warn = (
+            '<p class="trader-block__warn" role="status">'
+            "缺当日收盘价，资产总额与持仓总额暂不计算</p>"
+        )
+    else:
+        warn = ""
+
+    if rows:
+        body_rows = [
+            "<tr>"
+            f'<td class="is-mono">{esc(row.get("code"))}</td>'
+            f'<td>{esc(row.get("name"))}</td>'
+            f'<td class="is-num">{_thousands(row.get("qty"))}</td>'
+            f'<td class="is-num">{money(row.get("cost_px_cents"))}</td>'
+            f'<td class="is-num">{money(row.get("last_cents"))}</td>'
+            f'<td class="is-num">{money(row.get("market_value_cents"))}</td>'
+            + _cell_num(row.get("profit_cents"), sign_color=True)
+            + "</tr>"
+            for row in rows
+        ]
+        detail = _data_table(
+            "来源：holding × bar 当日收盘价 · 浮盈亏＝(现价−成本价)×股数",
+            ("代码", "名称", "股数", "成本价", "现价", "市值", "浮盈亏"),
+            body_rows,
+            numeric_cols=(2, 3, 4, 5, 6),
+        )
+    else:
+        detail = '<p class="trader-block__empty">空仓</p>'
+
+    return (
+        f'<article class="trader-block" data-account="{esc(account_id)}">'
+        f'<h3 class="trader-block__title">{esc(_trader_title(account_id, trader))}</h3>'
+        + metrics
+        + warn
+        + detail
+        + "</article>"
+    )
+
+
+def _holdings_section(snap: dict[str, Any]) -> str:
+    """渲染首页 02 区块「持仓情况」：一位交易员一块，读到什么画什么。
+
+    功能：以 account 表为块清单（三行就是三块），把 holding 明细按 account_id
+          分组落到各自的块里；现金取 account.cash_cents。account 表本身读不到
+          时退回区块级空态，不画示例持仓（设计方案 §1A.7）。
+    参数：
+        snap: collect_snapshot() 的快照字典（含 ui_data.holdings / ui_data.accounts）。
+    返回：
+        `div.trader-blocks` 包三个交易员块的 HTML，或区块级空态 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
     ui = _ui_data(snap)
-    holdings_block = _holdings_table(ui)
-    if holdings_block:
-        return holdings_block
-    return _empty_state(
-        "数据未接入 · 持仓为空",
-        '<span class="num">trade</span> / <span class="num">holding</span> / '
-        '<span class="num">ratchet</span> / <span class="num">stopcount</span> '
-        "四张表当前实际零行，按空态呈现，不画示例持仓。",
-        "trade/holding/ratchet/stopcount → 0 行",
-    )
+    accounts_block = ui.get("accounts") or {}
+    accounts = accounts_block.get("rows") or []
+    holdings_block = ui.get("holdings") or {}
+    rows = holdings_block.get("rows") or []
+
+    if not accounts:
+        return _empty_state(
+            "数据未接入 · 持仓为空",
+            '<span class="num">account</span> / <span class="num">holding</span> 两张表'
+            "当前没有可用的账户行，按空态呈现，不画示例持仓。",
+            "account → 0 行",
+        )
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        grouped.setdefault(str(row.get("account_id")), []).append(row)
+
+    blocks: list[str] = []
+    seen: set[str] = set()
+    for account in accounts:
+        account_id = str(account.get("id"))
+        seen.add(account_id)
+        blocks.append(
+            _trader_block(
+                account_id,
+                account.get("trader"),
+                account.get("cash_cents"),
+                grouped.get(account_id, []),
+            )
+        )
+    # 数据异常兜底：holding 里出现 account 表没有的账户时也要露出来，
+    # 否则这部分持仓会被静默吞掉（宁可在页面上显形，也不假装它不存在）。
+    for account_id in sorted(set(grouped) - seen):
+        sample = grouped[account_id][0]
+        blocks.append(
+            _trader_block(
+                account_id,
+                sample.get("account_name") or sample.get("trader"),
+                None,
+                grouped[account_id],
+            )
+        )
+    return f'<div class="trader-blocks">{"".join(blocks)}</div>'
 
 
 def _page_index(snap: dict[str, Any]) -> str:
@@ -554,8 +699,8 @@ def _page_index(snap: dict[str, Any]) -> str:
         '<span class="pagehead__kicker">复盘总览 · 默认落地页</span>'
         '<div class="pagehead__row">'
         '<h1 class="pagehead__title">一天的事，从这一个按钮开始</h1></div>'
-        '<p class="pagehead__dek">点右下角「启动最新交易日复盘」，真跑一次完整流水线：'
-        "采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件。</p>"
+        '<p class="pagehead__dek">行情层交付、持仓、近 5 日净值，三块都从库里读出来，'
+        "读不到就如实显示空态。</p>"
         "</div>"
     )
     section_01 = (
@@ -568,9 +713,14 @@ def _page_index(snap: dict[str, Any]) -> str:
         + _delivery_block(snap)
         + "</section>"
     )
+    # 取价日全页只写一次（用户 2026-12-20 口径：不要每块重复）
+    price_date = (ui.get("holdings") or {}).get("price_date")
+    holdings_note = (
+        f"收盘价取 {price_date}" if price_date else "无当日收盘价"
+    )
     section_02 = (
         '<section class="section" aria-labelledby="holdings">'
-        + _section_head("02", "持仓情况", "account/holding/bar 联读 · 三个账户")
+        + _section_head("02", "持仓情况", holdings_note)
         + _holdings_section(snap)
         + "</section>"
     )
@@ -589,14 +739,10 @@ def _page_index(snap: dict[str, Any]) -> str:
         + section_01
         + section_02
         + section_03
-        + _launch_dock(snap)
+        + _launch_dock()
         + _footline(
             (
-                (
-                    "本机看板 · 只绑 "
-                    '<span class="num">127.0.0.1</span> · 唯一写入口 '
-                    '<span class="num">python -m stockgroup run &lt;最新交易日&gt; --commit</span>'
-                ),
+                '本机看板 · 只绑 <span class="num">127.0.0.1</span>',
                 _as_of_note(snap),
             )
         )

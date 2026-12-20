@@ -1,0 +1,230 @@
+"""首页「右下角单按钮」口径守卫（W137，用户否决首版悬浮卡片后定稿）。
+
+功能：
+    用户 2026-12-20 否决首版「悬浮卡片 + 等价命令 + 数据日旁注」的样式，要求
+    右下角只留**一个纯按钮**，文案固定为「启动最新交易日复盘」，页面上不再出现
+    命令、`--commit`、流程箭头、守则类说明。本模块把这三条钉成回归：
+      ① 首页只出现一个 `#run-launch` 按钮，可见文案逐字等于「启动最新交易日复盘」；
+      ② 首页 HTML 不含任何一条被禁文案（含 `python -m stockgroup`、`--commit`、
+         `仅限只读`、`不提交`、`完整流水线`、`采集行情 →`、`→ 数据门禁`、
+         `真跑一次`、`流水线`）；
+      ③ 按钮容器里没有任何说明节点（`launch-dock__note` / `launch-dock__row` /
+         `launchNote` / `launchDate` / `<p class="launch-dock…`），且 CSS 的
+         `.launch-dock` 不再画卡片外观（背景/边框/圆角/阴影/内边距）。
+
+边界：
+    - 只读 HTTP 响应与静态文件，不写库、不写 `data/`；
+    - 起停一个只绑 127.0.0.1 的临时服务（`port=0`），不占固定端口；
+    - 断言写成「有这条文本就红」的形态：文案一旦被加回来，用例立刻失败，
+      不会因为构件改名而静默通过。
+
+异常：
+    任一口径被破坏即 AssertionError，消息里给出实际文本片段与被禁串。
+副作用：
+    起停一次本机回环 HTTP 服务；只读文件。
+"""
+
+from __future__ import annotations
+
+import http.client
+import re
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+UI_DIR: Path = Path(__file__).resolve().parents[2] / "stockgroup" / "ui"
+CSS_PATH: Path = UI_DIR / "static" / "page-fixes.css"
+
+# 按钮文案（用户口径：六个字加日期无关的固定标签，逐字比对）
+BUTTON_LABEL: str = "启动最新交易日复盘"
+
+# 首页不得出现的文案：一条都不许有
+FORBIDDEN_SNIPPETS: tuple[str, ...] = (
+    "python -m stockgroup",
+    "--commit",
+    "仅限只读",
+    "不提交",
+    "完整流水线",
+    "采集行情 →",
+    "→ 数据门禁",
+    "真跑一次",
+    "流水线",
+)
+
+# 卡片式说明节点：容器里出现任何一个都算回到被否决的样式
+CARD_NODE_MARKERS: tuple[str, ...] = (
+    "launch-dock__note",
+    "launch-dock__row",
+    "launch-dock__date",
+    "launchNote",
+    "launchDate",
+    '<p class="launch-dock',
+)
+
+
+def _request(
+    port: int,
+    method: str,
+    path: str,
+    headers: dict[str, str] | None = None,
+    body: bytes | None = None,
+) -> tuple[int, dict[str, str], bytes]:
+    """向临时服务发一次 HTTP 请求。
+
+    功能：用标准库 `http.client` 直连 127.0.0.1:<port>。
+    参数：
+        port: 临时服务实际监听端口。
+        method: HTTP 方法。
+        path: 请求路径。
+        headers: 额外请求头。
+        body: 请求体字节。
+    返回：(状态码, 小写化响应头字典, 响应体字节)。
+    异常：连不上时抛 ConnectionError。
+    副作用：回环网络一次；连接用完即关。
+    """
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        conn.request(method, path, body=body, headers=headers or {})
+        resp = conn.getresponse()
+        payload = resp.read()
+        headers_out = {k.lower(): v for k, v in resp.getheaders()}
+        return resp.status, headers_out, payload
+    except OSError as exc:
+        raise ConnectionError(f"无法连接 127.0.0.1:{port}：{exc}") from exc
+    finally:
+        conn.close()
+
+
+@pytest.fixture(scope="module")
+def running_server() -> Any:
+    """起一个只绑回环的临时 UI 服务供本模块复用。
+
+    功能：调用 `create_server(port=0)` 让系统分配空闲端口，后台线程提供服务。
+    参数：无。
+    返回：生成器，产出 (绑定地址, 端口)。
+    异常：绑定失败由 `create_server` 抛出。
+    副作用：启动并关闭一次 HTTP 服务；仅监听 127.0.0.1。
+    """
+    from stockgroup.ui.server import create_server
+
+    server = create_server(port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address[0], server.server_address[1]
+    try:
+        yield host, port
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _home_html(port: int) -> str:
+    """取首页 HTML 文本。
+
+    功能：给三条用例一个统一的取数口，顺带断言状态码与 UTF-8 可解。
+    参数：
+        port: 临时服务端口。
+    返回：首页 HTML 文本。
+    异常：非 200 或解码失败时 AssertionError。
+    副作用：回环网络一次。
+    """
+    status, _headers, payload = _request(port, "GET", "/")
+    assert status == 200, f"首页应 200，实际 {status}"
+    return payload.decode("utf-8")
+
+
+def test_home_has_exactly_one_run_launch_button(running_server: tuple[str, int]) -> None:
+    """首页只出现一个 `#run-launch`，按钮可见文案逐字等于「启动最新交易日复盘」。
+
+    三条断言都对着「用户看到的那个按钮」：
+      ① `id="run-launch"` 在整页恰好 1 处（多一个就红）；
+      ② 该按钮开标签里不带 `disabled`（默认可点）；
+      ③ 开标签与闭标签之间的可见文本 strip 后**逐字等于**固定文案。
+    """
+    _host, port = running_server
+    text = _home_html(port)
+
+    assert text.count('id="run-launch"') == 1, (
+        f"首页必须恰好有 1 个 #run-launch，实际 {text.count('id='
+        '\"run-launch\"')} 个"
+    )
+    match = re.search(
+        r'<button[^>]*id="run-launch"[^>]*>(.*?)</button>', text, re.DOTALL
+    )
+    assert match is not None, "首页缺少 #run-launch 按钮"
+    assert "disabled" not in match.group(0).split(">")[0], (
+        f"按钮不应默认 disabled：{match.group(0)}"
+    )
+    assert match.group(1).strip() == BUTTON_LABEL, (
+        f"按钮可见文案必须逐字等于「{BUTTON_LABEL}」，实际「{match.group(1).strip()}」"
+    )
+
+
+def test_home_contains_no_forbidden_copy(running_server: tuple[str, int]) -> None:
+    """首页 HTML 不得出现任何一条被禁文案（命令、--commit、流程说明、守则类）。"""
+    _host, port = running_server
+    text = _home_html(port)
+
+    hits = [snippet for snippet in FORBIDDEN_SNIPPETS if snippet in text]
+    assert hits == [], f"首页仍出现被禁文案：{hits}"
+
+    # 反向锚：旧占位符与旧标题也不许回来
+    for legacy in ("&lt;当日&gt;", "启动今日复盘", "真跑复盘并落库"):
+        assert legacy not in text, f"首页残留旧文案「{legacy}」"
+
+
+def test_launch_dock_renders_no_card_notes(running_server: tuple[str, int]) -> None:
+    """按钮容器里没有说明节点——回到「容器 + 旁注」的卡片形态就会红。
+
+    判据不是「某个 class 不存在」这一类空断言，而是逐条扫被否决的节点特征：
+    说明行（`launch-dock__note`）、日期行（`launch-dock__date`）、
+    横排容器（`launch-dock__row`）、脚本引用的 id（`launchNote`/`launchDate`）、
+    以及任何 `<p class="launch-dock…` 段落。文案一旦被加回来，这些特征会同步出现。
+    """
+    _host, port = running_server
+    text = _home_html(port)
+
+    hits = [marker for marker in CARD_NODE_MARKERS if marker in text]
+    assert hits == [], f"按钮容器里仍渲染说明节点：{hits}"
+
+    # 容器内除了那一个按钮，不该再有别的元素
+    dock = re.search(r'<div class="launch-dock"[^>]*>(.*?)</div>', text, re.DOTALL)
+    assert dock is not None, "首页缺少 div.launch-dock 容器"
+    inner = dock.group(1)
+    assert inner.count("<button") == 1, f"容器内必须只有一个按钮，实际 {inner}"
+    assert "<span" not in inner and "<p" not in inner, f"容器内不得有文字节点：{inner}"
+
+
+def test_launch_dock_css_has_no_card_chrome() -> None:
+    """CSS 的 `.launch-dock` 只负责定位：不得再有背景/边框/圆角/阴影/内边距。
+
+    用户否决的是「悬浮**卡片**」，若样式层仍留着 `background`/`box-shadow`/
+    `padding`，页面看起来还是卡片——故这条与 HTML 侧的口径成对守住。
+    """
+    css = CSS_PATH.read_text(encoding="utf-8")
+    block = re.search(r"\.launch-dock\s*\{(.*?)\}", css, re.DOTALL)
+    assert block is not None, "page-fixes.css 缺少 .launch-dock 规则"
+    body = block.group(1)
+
+    # 允许显式「清零」式写法（background: none / border: 0 / padding: 0 …），
+    # 因为那正是「把卡片外观去掉」的写法；不允许的是任何**非中性**取值。
+    neutral = {
+        "background": {"none", "transparent", "unset", "initial"},
+        "border": {"0", "none", "unset", "initial"},
+        "border-radius": {"0", "unset", "initial"},
+        "box-shadow": {"none", "unset", "initial"},
+        "padding": {"0", "unset", "initial"},
+    }
+    for prop, allowed in neutral.items():
+        for found in re.finditer(rf"(?m)^\s*{prop}\s*:\s*([^;]+);", body):
+            value = found.group(1).strip()
+            assert value in allowed, (
+                f".launch-dock 仍保留卡片外观：{prop}: {value}（只允许 "
+                f"{sorted(allowed)}）：{body}"
+            )
+    assert re.search(r"(?m)^\s*position\s*:\s*fixed\s*;", body), "容器必须固定在视口"
+    assert "right: var(--space-6)" in body, "按钮容器距右 24px（--space-6）"
+    assert "bottom: var(--space-6)" in body, "按钮容器距下 24px（--space-6）"
