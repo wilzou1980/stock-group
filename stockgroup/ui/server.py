@@ -29,11 +29,12 @@ import sys
 import threading
 import time
 import traceback
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from stockgroup import config
 from stockgroup.ui import DEFAULT_HOST, DEFAULT_PORT, rollback
@@ -46,6 +47,7 @@ from stockgroup.ui.sources import (
     read_gates,
     read_holdings_detail,
     read_pool_counts,
+    read_portfolio_on,
     read_run_progress,
     read_screen,
     read_trader_plans,
@@ -65,6 +67,7 @@ STATIC_WHITELIST: dict[str, Path] = {
     "/static/prototypes/app.css": _PROTOTYPE_DIR / "app.css",
     "/static/page-fixes.css": _UI_STATIC_DIR / "page-fixes.css",
     "/static/run-panel.js": _UI_STATIC_DIR / "run-panel.js",
+    "/static/portfolio-date.js": _UI_STATIC_DIR / "portfolio-date.js",
 }
 
 # 静态资源的 MIME 类型：只按白名单后缀给，不从请求推断
@@ -78,6 +81,9 @@ PAGE_ROUTES: frozenset[str] = frozenset({"/", "/trading", "/issues"})
 
 # /api 只读端点
 API_STATUS_PATH: str = "/api/run-status"
+
+# 首页日期筛选：按交易日取当日资产与持仓（只读，W144）
+API_PORTFOLIO_PATH: str = "/api/portfolio"
 
 # 唯一写入口
 API_RUN_PATH: str = "/api/run"
@@ -166,6 +172,9 @@ def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
         "holdings": read_holdings_detail(),
         # 首页「持仓情况」按交易员分块：现金与块清单都取自 account 表
         "accounts": read_accounts(),
+        # 首页日期筛选（W144）：默认展示「有账的最新交易日」那一份报表，
+        # 页面据此画首屏与交易日下拉，切换日期时走 /api/portfolio 局部替换
+        "portfolio": _latest_portfolio(),
         "trades": read_trades(as_of),
         "screen": read_screen(as_of),
         "plans": read_trader_plans(as_of),
@@ -175,6 +184,27 @@ def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
         "pools": read_pool_counts(),
     }
     return snap
+
+
+def _latest_portfolio() -> dict[str, Any]:
+    """取「有账的最新交易日」那一份资产与持仓报表。
+
+    功能：date 缺省时的落点——先用 bar 最新交易日试；它若不在
+          `available_dates`（该日既无净值快照也无成交）就退到日期清单末项，
+          保证缺省请求总能落到真有账的一天，而不是空壳。
+    参数：无（日期与库路径都由读取器决定）。
+    返回：
+        `read_portfolio_on` 的返回体；库不可读时是它自己的 ok=False/error。
+    异常：无（读取器内部消化）。
+    副作用：只读打开数据库一到两次。
+    """
+    latest = read_bar_latest_date()
+    candidate = str(latest.get("date") or "")
+    payload = read_portfolio_on(candidate)
+    dates = [str(item) for item in payload.get("available_dates") or []]
+    if dates and candidate not in dates:
+        return read_portfolio_on(dates[-1])
+    return payload
 
 
 def _display_path(path: Path) -> str:
@@ -811,13 +841,16 @@ class _BoardHandler(BaseHTTPRequestHandler):
         异常：内部异常转 500。
         副作用：写响应；只读磁盘。
         """
-        raw_path = urlsplit(self.path).path
+        parsed = urlsplit(self.path)
+        raw_path = parsed.path
         path = unquote(raw_path)
+        # 查询串交给 /api 端点自己解释（当前只有 /api/portfolio 用 date 参数）
+        query = parse_qs(parsed.query, keep_blank_values=False)
 
         try:
             if self._try_serve_static(path):
                 return
-            if self._try_serve_api(path):
+            if self._try_serve_api(path, query):
                 return
 
             # 3) 页面路由
@@ -870,13 +903,16 @@ class _BoardHandler(BaseHTTPRequestHandler):
             return True
         return False
 
-    def _try_serve_api(self, path: str) -> bool:
+    def _try_serve_api(
+        self, path: str, query: dict[str, list[str]] | None = None
+    ) -> bool:
         """按 /api 只读端点发响应；未命中返回 False。
 
         功能：/api 下**所有**路径先做回环来源校验，再区分已知端点，
               未知端点一律 404，不给任何写入机会。
         参数：
             path: 已解码的请求路径。
+            query: 已解析的查询串（`parse_qs` 结果），供 /api/portfolio 取 date。
         返回：
             True 表示已处理并写响应；False 表示不是 /api 路径。
         异常：
@@ -889,11 +925,87 @@ class _BoardHandler(BaseHTTPRequestHandler):
         if path == API_STATUS_PATH:
             self._send_json(HTTPStatus.OK, render_run_status(_status_snapshot(self.server)))
             return True
+        if path == API_PORTFOLIO_PATH:
+            self._serve_portfolio(query or {})
+            return True
         self._send_json(
             HTTPStatus.NOT_FOUND,
             '{"ok": false, "error": "unknown api route"}',
         )
         return True
+
+    def _serve_portfolio(self, query: dict[str, list[str]]) -> None:
+        """按交易日返回当日现金、持仓市值、总资产与持仓明细（只读）。
+
+        功能：`GET /api/portfolio?date=YYYY-MM-DD`；date 缺省取「有账的最新交易日」
+              （先按 bar 最新交易日试，落在可出数日期之外时退到 available_dates 末项）。
+              四种失败分开报，不混成一个 200 空壳：
+                · 日期形状非法 → 400（不查库，直接把可读原因回去）；
+                · 日期合法但不在 available_dates（该日无快照也无成交）→ 400，
+                  并列出可选日期，页面据此提示，不显示 0；
+                · 读库失败／账户表为空／库缺失 → 500，带后端给的原因；
+                · 账户组不出数（缺流水笔数或缺当日收盘价）**不是**失败，
+                  由 payload 里各自的 source/reason 如实表达，仍回 200。
+        参数：
+            query: `parse_qs` 解析后的查询参数；只认 `date` 一个键。
+        返回：无（直接写响应体）。
+        异常：
+            _OriginRejected: 已在调用方校验过来源，这里不会再抛。
+        副作用：只读打开数据库一次；写响应。
+        """
+        raw_values = query.get("date") or []
+        raw_date = str(raw_values[0]).strip() if raw_values else ""
+        if raw_date:
+            try:
+                datetime.strptime(raw_date, config.DATE_FORMAT_DASHED)
+            except ValueError:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    json.dumps(
+                        {
+                            "ok": False,
+                            "date": raw_date,
+                            "error": f"日期格式非法：{raw_date}，应为 YYYY-MM-DD 的真实日期",
+                        },
+                        ensure_ascii=False,
+                    ),
+                )
+                return
+
+        payload = read_portfolio_on(raw_date) if raw_date else _latest_portfolio()
+        if not payload.get("ok"):
+            self._send_json(
+                HTTPStatus.INTERNAL_SERVER_ERROR,
+                json.dumps(
+                    {
+                        "ok": False,
+                        "date": payload.get("date") or raw_date,
+                        "error": payload.get("error") or "读取当日资产与持仓失败",
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            return
+        dates = [str(item) for item in payload.get("available_dates") or []]
+        if raw_date and raw_date not in dates:
+            hint = "、".join(dates[-5:]) if dates else "无"
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                json.dumps(
+                    {
+                        "ok": False,
+                        "date": raw_date,
+                        "error": (
+                            f"该交易日没有账可看：{raw_date} 既无净值快照也无成交；"
+                            f"可选日期（最近 5 个）：{hint}"
+                        ),
+                        "available_dates": dates,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            return
+        self._send_json(HTTPStatus.OK, json.dumps(payload, ensure_ascii=False))
 
     def _serve_static(self, path: str) -> None:
         """从白名单取文件并发送。

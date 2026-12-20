@@ -318,6 +318,7 @@ def _shell(
         '<link rel="stylesheet" href="/static/prototypes/app.css">\n'
         '<link rel="stylesheet" href="/static/page-fixes.css">\n'
         '<script src="/static/run-panel.js" defer></script>\n'
+        '<script src="/static/portfolio-date.js" defer></script>\n'
         "</head>\n<body>\n"
         '<a class="skip-link" href="#main">跳到主要内容</a>\n'
         '<div class="app">\n'
@@ -484,17 +485,17 @@ def _trader_block(
         + _metric_card(
             "资产总额",
             total_text if total_text == "—" else f'<span class="num">{total_text}</span>',
-            "account.cash_cents + 持仓市值",
+            "现金 + 持仓市值",
         )
         + _metric_card(
             "持仓总额",
             market_text if market_text == "—" else f'<span class="num">{market_text}</span>',
-            "Σ holding 市值（数量×当日收盘价）",
+            "Σ 持仓市值（数量×当日收盘价）",
         )
         + _metric_card(
             "现金",
             cash_text if cash_text == "—" else f'<span class="num">{cash_text}</span>',
-            "account.cash_cents",
+            "账户表现金",
         )
         + "</div>"
     )
@@ -553,6 +554,18 @@ def _holdings_section(snap: dict[str, Any]) -> str:
     副作用：无（纯函数）。
     """
     ui = _ui_data(snap)
+    # W144：有了「按交易日取资产与持仓」的只读报表就优先用它——它自带来源
+    # （快照/重算/不可用）与不可用原因，页面要如实标出来源；报表整体不可用
+    # （ok=False）才退回下面按 account/holding 两表画的旧路径。
+    portfolio = ui.get("portfolio") or {}
+    # 三个账户全都不可用（真库当前就是这种状态：净值与成交都还没有行）时，
+    # 退回旧分块路径——account 表的现金与 holding 的建仓成本仍是真实数据，
+    # 整页只剩三行「该日数据不可用」没有任何信息量。
+    portfolio_accounts = portfolio.get("accounts") or []
+    if portfolio.get("ok") and any(
+        str(row.get("source")) != "unavailable" for row in portfolio_accounts
+    ):
+        return _portfolio_blocks(portfolio)
     accounts_block = ui.get("accounts") or {}
     accounts = accounts_block.get("rows") or []
     holdings_block = ui.get("holdings") or {}
@@ -598,6 +611,232 @@ def _holdings_section(snap: dict[str, Any]) -> str:
     return f'<div class="trader-blocks">{"".join(blocks)}</div>'
 
 
+# 来源标记：中文三态，页面上不出现字段名、函数名或英文状态值（W144）
+_PORTFOLIO_SOURCE_BADGES: dict[str, tuple[str, str]] = {
+    "snapshot": ("ok", "快照"),
+    "replay": ("running", "重算"),
+    "unavailable": ("fail", "不可用"),
+}
+
+
+def _portfolio_source_badge(source: Any) -> str:
+    """渲染「这一个数字是哪来的」短标记：快照 / 重算 / 不可用。
+
+    功能：同一块看板里，当日有净值快照就直接用快照，历史日没有快照则按流水
+          重算——两种来源的可信度不同，页面必须让人一眼看出来源；来源值未知
+          时不画徽标，绝不猜。标记只写中文。
+    参数：
+        source: 报表里每个账户的 source 值（snapshot / replay / unavailable）。
+    返回：
+        `span.badge` 的 HTML；未知来源返回空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    kind_text = _PORTFOLIO_SOURCE_BADGES.get(str(source or ""))
+    if kind_text is None:
+        return ""
+    return _badge(kind_text[0], kind_text[1])
+
+
+def _money_cell(cents: int | None) -> str:
+    """把分金额渲染成指标卡里的数值片段（金额走等宽数字样式）。
+
+    功能：None 一律「—」，有值才包 `<span class="num">`——页面不得用 0 冒充缺数。
+    参数：
+        cents: 整数分金额，None 表示该日算不出。
+    返回：
+        已渲染的数值 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    text = money(cents)
+    return text if text == "—" else f'<span class="num">{text}</span>'
+
+
+def _cost_px(row: dict[str, Any]) -> int | None:
+    """由明细行的成本总额与股数反算每股成本（整数分）。
+
+    功能：报表给的是成本总额，页面 7 列里要「成本价」；用整数除法还原，
+          股数为 0 或缺失时返回 None（不让页面出现 0 成本）。
+    参数：
+        row: 明细行（含 qty 与 cost_total_cents）。
+    返回：
+        每股成本（整数分）；算不出时 None。
+    异常：无（内部消化类型错误，按 None 处理）。
+    副作用：无（纯函数）。
+    """
+    try:
+        qty = int(row.get("qty") or 0)
+        cost_total = int(row.get("cost_total_cents") or 0)
+    except (TypeError, ValueError):
+        return None
+    if qty <= 0:
+        return None
+    return cost_total // qty
+
+
+def _portfolio_trader_block(
+    account: dict[str, Any], rows: Sequence[dict[str, Any]]
+) -> str:
+    """渲染一位交易员的「按交易日」块：标题 + 来源标记 + 三个指标 + 明细。
+
+    功能：与 `_trader_block` 的版式一致（一交易员一块、三数在上、七列明细在下），
+          但数字直接取报表里算好的现金/持仓市值/总资产，本函数不做二次加总，
+          免得页面与接口各算一遍。报表判定该账户算不出数（source=unavailable）
+          时三个数一律「—」、明细处写「该日数据不可用」，绝不显示 0。
+    参数：
+        account: 报表 accounts 里的一项（含 account_id/trader/cash_cents/
+                 market_value_cents/total_asset_cents/source/reason）。
+        rows: 该账户的明细行（含 code/name/qty/cost_total_cents/last_cents/
+              market_value_cents/profit_cents）。
+    返回：
+        `article.trader-block` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    account_id = str(account.get("account_id") or "")
+    trader = account.get("trader")
+    source = str(account.get("source") or "")
+    usable = source in ("snapshot", "replay")
+    cash = account.get("cash_cents") if usable else None
+    market_value = account.get("market_value_cents") if usable else None
+    total_asset = account.get("total_asset_cents") if usable else None
+
+    metrics = (
+        '<div class="metrics metrics--trio">'
+        + _metric_card("资产总额", _money_cell(total_asset), "现金 + 持仓市值")
+        + _metric_card(
+            "持仓总额",
+            _money_cell(market_value),
+            "Σ 持仓市值（数量×当日收盘价）",
+        )
+        + _metric_card("现金", _money_cell(cash), "账户表现金")
+        + "</div>"
+    )
+
+    reason = str(account.get("reason") or "").strip()
+    warn = (
+        f'<p class="trader-block__warn" role="status">{esc(reason)}</p>'
+        if reason
+        else ""
+    )
+
+    if not usable:
+        detail = '<p class="trader-block__empty">该日数据不可用</p>'
+    elif rows:
+        body_rows = [
+            "<tr>"
+            f'<td class="is-mono">{esc(row.get("code"))}</td>'
+            f'<td>{esc(row.get("name"))}</td>'
+            f'<td class="is-num">{_thousands(row.get("qty"))}</td>'
+            f'<td class="is-num">{money(_cost_px(row))}</td>'
+            f'<td class="is-num">{money(row.get("last_cents"))}</td>'
+            f'<td class="is-num">{money(row.get("market_value_cents"))}</td>'
+            + _cell_num(row.get("profit_cents"), sign_color=True)
+            + "</tr>"
+            for row in rows
+        ]
+        detail = _data_table(
+            "来源：该交易日资产与持仓报表 · 浮盈亏＝市值−成本总额",
+            ("代码", "名称", "股数", "成本价", "现价", "市值", "浮盈亏"),
+            body_rows,
+            numeric_cols=(2, 3, 4, 5, 6),
+        )
+    else:
+        detail = '<p class="trader-block__empty">空仓</p>'
+
+    return (
+        f'<article class="trader-block" data-account="{esc(account_id)}">'
+        '<div class="trader-block__head">'
+        f'<h3 class="trader-block__title">{esc(_trader_title(account_id, trader))}</h3>'
+        f"{_portfolio_source_badge(source)}"
+        "</div>"
+        + metrics
+        + warn
+        + detail
+        + "</article>"
+    )
+
+
+def _portfolio_blocks(payload: dict[str, Any]) -> str:
+    """把「按交易日报表」渲染成一交易员一块的持仓区块。
+
+    功能：以报表 accounts 为块清单（三账户就是三块），明细按账户分组；
+          报表没给某账户（库内缺该账户）时不画空占位，宁可少一块也不编数据。
+    参数：
+        payload: `sources.read_portfolio_on()` 的返回体（ok=True）。
+    返回：
+        `div.trader-blocks` 包若干交易员块的 HTML；无账户时给区块级空态。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    # 按账户 id 升序出块：与 account 表的 `ORDER BY id` 一致，页面块顺序与
+    # 库内顺序永远对得上；不照抄报表返回顺序（那边按 config.ACCOUNT_IDS 排）。
+    accounts = sorted(
+        (item for item in payload.get("accounts") or [] if isinstance(item, dict)),
+        key=lambda item: str(item.get("account_id")),
+    )
+    if not accounts:
+        return _empty_state(
+            "数据未接入 · 持仓为空",
+            "该交易日的资产与持仓报表没有账户行，按空态呈现，不画示例持仓。",
+            "报表账户数 → 0",
+        )
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in payload.get("holdings") or []:
+        if isinstance(row, dict):
+            grouped.setdefault(str(row.get("account_id")), []).append(row)
+    blocks = [
+        _portfolio_trader_block(
+            account, grouped.get(str(account.get("account_id")), [])
+        )
+        for account in accounts
+    ]
+    return f'<div class="trader-blocks">{"".join(blocks)}</div>'
+
+
+def _date_filter(payload: dict[str, Any], selected: str) -> str:
+    """渲染首页工具条上的「交易日」下拉（W144）。
+
+    功能：选项来自报表的可用日期清单（能出数的日期），按时间倒序、默认选中
+          当前展示的那一天；清单读不到时禁用下拉并说明原因，不画点不动的假控件。
+          下拉只切换「当日资产与持仓」，不整页刷新。
+    参数：
+        payload: `sources.read_portfolio_on()` 的返回体。
+        selected: 当前展示的交易日（YYYY-MM-DD）。
+    返回：
+        `div.date-filter` 的 HTML（含 label、select 与状态位）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    dates = [str(item) for item in payload.get("available_dates") or []]
+    dates.sort(reverse=True)
+    if not dates:
+        control = (
+            '<select class="select" id="dateFilter" aria-describedby="dateHint" disabled>'
+            f'<option value="{esc(selected)}">{esc(selected or "—")}</option>'
+            "</select>"
+        )
+        hint = "日期清单读不到，暂不能切换"
+    else:
+        options = "".join(
+            f'<option value="{esc(day)}"'
+            f'{" selected" if day == selected else ""}>{esc(day)}</option>'
+            for day in dates
+        )
+        control = f'<select class="select" id="dateFilter">{options}</select>'
+        hint = f"可回看 {len(dates)} 个交易日"
+    return (
+        '<div class="date-filter" role="group" aria-label="按交易日查看">'
+        '<label class="date-filter__label" for="dateFilter">交易日</label>'
+        + control
+        + f'<span class="date-filter__hint" id="dateHint">{esc(hint)}</span>'
+        + '<span class="date-filter__status" id="dateStatus" '
+        'role="status" aria-live="polite"></span>'
+        "</div>"
+    )
+
+
 def _page_index(snap: dict[str, Any]) -> str:
     """渲染首页（两块：持仓情况 / 资金曲线，加右下角启动按钮）。
 
@@ -627,15 +866,18 @@ def _page_index(snap: dict[str, Any]) -> str:
         "读不到就如实显示空态。</p>"
         "</div>"
     )
-    # 取价日全页只写一次（用户 2026-12-20 口径：不要每块重复）
-    price_date = (ui.get("holdings") or {}).get("price_date")
-    holdings_note = (
-        f"收盘价取 {price_date}" if price_date else "无当日收盘价"
-    )
+    # 持仓与资产按交易日取（W144）：交易日、来源标记与数字都来自同一份报表，
+    # 页面只负责如实显示；切换日期由 /static/portfolio-date.js 走
+    # GET /api/portfolio?date=… 局部替换，不整页刷新。
+    portfolio = ui.get("portfolio") or {}
+    selected = str(portfolio.get("date") or snap.get("as_of") or "")
+    holdings_note = f"所选交易日 {selected}" if selected else "无可用交易日"
     section_01 = (
         '<section class="section" aria-labelledby="holdings">'
         + _section_head("01", "持仓情况", holdings_note)
+        + '<div class="section__body" id="holdingsBody" aria-busy="false">'
         + _holdings_section(snap)
+        + "</div>"
         + "</section>"
     )
     section_02 = (
@@ -646,6 +888,7 @@ def _page_index(snap: dict[str, Any]) -> str:
     )
     body = (
         head
+        + _date_filter(portfolio, selected)
         + section_01
         + section_02
         + _launch_dock()

@@ -252,8 +252,17 @@ def test_empty_account_still_renders_block_with_empty_label(
     assert "200,000.00" in block, f"空仓账户资产应等于现金 200,000.00：{block[:400]}"
 
 
-def test_missing_close_price_yields_dash_not_zero() -> None:
-    """当日无收盘价时，持仓总额与资产总额必须显示「—」并注明原因，不能拿 0 顶替。"""
+def test_missing_close_price_yields_dash_not_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """当日无收盘价时，持仓总额与资产总额必须显示「—」并注明原因，不能拿 0 顶替。
+
+    这里把 `render._ui_data` 钉死成本用例自己构造的那份快照数据：W144 起
+    `_holdings_section()` 会先看 `ui_data["portfolio"]`，有它就走新的按交易日
+    口径、没有才回落到本用例验证的旧分块路径。不钉死的话，只要别的用例先往
+    `ui_data` 里塞过 portfolio，这条就会改走另一条路径而失败——单跑绿、全量红
+    的顺序依赖正是这么来的。
+    """
     accounts = [
         _account("leftlong", "左侧长期持有交易员", 81175),
         _account("right", "右侧交易员", 20_000_000),
@@ -262,7 +271,12 @@ def test_missing_close_price_yields_dash_not_zero() -> None:
         _holding("leftlong", "002155", "湖南黄金", 3500, 1657, 1822),
         _holding("leftlong", "600362", "江西铜业", 2100, 2787, None),
     ]
-    html = _holdings_section(_snap(accounts, rows, price_date=None))
+    ui_data = _snap(accounts, rows, price_date=None)["ui_data"]
+    monkeypatch.setattr(
+        "stockgroup.ui.render._ui_data",
+        lambda _snap_arg: ui_data,
+    )
+    html = _holdings_section({"ui_data": ui_data})
     block = _block(html, "leftlong")
 
     assert "缺当日收盘价，资产总额与持仓总额暂不计算" in block, f"缺少缺价提示：{block[:500]}"

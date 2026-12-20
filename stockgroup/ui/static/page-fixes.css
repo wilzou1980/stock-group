@@ -254,3 +254,53 @@ table.data .is-num {
   padding: var(--space-4) 0;
   border-bottom: var(--border-hairline) solid var(--line-strong);
 }
+
+/* ---------------------------------------------------------------------------
+   9. 首页工具条：按交易日查看（W144）
+   依据：首页顶部单行工具条放一个「交易日」下拉，选中即局部替换三块内容，
+         不整页刷新。下拉的高度与可点目标复用 app.css 的 .select
+         （已含 min-height: var(--target-min)），这里只负责单行排布、状态位与
+         块标题右侧的来源徽标位置，不重造控件样式。
+   ------------------------------------------------------------------------- */
+.date-filter {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-hairline) solid var(--line-hairline);
+}
+
+.date-filter__label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--fg-strong);
+}
+
+.date-filter .select {
+  min-width: 168px;
+}
+
+.date-filter__hint {
+  font-size: var(--text-xs);
+  color: var(--fg-subtle);
+}
+
+/* 状态位推到最后：切换中的「正在读取…」与失败原因都写在这里，不弹窗 */
+.date-filter__status {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.date-filter__status.is-error {
+  color: var(--error-800);
+}
+
+/* 块标题与来源徽标分居左右：徽标在右，扫一眼就知道这块数字是哪来的 */
+.trader-block__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
