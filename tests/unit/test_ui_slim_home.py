@@ -228,3 +228,81 @@ def test_launch_dock_css_has_no_card_chrome() -> None:
     assert re.search(r"(?m)^\s*position\s*:\s*fixed\s*;", body), "容器必须固定在视口"
     assert "right: var(--space-6)" in body, "按钮容器距右 24px（--space-6）"
     assert "bottom: var(--space-6)" in body, "按钮容器距下 24px（--space-6）"
+
+
+# ============ W139b：首页删「行情层交付」与「近 5 日净值」两块 ============
+
+# 首页正文（<main> 内）不得出现的词：过程数据与表名一律不许露在页面上
+BODY_FORBIDDEN_WORDS: tuple[str, ...] = (
+    "bar",
+    "tradable_pool",
+    "meta",
+    "equity_curve",
+    "日 K 行数",
+    "全池标的",
+    "可交易池",
+    "数据日",
+    "近 5 个交易日",
+    "近5个交易日",
+)
+
+
+def _main_body(text: str) -> str:
+    """从整页 HTML 里取出 <main> 正文段。
+
+    功能：把「正文」与页面骨架（顶栏、弹窗、脚本）分开——W139b 的禁用词
+          只约束正文，弹窗里允许出现一次「数据日」。
+    参数：
+        text: 整页 HTML 文本。
+    返回：<main class="page" id="main"> 与 </main> 之间的内容。
+    异常：找不到正文容器时 AssertionError。
+    副作用：无。
+    """
+    match = re.search(
+        r'<main class="page" id="main">(.*?)</main>', text, re.DOTALL
+    )
+    assert match is not None, "首页缺少 <main class=\"page\" id=\"main\"> 容器"
+    return match.group(1)
+
+
+def test_home_body_has_no_process_words(running_server: tuple[str, int]) -> None:
+    """首页正文对「行情层交付」「近 5 日净值」两块留下的词零命中。
+
+    判据是逐个词计数为 0：删块时漏掉一句小字、一个表名，这条立刻红。
+    """
+    _host, port = running_server
+    body = _main_body(_home_html(port))
+
+    counts = {word: body.count(word) for word in BODY_FORBIDDEN_WORDS}
+    hit = {word: n for word, n in counts.items() if n}
+    assert hit == {}, f"首页正文仍残留被删块的词：{hit}"
+
+
+def test_home_keeps_only_holdings_and_curve(running_server: tuple[str, int]) -> None:
+    """删块不许删过头：持仓情况与资金曲线两个板块仍在，旧标题一个都不许回来。"""
+    _host, port = running_server
+    body = _main_body(_home_html(port))
+
+    assert "持仓情况" in body, "首页缺「持仓情况」板块"
+    assert "资金曲线" in body, "首页缺「资金曲线」板块"
+    for gone in ("最新行情层交付", "近 5 个交易日净值"):
+        assert gone not in body, f"首页仍保留旧板块「{gone}」"
+    # 持仓三块与曲线表格都还在，不是把整页删空
+    assert body.count('data-account="') == 3, "持仓应按三位交易员分三块"
+    assert body.count("<table") >= 1, "删块后仍应至少保留持仓或净值其中一张表"
+
+
+def test_data_date_appears_exactly_once_in_dialog(
+    running_server: tuple[str, int],
+) -> None:
+    """「数据日」整页只出现一次，且那一次在进度弹窗里，不在正文。"""
+    _host, port = running_server
+    text = _home_html(port)
+
+    assert text.count("数据日") == 1, (
+        f"「数据日」整页应恰好 1 处（弹窗内），实际 {text.count('数据日')} 处"
+    )
+    assert "数据日" not in _main_body(text), "「数据日」不应出现在正文"
+    dock = re.search(r'<p class="modal__dateline">(.*?)</p>', text, re.DOTALL)
+    assert dock is not None, "弹窗里缺少数据日那一行（.modal__dateline）"
+    assert "数据日" in dock.group(1), f"弹窗内数据日行内容异常：{dock.group(1)}"

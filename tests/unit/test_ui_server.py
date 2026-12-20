@@ -1248,9 +1248,23 @@ def test_as_of_and_run_date_are_separate_fields() -> None:
 
 
 def test_page_marks_data_date_and_run_date(running_server: tuple[str, int]) -> None:
-    """页面必须同时标出数据日与跑批日，且不再出现旧文案「as_of <日期>」。"""
+    """数据日整页只出现一次（在进度弹窗里），另两页仍标数据日与跑批日。
+
+    W139b 口径：首页删掉「最新行情层交付」后，正文不再写数据日，
+    只有弹窗里留一处；`/trading`、`/issues` 未受影响。
+    """
     _host, port = running_server
-    for path in ("/", "/trading", "/issues"):
+
+    _status, _headers, payload = _request(port, "GET", "/")
+    home = payload.decode("utf-8")
+    assert home.count("数据日") == 1, (
+        f"首页「数据日」应恰好 1 处（弹窗内），实际 {home.count('数据日')} 处"
+    )
+    main = re.search(r'<main class="page" id="main">(.*?)</main>', home, re.DOTALL)
+    assert main is not None, "首页缺少正文容器"
+    assert "数据日" not in main.group(1), "首页正文不应再写数据日"
+
+    for path in ("/trading", "/issues"):
         _status, _headers, payload = _request(port, "GET", path)
         text = payload.decode("utf-8")
         assert "数据日" in text, f"{path} 缺「数据日」标注"
@@ -1270,25 +1284,26 @@ def test_run_status_exposes_both_dates(running_server: tuple[str, int]) -> None:
     assert data["run_date_compact"] == data["run_date"].replace("-", "")
 
 
-def test_lag_between_meta_and_bar_is_disclosed(running_server: tuple[str, int]) -> None:
-    """采集层最新日与库中数据日不一致时，页面必须写明，不许藏起来或顶替。
+def test_lag_between_meta_and_bar_is_no_longer_shown(
+    running_server: tuple[str, int],
+) -> None:
+    """W139b：行情层交付块整块删除后，首页不再展示 meta 与 bar 的日期差。
 
-    现状实测：meta.last_day=2026-12-11，bar 最新交易日 2026-12-09，差 2 天。
+    原用例要求页面「必须写明」两者不同步（2026-12-11 实测差 2 天）。用户
+    2026-12-20 要求首页只留持仓、资金曲线与右下角按钮，那条提示随 01 区块
+    一并删除，故此处改为守住「首页不再出现该提示」，同时确认两个日期
+    仍由 /api/run-status 分别给出——披露位置变了，口径数据没丢。
     """
     from stockgroup.ui.sources import collect_snapshot
 
     snap = collect_snapshot()
-    meta = snap["trade_meta"]
-    if not (meta["ok"] and meta["meta"]):
-        pytest.skip("没有 meta.json，本条不适用")
-    last_day = meta["meta"].get("last_day")
     _host, port = running_server
     _status, _headers, payload = _request(port, "GET", "/")
     text = payload.decode("utf-8")
-    if last_day and last_day != snap["as_of"]:
-        assert "日期不一致" in text, (
-            f"meta.last_day={last_day} 与数据日 {snap['as_of']} 不同，页面必须提示"
-        )
-        assert last_day in text, "提示里必须写出采集层那个日期"
-    else:
-        assert "日期不一致" not in text, "两边同日时不该出现不一致提示"
+    assert "日期不一致" not in text, "首页不应再出现采集层与库的日期差提示"
+    assert "meta.last_day" not in text, "首页不应再出现采集层字段名"
+
+    _status, _headers, payload = _request(port, "GET", "/api/run-status")
+    data = json.loads(payload.decode("utf-8"))
+    assert data["as_of"] == snap["as_of"], "接口的数据日必须与快照一致"
+    assert data["run_date"], "接口仍须给出跑批日"

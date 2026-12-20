@@ -192,7 +192,7 @@ def _rail(current: str) -> str:
     )
 
 
-def _run_dialog() -> str:
+def _run_dialog(as_of: str = "") -> str:
     """渲染「启动复盘」弹窗的静态骨架（无数据、无内联脚本）。
 
     功能：需求 §一③ 的四项要求落在这份骨架上——
@@ -202,12 +202,18 @@ def _run_dialog() -> str:
           ④ 运行中关闭要二次确认，并另有「终止并回滚」按钮。
           进度与状态全部由 /static/run-panel.js 从 /api/run-status 填，
           这里只写结构与中性文案，不含任何示例数字。
-    参数：无。
+    参数：
+        as_of: 数据日；W139b 口径要求它在整页只出现这一次（首页正文不再写）。
     返回：
         `<dialog>` 的 HTML 片段。
     异常：无。
     副作用：无（纯函数）。
     """
+    as_of_line = (
+        f'    <p class="modal__dateline"><span class="num">数据日 {esc(as_of)}</span></p>\n'
+        if as_of
+        else ""
+    )
     return (
         '<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle" '
         'aria-describedby="runDlgDesc">\n'
@@ -221,6 +227,7 @@ def _run_dialog() -> str:
         '    <p class="modal__dek" id="runDlgDesc">复盘会按顺序跑完 8 个阶段，'
         "进度在这里逐段亮起。运行中可以关掉弹窗让它在后台继续，"
         "也可以选择终止本次运行，回到点击启动之前的状态。</p>\n"
+        f"{as_of_line}"
         '    <div class="run-notice" id="runNotice" role="status" hidden>\n'
         '      <div class="run-notice__title" id="runNoticeTitle"></div>\n'
         '      <div class="run-notice__body" id="runNoticeBody"></div>\n'
@@ -270,7 +277,13 @@ def _run_dialog() -> str:
     )
 
 
-def _shell(route: str, title: str, topbar_meta: str, body: str) -> str:
+def _shell(
+    route: str,
+    title: str,
+    topbar_meta: str,
+    body: str,
+    as_of: str = "",
+) -> str:
     """套上整页骨架（跳过链接 + 导航 + 顶栏 + 正文 + 启动复盘弹窗）。
 
     功能：三页共用的外层结构，保证无障碍入口与导航一致。
@@ -280,6 +293,7 @@ def _shell(route: str, title: str, topbar_meta: str, body: str) -> str:
         title: 页面标题（同时用于 <title> 与顶栏）。
         topbar_meta: 顶栏右侧徽标区 HTML。
         body: 正文 HTML。
+        as_of: 数据日；只在进度弹窗里写一次（首页正文不写，W139b 口径）。
     返回：
         整页 HTML 字符串。
     异常：无。
@@ -306,40 +320,8 @@ def _shell(route: str, title: str, topbar_meta: str, body: str) -> str:
         '<main class="page" id="main">\n'
         f"{body}\n"
         "</main>\n</div>\n</div>\n"
-        f"{_run_dialog()}"
+        f"{_run_dialog(as_of)}"
         "</body>\n</html>\n"
-    )
-
-
-def _lag_notice(snap: dict[str, Any], meta: dict[str, Any]) -> str:
-    """渲染「采集层最新日」与「库中数据日」不一致的提示。
-
-    功能：两者同日时返回空串；不同日时给出提示，写明两边各自是哪天、
-          差几天、以及为什么看板仍以库中数据日为准。
-          依据：2026-12-11 实测 meta.last_day=2026-12-11，而 bar 表最新
-          交易日只有 2026-12-09（差 2 天）——采集层已交付 12-11 的行情快照，
-          尚未灌进库。这不是错误，是两层交付节奏不同，必须让人看见，不能藏。
-    参数：
-        snap: collect_snapshot() 的快照字典。
-        meta: trade_data/meta.json 解析后的字典。
-    返回：
-        notice HTML 或空串。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    last_day = meta.get("last_day")
-    if not isinstance(last_day, str) or not last_day:
-        return ""
-    if snap["as_of_source"] != "bar" or last_day == snap["as_of"]:
-        return ""
-    return (
-        '<div class="notice notice--warn" role="status">'
-        '<span class="notice__tag">日期不一致</span>'
-        "<span>采集层 <span class=\"num\">meta.last_day</span> 已是 "
-        f'<span class="num">{esc(last_day)}</span>，而库中 <span class="num">bar</span> '
-        f'最新交易日是 <span class="num">{esc(snap["as_of"])}</span>，'
-        "两者不同步。本看板所有行情数字一律以库中数据日为准，"
-        "不拿采集层日期顶替，也不做跨日拼接。</span></div>"
     )
 
 
@@ -356,32 +338,6 @@ def _footline(items: Sequence[str]) -> str:
     """
     spans = "".join(f"<span>{t}</span>" for t in items)
     return f'<footer class="pagefoot">{spans}</footer>'
-
-
-def _as_of_note(snap: dict[str, Any]) -> str:
-    """渲染「数据日从哪来」的口径说明，供页脚使用。
-
-    功能：把数据日的来源如实写出来。用户 2026-12-12 拍板看板默认显示 12-09，
-          即 bar 最新交易日；因此数据日不再是服务器时钟，必须让人看得出它哪天到哪天。
-          读不到 bar 时说明回退到服务器当日的原因，不静默换成今天。
-    参数：
-        snap: collect_snapshot() 的快照字典。
-    返回：
-        页脚第二段文字（已转义）。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    if snap["as_of_source"] == "bar":
-        return (
-            f'数据日 <span class="num">{esc(snap["as_of"])}</span>'
-            '＝ <span class="num">bar</span> 表最新交易日（个股日 K，非服务器当日）。'
-            '所有数字可追溯到 SQLite 或磁盘产物；拿不到即空态。'
-        )
-    return (
-        f'数据日 <span class="num">{esc(snap["as_of"])}</span> 为回退值：'
-        f'{esc(snap["as_of_error"] or "读不到 bar 最新交易日")}。'
-        "所有数字可追溯到 SQLite 或磁盘产物；拿不到即空态。"
-    )
 
 
 # ============ 首页 ============
@@ -456,52 +412,6 @@ def _launch_dock() -> str:
         'id="run-launch">启动最新交易日复盘</button>'
         "</div>"
     )
-
-
-def _delivery_block(snap: dict[str, Any]) -> str:
-    """渲染首页 01 区块「最新行情层交付」：四个可追溯的数字。
-
-    功能：最新交易日 / 全池标的 / 可交易池 / 日 K 行数，逐个写明来源；
-          任一读不到就显示「—」并在脚注写原因，绝不用采集层口径顶替池口径。
-    参数：
-        snap: collect_snapshot() 的快照字典（含 ui_data.pools）。
-    返回：
-        指标组 HTML（含 meta 与 bar 日期不一致的提示）。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    ui = _ui_data(snap)
-    pools = ui.get("pools") or {}
-    bar = snap["bar"]
-    meta = snap["trade_meta"]
-    meta_ok = bool(meta["ok"] and meta["meta"])
-    meta_obj = meta["meta"] if meta_ok else {}
-
-    # 日 K 行数只认 bar 表 kind='daily' 的真实行数；读不到就给「—」，不猜
-    daily_rows: int | None = None
-    if bar["ok"]:
-        info = bar["kinds"].get("daily")
-        daily_rows = int(info["rows"]) if info else None
-
-    stock_value = _thousands(meta_obj.get("stocks")) if meta_ok else "—"
-    if pools.get("ok") and pools.get("tradable"):
-        tradable_value = _thousands(pools["tradable"])
-        tradable_foot = "tradable_pool 表行数"
-    else:
-        tradable_value = "—"
-        tradable_foot = "tradable_pool 表 0 行，池未落库"
-    rows_value = _thousands(daily_rows) if daily_rows is not None else "—"
-
-    cards = (
-        _metric_card("最新交易日", f'<span class="num">{esc(snap["as_of"])}</span>',
-                     "bar 表 daily 最新 trade_date")
-        + _metric_card("全池标的", stock_value, "meta.stocks（行情层交付口径）")
-        + _metric_card("可交易池", tradable_value, tradable_foot)
-        + _metric_card("日 K 行数", rows_value, "bar 表 kind='daily' 行数")
-    )
-    return f'<div class="metrics">{cards}</div>' + _lag_notice(snap, meta_obj)
-
-
 def _trader_title(account_id: str, trader: Any) -> str:
     """取交易员的中文显示名。
 
@@ -599,7 +509,7 @@ def _trader_block(
             for row in rows
         ]
         detail = _data_table(
-            "来源：holding × bar 当日收盘价 · 浮盈亏＝(现价−成本价)×股数",
+            "来源：账户持仓 × 当日收盘价 · 浮盈亏＝(现价−成本价)×股数",
             ("代码", "名称", "股数", "成本价", "现价", "市值", "浮盈亏"),
             body_rows,
             numeric_cols=(2, 3, 4, 5, 6),
@@ -677,13 +587,15 @@ def _holdings_section(snap: dict[str, Any]) -> str:
 
 
 def _page_index(snap: dict[str, Any]) -> str:
-    """渲染首页（三块：最新行情层交付 / 持仓情况 / 近 5 个交易日净值）。
+    """渲染首页（两块：持仓情况 / 资金曲线，加右下角启动按钮）。
 
-    功能：按 `docs/需求/需求_20261220_首页UI改版.md` §一① 把首页收成三块，
-          每个数字可追溯到 SQLite 或磁盘产物，读不到即空态；
-          「启动复盘」做成右下角常驻浮动按钮（§一②），由 /static/run-panel.js
-          接入 POST /api/run 与 POST /api/run/abort。
-          旧版的数据健康 / 筛选结果 / 任务卡片 / 阶段耗时 / 校验明细五块已按需求删除。
+    功能：按 W139b 口径把首页收到最小——「最新行情层交付」与「近 5 个交易日净值」
+          两块连同其表名、池口径、行数一类过程数据一并删除，正文不再出现
+          bar / meta / 池 等词；正文只留持仓三块与资金曲线，数据日只在
+          进度弹窗里出现一次。
+          每个数字仍可追溯到 SQLite 或磁盘产物，读不到即空态；
+          「启动复盘」仍是右下角常驻浮动按钮（W137 口径），由
+          /static/run-panel.js 接入 POST /api/run 与 POST /api/run/abort。
     参数：
         snap: collect_snapshot()+_attach_ui_data() 的快照字典。
     返回：
@@ -699,62 +611,42 @@ def _page_index(snap: dict[str, Any]) -> str:
         '<span class="pagehead__kicker">复盘总览 · 默认落地页</span>'
         '<div class="pagehead__row">'
         '<h1 class="pagehead__title">一天的事，从这一个按钮开始</h1></div>'
-        '<p class="pagehead__dek">行情层交付、持仓、近 5 日净值，三块都从库里读出来，'
+        '<p class="pagehead__dek">持仓和资金曲线都从库里读出来，'
         "读不到就如实显示空态。</p>"
         "</div>"
-    )
-    section_01 = (
-        '<section class="section" aria-labelledby="delivery">'
-        + _section_head(
-            "01",
-            "最新行情层交付",
-            f"数据日 {snap['as_of']} · 跑批日 {snap['run_date']}",
-        )
-        + _delivery_block(snap)
-        + "</section>"
     )
     # 取价日全页只写一次（用户 2026-12-20 口径：不要每块重复）
     price_date = (ui.get("holdings") or {}).get("price_date")
     holdings_note = (
         f"收盘价取 {price_date}" if price_date else "无当日收盘价"
     )
-    section_02 = (
+    section_01 = (
         '<section class="section" aria-labelledby="holdings">'
-        + _section_head("02", "持仓情况", holdings_note)
+        + _section_head("01", "持仓情况", holdings_note)
         + _holdings_section(snap)
         + "</section>"
     )
-    section_03 = (
+    section_02 = (
         '<section class="section" aria-labelledby="curve">'
-        + _section_head(
-            "03",
-            "近 5 个交易日净值",
-            "equity_curve 逐日快照 · 分母为三账户本金合计",
-        )
-        + _curve_block(ui, 5)
+        + _section_head("02", "资金曲线", "逐日净值 · 分母为三账户本金合计")
+        + _curve_block(ui, caption="逐日净值 · 分母为三账户本金合计")
         + "</section>"
     )
     body = (
         head
         + section_01
         + section_02
-        + section_03
         + _launch_dock()
         + _footline(
             (
                 '本机看板 · 只绑 <span class="num">127.0.0.1</span>',
-                _as_of_note(snap),
+                "只读看板 · 唯一写入口是右下角按钮",
             )
         )
         # 浮动按钮是 position:fixed，末尾留一行等高占位，页脚不会被压住
         + '<div class="launch-dock__spacer" aria-hidden="true"></div>'
     )
-    return _shell(
-        "/",
-        "首页",
-        f'{_badge(kind, label)}<span class="num">数据日 {esc(snap["as_of"])}</span>',
-        body,
-    )
+    return _shell("/", "首页", _badge(kind, label), body, snap["as_of"])
 
 
 # ============ 真实数据块（server 注入的 ui_data 各读取器结果） ============
@@ -885,13 +777,19 @@ def _holdings_table(ui: dict[str, Any]) -> str:
     )
 
 
-def _curve_block(ui: dict[str, Any], limit: int | None = None) -> str:
+def _curve_block(
+    ui: dict[str, Any],
+    limit: int | None = None,
+    caption: str | None = None,
+) -> str:
     """渲染资金曲线区。
 
     功能：有净值序列才画点；没有就如实空态，绝不画示意曲线。
     参数：
         ui: ui_data 字典。
-        limit: 只显示最近几个交易日；None 表示全部（首页 03 区块取 5）。
+        limit: 只显示最近几个交易日；None 表示全部。
+        caption: 表的说明文字；None 用默认口径（含 equity_curve 表名）。
+                 首页不允许出现表名，故由调用方传入中文口径。
     返回：
         曲线区块 HTML。
     异常：无。
@@ -909,10 +807,10 @@ def _curve_block(ui: dict[str, Any], limit: int | None = None) -> str:
             "</tr>"
             for point in shown
         ]
-        caption = "来源：equity_curve 表逐日净值 · 分母为三账户本金合计"
-        if limit is not None and 0 < limit < len(points):
-            caption = f"最近 {limit} 个交易日 · " + caption
-        return _data_table(caption,
+        table_caption = caption or "来源：equity_curve 表逐日净值 · 分母为三账户本金合计"
+        if caption is None and limit is not None and 0 < limit < len(points):
+            table_caption = f"最近 {limit} 个交易日 · " + table_caption
+        return _data_table(table_caption,
                            ("日期", "总资产", "净值%"), rows, numeric_cols=(1, 2))
     reason = equity.get("error") or "净值序列尚未落库"
     return (
@@ -1589,7 +1487,7 @@ def _page_trading(snap: dict[str, Any]) -> str:
     kind = "full" if trade_open else "none"
     label = "有成交数据" if trade_open else "四表零行"
     meta_html = f'{_badge(kind, label)}<span class="num">数据日 {esc(snap["as_of"])}</span>'
-    return _shell("/trading", "交易情况", meta_html, body)
+    return _shell("/trading", "交易情况", meta_html, body, snap["as_of"])
 
 
 # ============ 异常与待办页 ============
@@ -1839,7 +1737,7 @@ def _page_issues(snap: dict[str, Any]) -> str:
         f'{_badge("lite", "存在口径断点") if has_break else _badge("none", "无断点")}'
         f'<span class="num">数据日 {esc(snap["as_of"])}</span>'
     )
-    return _shell("/issues", "异常与待办", meta_html, body)
+    return _shell("/issues", "异常与待办", meta_html, body, snap["as_of"])
 
 
 # ============ 对外入口 ============
