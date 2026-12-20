@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from stockgroup import config
+from stockgroup.account.ledger import sell_cost_deduction
 
 # ---------- 常量：全部取自 config，不在本模块重复写死 ----------
 
@@ -935,3 +936,543 @@ def read_equity_series() -> dict[str, Any]:
             "nav_pct": nav_text,
         })
     return {"ok": True, "points": points, "error": None}
+
+
+# ---------- 按日只读：当日三账户资产与持仓（快照优先，缺快照退回流水回放） ----------
+
+# 成交流水的方向字面量：与迁移 003 的 CHECK 取值逐字一致，改动即与库内数据脱钩
+_SIDE_BUY: str = "买入"
+
+# 失败原因里每类最多列几笔：全列会把页面撑宽，超出的只报总数
+_REASON_MAX_ITEMS: int = 3
+
+
+def _portfolio_failure(target: str, error: str) -> dict[str, Any]:
+    """构造「当日取不到数」的统一返回体。
+
+    功能：把日期非法、库不存在、表缺失等失败收敛成同一形状，调用方不必逐种
+          错误分支处理；失败时账户与持仓均为空列表、合计与差额为 None，
+          绝不编造数字占位。
+    参数：
+        target: 请求的交易日 `'YYYY-MM-DD'`。
+        error: 中文失败原因，直接面向用户展示。
+    返回：与 `read_portfolio_on` 同结构、`ok=False` 的字典。
+    异常：无。
+    副作用：无。
+    """
+    return {
+        "ok": False,
+        "date": target,
+        "accounts": [],
+        "holdings": [],
+        "totals": None,
+        "available_dates": [],
+        "replay_mismatch_cents": None,
+        "error": error,
+    }
+
+
+def _portfolio_accounts(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
+    """读三账户的标识、交易员名与本金。
+
+    功能：按 `config.ACCOUNT_IDS` 的固定顺序返回，保证页面账户列恒为
+          右长 / 左长 / 右侧，不随库内插入顺序漂移；本金取 account 的真实值，
+          不在本模块写死 20 万元。
+    参数：
+        conn: 已打开（只读）的连接。
+    返回：`[(account_id, trader, principal_cents), ...]`；库里缺某账户时该行缺席。
+    异常：sqlite3.Error 由调用方统一转成 `ok=False`。
+    副作用：无（只读查询）。
+    """
+    raw = conn.execute(
+        "SELECT id, trader, principal_cents FROM account"
+    ).fetchall()
+    found = {str(row[0]): (str(row[0]), str(row[1]), int(row[2])) for row in raw}
+    return [found[item] for item in config.ACCOUNT_IDS if item in found]
+
+
+def _portfolio_dates(conn: sqlite3.Connection) -> list[str]:
+    """列出「能出数」的日期：有净值快照或有成交的交易日。
+
+    功能：给调用方一份可点选的日期清单，免得页面猜哪天有数据；升序且去重。
+          只列这两类日期而不列全部行情日——有行情不等于有账。
+    参数：
+        conn: 已打开（只读）的连接。
+    返回：`['YYYY-MM-DD', ...]`；两表都空时为空列表。
+    异常：sqlite3.Error 由调用方统一转成 `ok=False`。
+    副作用：无。
+    """
+    raw = conn.execute(
+        "SELECT trade_date FROM equity_curve UNION SELECT trade_date FROM trade "
+        "ORDER BY trade_date"
+    ).fetchall()
+    return [str(row[0]) for row in raw]
+
+
+def _portfolio_snapshots(
+    conn: sqlite3.Connection, target: str
+) -> dict[str, tuple[int, int, int]]:
+    """读指定交易日的净值快照（真快照优先的那一路）。
+
+    功能：只取 `equity_curve` 当日行，账户 → (现金, 市值, 总资产)，全为整数分；
+          当日无快照返回空字典，由调用方退回流水回放。
+    参数：
+        conn: 已打开（只读）的连接。
+        target: 交易日 `'YYYY-MM-DD'`。
+    返回：`{account_id: (cash_cents, market_value_cents, total_asset_cents)}`。
+    异常：sqlite3.Error 由调用方统一转成 `ok=False`。
+    副作用：无。
+    """
+    raw = conn.execute(
+        "SELECT account_id, cash_cents, market_value_cents, total_asset_cents "
+        "FROM equity_curve WHERE trade_date = ?", (target,)
+    ).fetchall()
+    return {str(row[0]): (int(row[1]), int(row[2]), int(row[3])) for row in raw}
+
+
+def _portfolio_trades(
+    conn: sqlite3.Connection, target: str
+) -> dict[str, list[tuple[Any, ...]]]:
+    """读不晚于指定日的全部成交流水，按账户分组。
+
+    功能：重放对顺序敏感，故显式 `ORDER BY trade_date, id`——与
+          `ledger.replay_realized_cents` 的排序口径一致，两处不能各排各的。
+    参数：
+        conn: 已打开（只读）的连接。
+        target: 重放截止日 `'YYYY-MM-DD'`（含当日）。
+    返回：`{account_id: [(id, code, name, side, qty, cost_total_cents,
+          net_proceeds_cents), ...]}`。
+    异常：sqlite3.Error 由调用方统一转成 `ok=False`。
+    副作用：无。
+    """
+    raw = conn.execute(
+        "SELECT id, account_id, code, name, side, qty, cost_total_cents, "
+        "net_proceeds_cents FROM trade WHERE trade_date <= ? "
+        "ORDER BY trade_date, id", (target,)
+    ).fetchall()
+    grouped: dict[str, list[tuple[Any, ...]]] = {}
+    for row in raw:
+        grouped.setdefault(str(row[1]), []).append(
+            (row[0], str(row[2]), str(row[3]), str(row[4]), int(row[5]),
+             row[6], row[7])
+        )
+    return grouped
+
+
+def _portfolio_closes(conn: sqlite3.Connection, target: str) -> dict[str, int]:
+    """读指定交易日的个股收盘价（整数分）。
+
+    功能：只取 `kind='daily'`，避免同码的 ETF / 指数行串价；当日没有 bar 的票
+          不进字典，取价处据此判 None，绝不回退邻日价或成本价顶替。
+    参数：
+        conn: 已打开（只读）的连接。
+        target: 交易日 `'YYYY-MM-DD'`。
+    返回：`{code: close_cents}`。
+    异常：sqlite3.Error 由调用方统一转成 `ok=False`。
+    副作用：无。
+    """
+    raw = conn.execute(
+        "SELECT code, close_cents FROM bar WHERE kind = 'daily' "
+        "AND trade_date = ?", (target,)
+    ).fetchall()
+    return {str(row[0]): int(row[1]) for row in raw}
+
+
+def _portfolio_holding_table(
+    conn: sqlite3.Connection,
+) -> dict[str, list[tuple[str, str, int, int]]]:
+    """读 `holding` 表的当前持仓，按账户分组。
+
+    功能：仅在「请求日就是库里最新快照日」时作明细的兜底来源——那时
+          `holding` 表恰好就是当日状态；历史日期不用它，避免拿今日持仓冒充昔日持仓。
+    参数：
+        conn: 已打开（只读）的连接。
+    返回：`{account_id: [(code, name, qty, cost_total_cents), ...]}`，按代码升序。
+    异常：sqlite3.Error 由调用方统一转成 `ok=False`。
+    副作用：无。
+    """
+    raw = conn.execute(
+        "SELECT account_id, code, name, qty, cost_total_cents FROM holding "
+        "ORDER BY account_id, code"
+    ).fetchall()
+    grouped: dict[str, list[tuple[str, str, int, int]]] = {}
+    for row in raw:
+        grouped.setdefault(str(row[0]), []).append(
+            (str(row[1]), str(row[2]), int(row[3]), int(row[4]))
+        )
+    return grouped
+
+
+def _portfolio_latest_snapshot(conn: sqlite3.Connection) -> str | None:
+    """取 `equity_curve` 里最新的快照日。
+
+    功能：用来判断「请求日是否就是当前状态日」，决定能否用 `holding` 表兜底明细。
+    参数：
+        conn: 已打开（只读）的连接。
+    返回：`'YYYY-MM-DD'` 或 None（无快照）。
+    异常：sqlite3.Error 由调用方统一转成 `ok=False`。
+    副作用：无。
+    """
+    row = conn.execute("SELECT MAX(trade_date) FROM equity_curve").fetchone()
+    return None if row is None or row[0] is None else str(row[0])
+
+
+def _replay_account(
+    principal_cents: int, rows: list[tuple[Any, ...]]
+) -> dict[str, Any]:
+    """按流水回放单个账户的现金与剩余持仓。
+
+    功能：现金 = 本金 − Σ买入支出 + Σ卖出净得（`ledger.check_equations` 式④），
+          金额列已含手续费与印花税，回放**不再二次扣费**；
+          持仓按代码累加买入，卖出用 `ledger.sell_cost_deduction` 扣成本，
+          卖到 0 股即出池。金额列为 NULL 的作废成交整行跳过并记入 missing，
+          卖出超过当时持有同样记入 missing——两者都让该账户降级为不可用，
+          不许把缺笔数当 0 继续算账。
+    参数：
+        principal_cents: 账户本金（整数分）。
+        rows: 该账户按 `trade_date, id` 升序的流水
+              `(id, code, name, side, qty, cost_total_cents, net_proceeds_cents)`。
+    返回：`{"cash_cents": int, "held": {code: [name, qty, cost_total_cents]},
+          "missing": [中文原因, ...]}`；missing 非空即账不可信。
+    异常：无（超卖被记为 missing，不抛）。
+    副作用：无（纯内存计算）。
+    """
+    cash = int(principal_cents)
+    held: dict[str, list[Any]] = {}
+    missing: list[str] = []
+    for trade_id, code, name, side, qty, cost_total, proceeds in rows:
+        is_buy = side == _SIDE_BUY
+        amount = cost_total if is_buy else proceeds
+        # 金额列 NULL 的是作废成交：整行不计，但要如实记下，不能当 0 用
+        if amount is None:
+            column = "cost_total_cents" if is_buy else "net_proceeds_cents"
+            missing.append(f"id={trade_id} {side} {code} 缺 {column}")
+            continue
+        if is_buy:
+            cash -= int(amount)
+            current = held.get(code)
+            if current is None:
+                held[code] = [name, int(qty), int(amount)]
+            else:
+                current[1] += int(qty)
+                current[2] += int(amount)
+            continue
+        # 卖出：净得先入现金，成本按持仓状态扣减（与落库同一函数，避免两套取整）
+        cash += int(amount)
+        current = held.get(code)
+        if current is not None and int(qty) <= current[1]:
+            deduct = sell_cost_deduction(current[1], current[2], int(qty))
+            current[1] -= int(qty)
+            current[2] -= deduct
+            # 清仓即出池：不留 0 股，也不留 0 成本
+            if current[1] == 0:
+                held.pop(code)
+            continue
+        held_qty = 0 if current is None else int(current[1])
+        missing.append(
+            f"id={trade_id} 卖出 {code} {qty} 股超过当时持有 {held_qty} 股"
+        )
+    return {"cash_cents": cash, "held": held, "missing": missing}
+
+
+def _holdings_rows(
+    account_id: str, held: dict[str, list[Any]], closes: dict[str, int]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """把回放出的持仓换算成明细行，并列出缺当日价、算不出市值的票。
+
+    功能：市值 = 股数 × 当日收盘（整数分），浮盈 = 市值 − 成本总额；
+          缺价时市值与浮盈为 None（0 是真实价格，不能顶替），并把该票计入
+          返回的 unpriced，让账户降级为不可用，而不是给出半截市值。
+    参数：
+        account_id: 账户标识。
+        held: `_replay_account` 返回的 held。
+        closes: 当日收盘价字典。
+    返回：`(明细行列表, 缺价票列表)`；明细按代码升序。
+    异常：无。
+    副作用：无。
+    """
+    rows: list[dict[str, Any]] = []
+    unpriced: list[str] = []
+    for code in sorted(held):
+        name, qty, cost_total = held[code]
+        last = closes.get(code)
+        market_value = None if last is None else int(qty) * last
+        profit = None if market_value is None else market_value - int(cost_total)
+        if last is None:
+            unpriced.append(f"{code} {name}")
+        rows.append({
+            "account_id": account_id,
+            "code": code,
+            "name": name,
+            "qty": int(qty),
+            "cost_total_cents": int(cost_total),
+            "last_cents": last,
+            "market_value_cents": market_value,
+            "profit_cents": profit,
+        })
+    return rows, unpriced
+
+
+def _missing_detail(missing: list[str], unpriced: list[str]) -> str:
+    """拼一条给人看的「这个账户为什么出不了数」说明。
+
+    功能：流水缺金额与缺当日价可能同时出现，两者都点名；每类最多列前
+          `_REASON_MAX_ITEMS` 条并附总数，避免把整段流水糊到页面上。
+    参数：
+        missing: 流水缺失原因列表（来自 `_replay_account`）。
+        unpriced: 缺当日价的票列表（来自 `_holdings_rows`）。
+    返回：中文原因串；两类都空时返回「数据不足」。
+    异常：无。
+    副作用：无。
+    """
+    parts: list[str] = []
+    if missing:
+        head = "、".join(missing[:_REASON_MAX_ITEMS])
+        rest = "" if len(missing) <= _REASON_MAX_ITEMS else f" 等 {len(missing)} 笔"
+        parts.append(f"流水金额缺失（{head}{rest}）")
+    if unpriced:
+        head = "、".join(unpriced[:_REASON_MAX_ITEMS])
+        rest = "" if len(unpriced) <= _REASON_MAX_ITEMS else f" 等 {len(unpriced)} 只"
+        parts.append(f"缺当日收盘价（{head}{rest}）")
+    return "；".join(parts) if parts else "数据不足"
+
+
+def _holding_table_rows(
+    account_id: str,
+    holding_table: dict[str, list[tuple[str, str, int, int]]],
+    closes: dict[str, int],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """把 `holding` 表的持仓换算成明细行（兜底用，口径与回放明细一致）。
+
+    功能：市值 = 股数 × 当日收盘，浮盈 = 市值 − 成本总额；缺价时两项为 None
+          并计入返回的 unpriced，由调用方决定是否仍然下发。
+    参数：
+        account_id: 账户标识。
+        holding_table: `_portfolio_holding_table` 的结果。
+        closes: 当日收盘价字典。
+    返回：`(明细行列表, 缺价票列表)`。
+    异常：无。
+    副作用：无。
+    """
+    rows: list[dict[str, Any]] = []
+    unpriced: list[str] = []
+    for code, name, qty, cost_total in holding_table.get(account_id, []):
+        last = closes.get(code)
+        if last is None:
+            unpriced.append(f"{code} {name}")
+        market_value = None if last is None else qty * last
+        rows.append({
+            "account_id": account_id,
+            "code": code,
+            "name": name,
+            "qty": qty,
+            "cost_total_cents": cost_total,
+            "last_cents": last,
+            "market_value_cents": market_value,
+            "profit_cents": (
+                None if market_value is None else market_value - cost_total
+            ),
+        })
+    return rows, unpriced
+
+
+def _build_portfolio(
+    target: str,
+    accounts: list[tuple[str, str, int]],
+    dates: list[str],
+    snapshots: dict[str, tuple[int, int, int]],
+    trades: dict[str, list[tuple[Any, ...]]],
+    closes: dict[str, int],
+    holding_table: dict[str, list[tuple[str, str, int, int]]],
+    latest_snapshot: str | None,
+) -> dict[str, Any]:
+    """把快照与流水回放合成按日报表（`read_portfolio_on` 的主体）。
+
+    功能：逐账户定来源——当日有快照取快照（`source='snapshot'`），否则用流水
+          回放（`source='replay'`）；流水金额缺失或缺当日收盘价则
+          `source='unavailable'` 并在 reason 里点名缺什么，三项金额一律 None。
+          持仓明细只下发给「能完整重放」的账户：快照账户若流水不全同样不下发，
+          免得用缺笔数的成本冒充真实成本。
+          当日同时有快照且账户可完整重放时给出 `replay_mismatch_cents`
+          （Σ回放总资产 − Σ快照总资产），一个可比账户都没有则为 None。
+    参数：
+        target: 交易日。
+        accounts: `_portfolio_accounts` 的结果。
+        dates: `_portfolio_dates` 的结果。
+        snapshots: `_portfolio_snapshots` 的结果。
+        trades: `_portfolio_trades` 的结果。
+        closes: `_portfolio_closes` 的结果。
+        holding_table: `_portfolio_holding_table` 的结果（快照日明细兜底）。
+        latest_snapshot: `_portfolio_latest_snapshot` 的结果，用来判断「当日是否当前状态」。
+    返回：`read_portfolio_on` 的完整返回体。
+    异常：无。
+    副作用：无。
+    """
+    accounts_out: list[dict[str, Any]] = []
+    holdings_out: list[dict[str, Any]] = []
+    replay_totals: dict[str, int] = {}
+    for account_id, trader, principal in accounts:
+        replay = _replay_account(principal, trades.get(account_id, []))
+        detail, unpriced = _holdings_rows(account_id, replay["held"], closes)
+        # 回放总市值：任何一票缺价都算不出来，此时不给「部分市值」
+        replay_market = (
+            None if unpriced
+            else sum(int(row["market_value_cents"]) for row in detail)
+        )
+        entry: dict[str, Any] = {
+            "account_id": account_id,
+            "trader": trader,
+            "cash_cents": None,
+            "market_value_cents": None,
+            "total_asset_cents": None,
+            "source": "unavailable",
+            "reason": None,
+        }
+        snapshot = snapshots.get(account_id)
+        if snapshot is not None:
+            cash, market_value, total = snapshot
+            entry.update({
+                "cash_cents": cash,
+                "market_value_cents": market_value,
+                "total_asset_cents": total,
+                "source": "snapshot",
+            })
+            # 快照本身自足；明细要另算，流水不全或缺价时只在 reason 里说明
+            if replay["missing"] or replay_market is None:
+                entry["reason"] = (
+                    "快照有账无明细：" + _missing_detail(replay["missing"], unpriced)
+                )
+                # 兜底：请求日就是库里最新快照日时，holding 表即当日状态，可用它补明细
+                if target == latest_snapshot:
+                    fallback, fallback_unpriced = _holding_table_rows(
+                        account_id, holding_table, closes
+                    )
+                    if fallback and not fallback_unpriced:
+                        holdings_out.extend(fallback)
+                        detail_market = sum(
+                            int(row["market_value_cents"]) for row in fallback
+                        )
+                        note = "明细取自 holding 表（当日为最新快照日，流水缺笔无法重放）"
+                        if detail_market != market_value:
+                            note += (
+                                f"；明细市值 {detail_market} 分与快照市值 "
+                                f"{market_value} 分相差 {detail_market - market_value} 分"
+                            )
+                        entry["reason"] = note
+            else:
+                holdings_out.extend(detail)
+                replay_totals[account_id] = (
+                    int(replay["cash_cents"]) + replay_market
+                )
+            accounts_out.append(entry)
+            continue
+        if replay["missing"] or replay_market is None:
+            entry["reason"] = _missing_detail(replay["missing"], unpriced)
+            accounts_out.append(entry)
+            continue
+        entry.update({
+            "cash_cents": int(replay["cash_cents"]),
+            "market_value_cents": replay_market,
+            "total_asset_cents": int(replay["cash_cents"]) + replay_market,
+            "source": "replay",
+        })
+        holdings_out.extend(detail)
+        replay_totals[account_id] = int(replay["cash_cents"]) + replay_market
+        accounts_out.append(entry)
+    # 合计只在三账户都出数时给：缺一个就报 None，不拿两账户之和冒充总资产
+    totals = None
+    if len(accounts_out) == len(config.ACCOUNT_IDS) and all(
+        item["total_asset_cents"] is not None for item in accounts_out
+    ):
+        totals = {
+            "cash_cents": sum(int(item["cash_cents"]) for item in accounts_out),
+            "market_value_cents": sum(
+                int(item["market_value_cents"]) for item in accounts_out
+            ),
+            "total_asset_cents": sum(
+                int(item["total_asset_cents"]) for item in accounts_out
+            ),
+        }
+    # 差额只对「当日既有快照、又能完整重放」的账户求和；一个都没有就报 None
+    diffs = [
+        replay_totals[item] - int(snapshots[item][2])
+        for item in replay_totals
+        if item in snapshots
+    ]
+    mismatch = sum(diffs) if diffs else None
+    return {
+        "ok": True,
+        "date": target,
+        "accounts": accounts_out,
+        "holdings": holdings_out,
+        "totals": totals,
+        "available_dates": dates,
+        "replay_mismatch_cents": mismatch,
+        "error": None,
+    }
+
+
+def read_portfolio_on(target: str) -> dict[str, Any]:
+    """按指定交易日只读给出三账户现金、持仓市值、总资产与持仓明细。
+
+    功能：
+        看板要能回看任意一天「当时有多少钱、拿着什么」，而 `read_holdings_detail`
+        只有「当下」一档。本函数按日给一份自足报表：
+
+        - **快照优先**：当日 `equity_curve` 有行就用快照的现金/市值/总资产，
+          来源标 `snapshot`，不做二次推算；
+        - **缺快照退回回放**：按 `trade` 流水累计到当日（含当日）重放现金与持仓，
+          再乘当日 `bar`（`kind='daily'`）收盘价求市值，来源标 `replay`；
+        - **快照日明细兜底**：请求日正好是库里最新快照日时，`holding` 表即当日状态，
+          流水缺笔无法重放的账户可借它补明细，reason 明写来源与「明细市值与快照
+          市值的差额」；历史日期绝不借用，免得拿今日持仓冒充昔日持仓；
+        - **算不出就明说**：流水金额列为 NULL 的作废成交、卖出超过持有、某票当日
+          无收盘价，任一出现即该账户 `source='unavailable'` 并在 reason 点名，
+          现金/市值/总资产为 None，**不补 0、不借邻日价、不用成本价顶替**；
+        - **自证**：当日既有快照又能完整重放时，给 `replay_mismatch_cents`，
+          用来发现回放口径偏移，而不是让两套算法悄悄分叉。
+
+        金额一律整数分；持仓明细含成本总额、当日价、市值与浮盈。
+    参数：
+        target: 交易日，形如 `'2026-12-18'`。
+    返回：
+        `{"ok": bool, "date": str, "accounts": [...], "holdings": [...],
+        "totals": dict|None, "available_dates": [...],
+        "replay_mismatch_cents": int|None, "error": str|None}`；
+        accounts 每项含 account_id/trader/cash_cents/market_value_cents/
+        total_asset_cents/source/reason；holdings 每项含 account_id/code/name/
+        qty/cost_total_cents/last_cents/market_value_cents/profit_cents。
+    异常：无（日期非法、库缺失、表缺失、sqlite3.Error 均转成 `ok=False`）。
+    副作用：只读打开数据库一次（`mode=ro`），不写盘。
+    """
+    # 日期形状先校验：strptime 会顺带拒掉 2026-13-01 这类不存在的日期
+    try:
+        datetime.strptime(target, config.DATE_FORMAT_DASHED)
+    except ValueError:
+        return _portfolio_failure(
+            target, f"日期格式非法：{target}，应为 YYYY-MM-DD 的真实日期"
+        )
+    if not config.DB_PATH.is_file():
+        return _portfolio_failure(
+            target, f"数据库不存在：{config.DB_PATH}"
+        )
+    try:
+        conn = _open_readonly(config.DB_PATH)
+        try:
+            accounts = _portfolio_accounts(conn)
+            dates = _portfolio_dates(conn)
+            snapshots = _portfolio_snapshots(conn, target)
+            trades = _portfolio_trades(conn, target)
+            closes = _portfolio_closes(conn, target)
+            holding_table = _portfolio_holding_table(conn)
+            latest_snapshot = _portfolio_latest_snapshot(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return _portfolio_failure(target, f"读取当日资产与持仓失败：{exc}")
+    if not accounts:
+        return _portfolio_failure(target, "账户表为空：库里没有可出数的账户")
+    return _build_portfolio(
+        target, accounts, dates, snapshots, trades, closes,
+        holding_table, latest_snapshot,
+    )
