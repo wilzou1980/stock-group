@@ -1128,13 +1128,15 @@ def _commit_snapshot(totals: dict[str, Any]) -> dict[str, Any]:
 
 def _account_equity(
     conn: sqlite3.Connection, trader_id: str, trade_date: str
-) -> tuple[int, int, int]:
-    """算一个账户当日的现金、持仓市值与成本价兜底笔数。
+) -> tuple[int, int, int, int]:
+    """算一个账户当日的现金、持仓市值与两类兜底笔数。
 
     功能：
-        现金取 `account.cash_cents`；持仓市值取 Σ(数量 × 当日 `bar` 收盘价)；
-        当日无收盘价的持仓按 `cost_px_cents` 计价并把笔数单独返回，
-        供调用方记日志与汇总——兜底是「这一天价格缺」的信号，不许静默。
+        现金取 `account.cash_cents`；持仓取价顺序（裁定 R-4）：
+        ① 当日（`trade_date = as_of`）`bar` 收盘价；② 该日之前最近一个
+        `trade_date < as_of` 且 `close_cents > 0` 的收盘价（停牌/未落库按前收盘计值）；
+        ③ 连一条历史收盘价都没有，才退回 `cost_px_cents`。
+        第②③类笔数分别返回，供调用方分别记日志——两类兜底是不同信号，不许合成一个数。
 
     参数：
         conn: 已打开的库连接（事务由调用方管）。
@@ -1142,7 +1144,9 @@ def _account_equity(
         trade_date: 交易日文本，'YYYY-MM-DD'。
 
     返回：
-        (cash_cents, market_value_cents, fallback_rows)，金额一律整数分。
+        (cash_cents, market_value_cents, last_close_rows, cost_fallback_rows)，
+        金额一律整数分；last_close_rows 为按最近有效收盘价计值的笔数，
+        cost_fallback_rows 为无任何历史收盘价、按成本价计值的笔数。
 
     异常：
         GateFailure: 账户行缺失（三账户恒存在，缺即库不完整）。
@@ -1159,43 +1163,55 @@ def _account_equity(
     holdings = conn.execute(
         "SELECT h.qty, h.cost_px_cents, "
         "(SELECT b.close_cents FROM bar b WHERE b.code = h.code "
-        "AND b.kind = 'daily' AND b.trade_date = ?) AS close_cents "
+        "AND b.kind = 'daily' AND b.trade_date = ?) AS close_cents, "
+        "(SELECT b.close_cents FROM bar b WHERE b.code = h.code "
+        "AND b.kind = 'daily' AND b.trade_date < ? AND b.close_cents > 0 "
+        "ORDER BY b.trade_date DESC LIMIT 1) AS last_close_cents "
         "FROM holding h WHERE h.account_id = ? AND h.qty > 0",
-        (trade_date, trader_id),
+        (trade_date, trade_date, trader_id),
     ).fetchall()
     market_value_cents = 0
-    fallback_rows = 0
+    last_close_rows = 0
+    cost_fallback_rows = 0
     for holding_row in holdings:
         qty = int(holding_row["qty"])
         close_cents = holding_row["close_cents"]
-        if close_cents is None:
-            # 当日无收盘价（停牌或未落库）：按成本价计市值，笔数单独上报
-            fallback_rows += 1
-            price_cents = int(holding_row["cost_px_cents"])
-        else:
+        if close_cents is not None:
             price_cents = int(close_cents)
+        elif holding_row["last_close_cents"] is not None:
+            # 当日无收盘价（停牌或未落库）：取该日前最近一个有效收盘价计值
+            last_close_rows += 1
+            price_cents = int(holding_row["last_close_cents"])
+        else:
+            # 连一条历史收盘价都没有：才退回成本价计市值
+            cost_fallback_rows += 1
+            price_cents = int(holding_row["cost_px_cents"])
         market_value_cents += qty * price_cents
-    return cash_cents, market_value_cents, fallback_rows
+    return (cash_cents, market_value_cents, last_close_rows, cost_fallback_rows)
 
 
-def _write_equity_snapshot(db_path: Path, trade_date: str) -> int:
+def _write_equity_snapshot(db_path: Path, trade_date: str) -> tuple[int, int]:
     """写当日资金曲线快照：三账户各一行，同一交易日重跑按主键覆盖。
 
     功能：
         三账户对账落库完成后拍一张「当日净值照片」：现金取 `account.cash_cents`，
         持仓市值取 Σ(数量 × 当日 `bar` 收盘价)，总资产 = 现金 + 市值（整数分，
-        精确相等，不引入 float）。当日无收盘价的持仓按成本价 `cost_px_cents`
-        兜底，并把兜底笔数返回给调用方记日志——兜底是「这一天价格缺」的信号，
-        不是正常路径，不许静默。
+        精确相等，不引入 float）。当日无收盘价的持仓先取该日前最近一个有效收盘价，
+        连历史收盘价都没有才按成本价 `cost_px_cents` 兜底；两类笔数分别返回给
+        调用方记日志（裁定 R-4/R-5）——两类兜底是不同信号，不许静默、不许合成一个数。
 
         一个 `BEGIN IMMEDIATE` 事务写三行；`ON CONFLICT(account_id, trade_date)
         DO UPDATE` 保证同一交易日跑两次行数不变、数值等于最后一次的结果。
+        写入时补 `created_at` / `updated_at`（UTC TEXT），UPSERT 只更新 `updated_at`，
+        `created_at` 保留首次写入时间（裁定 R-3）。
 
     参数：
         db_path: 库文件路径。
         trade_date: 交易日文本，'YYYY-MM-DD'。
 
-    返回：按成本价兜底的持仓笔数（0 表示全部取到当日收盘价）。
+    返回：
+        (last_close_rows, cost_fallback_rows)：按最近有效收盘价计值的笔数、
+        无任何历史收盘价按成本价计值的笔数（两者都 0 表示全部取到当日收盘价）。
 
     异常：
         `GateFailure`: 账户行缺失（三账户恒存在，缺即库不完整）。
@@ -1204,33 +1220,45 @@ def _write_equity_snapshot(db_path: Path, trade_date: str) -> int:
     副作用：写 `equity_curve` 三行（或覆盖同键三行）。
     """
     conn = db.connect(db_path)
-    fallback_rows = 0
+    last_close_rows = 0
+    cost_fallback_rows = 0
+    now_text = datetime.now(UTC).strftime(config.DATETIME_FORMAT_UTC)
     try:
         with db.transaction(conn):
             for trader_id in TRADER_IDS:
-                cash_cents, market_value_cents, extra_fallback = _account_equity(
+                (
+                    cash_cents,
+                    market_value_cents,
+                    extra_last_close,
+                    extra_cost_fallback,
+                ) = _account_equity(
                     conn, trader_id, trade_date
                 )
-                fallback_rows += extra_fallback
+                last_close_rows += extra_last_close
+                cost_fallback_rows += extra_cost_fallback
                 conn.execute(
                     "INSERT INTO equity_curve "
                     "(account_id, trade_date, cash_cents, market_value_cents, "
-                    "total_asset_cents) VALUES (?, ?, ?, ?, ?) "
+                    "total_asset_cents, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT(account_id, trade_date) DO UPDATE SET "
                     "cash_cents = excluded.cash_cents, "
                     "market_value_cents = excluded.market_value_cents, "
-                    "total_asset_cents = excluded.total_asset_cents",
+                    "total_asset_cents = excluded.total_asset_cents, "
+                    "updated_at = excluded.updated_at",
                     (
                         trader_id,
                         trade_date,
                         cash_cents,
                         market_value_cents,
                         cash_cents + market_value_cents,
+                        now_text,
+                        now_text,
                     ),
                 )
     finally:
         conn.close()
-    return fallback_rows
+    return last_close_rows, cost_fallback_rows
 
 
 def _stage_traders(
@@ -1264,7 +1292,8 @@ def _stage_traders(
     异常：无（各交易员的异常在 `_do_one_trader` 里转成失败阶段）。
 
     副作用：写三份 JSON 与进度；`--commit` 时写四表与现金，并写当日
-            `equity_curve` 三行资金曲线快照。
+            `equity_curve` 三行资金曲线快照（写入时补 created_at/updated_at；
+            兜底日志分「按最近有效收盘价计值」与「按成本价计值」两类笔数上报）。
     """
     progress.begin(STAGE_TRADERS, f"三位交易员决策（{' '.join(TRADER_IDS)}）")
     db_path = Path(args.db) if args.db else config.DB_PATH
@@ -1293,7 +1322,9 @@ def _stage_traders(
             return False
     if commit_enabled:
         try:
-            fallback_rows = _write_equity_snapshot(db_path, as_of_text)
+            last_close_rows, cost_fallback_rows = _write_equity_snapshot(
+                db_path, as_of_text
+            )
         except (GateFailure, sqlite3.Error) as err:
             # 快照写不进去就是账本不完整：按阶段失败上报，不许「跳过继续」
             _mark_failure(
@@ -1305,11 +1336,11 @@ def _stage_traders(
                 2,
             )
             return False
-        if fallback_rows:
+        if last_close_rows or cost_fallback_rows:
             _log(
                 args,
-                f"[run] {STAGE_TRADERS}  资金曲线：{fallback_rows} 笔持仓无当日收盘价，"
-                "按成本价计市值",
+                f"[run] {STAGE_TRADERS}  资金曲线：{last_close_rows} 笔按最近有效收盘价计值，"
+                f"{cost_fallback_rows} 笔无任何历史收盘价，按成本价计值",
             )
     message = _traders_message(totals, commit_enabled)
     progress.end(STAGE_TRADERS, "OK", message)
