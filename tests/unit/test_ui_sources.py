@@ -372,6 +372,13 @@ def test_read_screen_逐项取主池与m1_mode且丢弃多余键(env: Any) -> No
                     "none_no_source": 420, "none_suspended": 2, "extra": 1},
         "pool": 4422,
         "detail_csv": "screen_detail.csv",
+        "funnel": [
+            {"stage": "全池 → 可交易池", "in": 4606, "out": 4422, "dropped": 184,
+             "reasons": {"tradable ≠ 1": 184}, "junk": 999},
+            {"stage": "F 四项全过", "in": 4422, "out": 4380, "dropped": 42,
+             "reasons": {"F1 未过": 30}},
+            "not-a-dict",
+        ],
     })
     result = sources.read_screen(AS_OF)
     assert result["ok"] is True and result["error"] is None
@@ -380,6 +387,12 @@ def test_read_screen_逐项取主池与m1_mode且丢弃多余键(env: Any) -> No
     assert result["m1_mode"] == {"full": 3965, "lite": 35, "none": 422,
                                  "none_no_source": 420, "none_suspended": 2}
     assert result["pool"] == 4422
+    assert len(result["funnel"]) == 2
+    assert set(result["funnel"][0]) == {
+        "stage", "in", "out", "dropped", "reasons"
+    }
+    assert result["funnel"][0]["dropped"] == 184
+    assert result["funnel"][1]["reasons"] == {"F1 未过": 30}
 
 
 def test_read_screen_缺字段留None且文件缺失报错(env: Any) -> None:
@@ -401,10 +414,12 @@ def test_read_screen_缺字段留None且文件缺失报错(env: Any) -> None:
     assert partial["m1_mode"] == {"full": 9, "lite": None, "none": None,
                                   "none_no_source": None, "none_suspended": None}
     assert partial["pool"] is None
+    assert partial["funnel"] is None
 
     missing = sources.read_screen("2026-12-09")
     assert missing["ok"] is False and missing["as_of"] == "2026-12-09"
     assert missing["main"] == {} and missing["m1_mode"] == {} and missing["pool"] is None
+    assert missing["funnel"] is None
     assert "文件不存在" in missing["error"]
 
 

@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from stockgroup.ui.render import (  # noqa: E402
     _ban_block,
     _curve_block,
+    _funnel_block,
     _gates_block,
     _holdings_table,
     _mode_block,
@@ -280,3 +281,42 @@ def test_screen_counts_lists_two_calibers() -> None:
     assert "4,422" in html
     assert "main（主口径）" in html and "east（东财口径）" in html
     assert "不可相加" in html
+
+
+def test_funnel_block_renders_layers_and_reasons() -> None:
+    """有 funnel 键时逐层出进/出/剔除与成因。
+
+    功能：钉住六层表格的行数与成因文案。
+    参数：无。
+    返回：无。
+    异常：不符即 AssertionError。
+    副作用：无。
+    """
+    ui = {"screen": {"ok": True, "as_of": PRICE_DATE, "funnel": [
+        {"stage": "全池 → 可交易池", "in": 4606, "out": 4422, "dropped": 184,
+         "reasons": {"tradable ≠ 1": 184}},
+        {"stage": "F 四项全过", "in": 4422, "out": 4380, "dropped": 42,
+         "reasons": {"F1 未过": 30, "F2 未过": 15}},
+        {"stage": "M1 可判", "in": 4380, "out": 4380, "dropped": 0, "reasons": {}},
+    ]}}
+    html = _funnel_block(ui)
+    assert "全池 → 可交易池" in html and "4,606" in html and "184" in html
+    assert "F1 未过" in html and "F2 未过" in html
+    body = html.split("<tbody>", 1)[1]
+    assert body.count("<tr>") == 3
+
+
+def test_funnel_block_without_key_keeps_empty_state() -> None:
+    """screen 产物无 funnel 键时如实空态，不画假漏斗。
+
+    功能：钉住「缺键即空态」。
+    参数：无。
+    返回：无。
+    异常：不符即 AssertionError。
+    副作用：无。
+    """
+    ui = {"screen": {"ok": True, "as_of": PRICE_DATE, "funnel": None}}
+    html = _funnel_block(ui)
+    assert "不含逐层剔除明细" in html
+    assert "无 funnel 键" in html
+    assert "<table" not in html

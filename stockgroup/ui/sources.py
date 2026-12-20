@@ -657,17 +657,20 @@ def read_trades(as_of: str) -> dict[str, Any]:
 
 
 def read_screen(as_of: str) -> dict[str, Any]:
-    """读当日选股产物：主池四档、m1_mode 三支与两成因、总计数。
+    """读当日选股产物：主池四档、m1_mode 三支与两成因、总计数、漏斗六层。
 
     功能：解析 `data/outputs/<d>/screen_<d>.json`，把主池 A/B/C/D 四档、
           m1_mode 的 full/lite/none 三支与 none_no_source/none_suspended 两成因
-          以及总计 pool 如实呈现，缺字段留 None，不猜数。
+          以及总计 pool、funnel 六层（逐层进/出/剔除/成因）如实呈现，
+          缺字段留 None，不猜数；funnel 缺键时返回 None，不拿旧日期顶替。
     参数：
         as_of: 形如 "2026-12-11" 的带横线交易日（转紧凑定位产物）。
     返回：
         {"ok": bool, "as_of": str, "main": dict, "m1_mode": dict,
-         "pool": int|None, "error": str|None}；
-        文件缺失时 ok=False、main/m1_mode 为空字典、error 写明原因。
+         "pool": int|None, "funnel": list|None, "error": str|None}；
+        funnel 每项 {"stage": str, "in": int|None, "out": int|None,
+        "dropped": int|None, "reasons": dict[str, int]}；
+        文件缺失时 ok=False、main/m1_mode 为空字典、funnel 为 None、error 写明原因。
     异常：无（文件读取内部消化）。
     副作用：只读一个 JSON 文件，不写盘。
     """
@@ -677,8 +680,10 @@ def read_screen(as_of: str) -> dict[str, Any]:
     )
     if payload is None:
         return {"ok": False, "as_of": as_of, "main": {}, "m1_mode": {},
-                "pool": None, "error": error}
+                "pool": None, "funnel": None, "error": error}
     main, m1_mode = payload.get("main") or {}, payload.get("m1_mode") or {}
+    funnel_raw = payload.get("funnel")
+    funnel = _normalize_funnel(funnel_raw) if isinstance(funnel_raw, list) else None
     return {
         "ok": True,
         "as_of": payload.get("as_of", as_of),
@@ -687,8 +692,41 @@ def read_screen(as_of: str) -> dict[str, Any]:
             "full", "lite", "none", "none_no_source", "none_suspended"
         )},
         "pool": payload.get("pool"),
+        "funnel": funnel,
         "error": None,
     }
+
+
+def _normalize_funnel(raw: list[Any]) -> list[dict[str, Any]]:
+    """把 screen 产物的 funnel 六层收敛到固定字段形状。
+
+    功能：逐层只保留 stage/in/out/dropped/reasons 五个键，多余键丢弃；
+          非字典项丢弃；reasons 只保留整数值，不把字符串或 None 当数量。
+    参数：
+        raw: screen 产物里的 funnel 原始列表。
+    返回：
+        规整后的层字典列表；每层缺的计数留 None，不猜数。
+    异常：无（纯函数）。
+    副作用：无。
+    """
+    layers: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        reasons_raw = item.get("reasons")
+        reasons: dict[str, int] = {}
+        if isinstance(reasons_raw, dict):
+            for key, value in reasons_raw.items():
+                if isinstance(value, int) and not isinstance(value, bool):
+                    reasons[str(key)] = value
+        layers.append({
+            "stage": item.get("stage"),
+            "in": item.get("in"),
+            "out": item.get("out"),
+            "dropped": item.get("dropped"),
+            "reasons": reasons,
+        })
+    return layers
 
 
 # 当日结论字段：逐字取 trader_<id>_<d>.json 的键，不改写成别名

@@ -602,7 +602,7 @@ def _page_index(snap: dict[str, Any]) -> str:
         f"{result_block}"
         '<div class="section__head" style="margin-top:var(--space-10)">'
         '<h3 class="section__title" style="font-size:var(--text-lg)">资金曲线</h3>'
-        '<span class="section__note">分母恒 200,000 · 含最大回撤 / 胜率</span></div>'
+        '<span class="section__note">分母为三账户本金合计 · 逐日净值</span></div>'
         f"{curve_block}</section>"
         + _footline(
             (
@@ -824,7 +824,7 @@ def _curve_block(ui: dict[str, Any]) -> str:
             "</tr>"
             for point in points
         ]
-        return _data_table("来源：equity_curve 表逐日净值 · 分母恒 200,000",
+        return _data_table("来源：equity_curve 表逐日净值 · 分母为三账户本金合计",
                            ("日期", "总资产", "净值%"), rows, numeric_cols=(1, 2))
     reason = equity.get("error") or "净值序列尚未落库"
     return (
@@ -1057,6 +1057,61 @@ def _screen_counts(ui: dict[str, Any]) -> str:
                        numeric_cols=(1, 2, 3, 4, 5))
 
 
+def _funnel_block(ui: dict[str, Any]) -> str:
+    """渲染 06 筛选取舍漏斗（screen 产物 funnel 六层）。
+
+    功能：有 funnel 键就逐层列出进/出/剔除与成因；没有就如实空态，
+          不拿旧日期顶替、不自己推算层数。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        表格 HTML 或空态 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    screen = ui.get("screen") or {}
+    if not screen.get("ok"):
+        return _empty_state(
+            "当日 screen 产物未落盘",
+            "<span class=\"num\">screen_&lt;日期&gt;.json</span> 读不到，故不显示漏斗。"
+            "不拿旧日期数字顶替。",
+            "数据日 screen_<YYYYMMDD>.json → 未生成",
+        )
+    layers = screen.get("funnel")
+    if not layers:
+        return _empty_state(
+            "screen 产物不含逐层剔除明细",
+            "本日 <span class=\"num\">screen_&lt;日期&gt;.json</span> 没有 "
+            "<span class=\"num\">funnel</span> 键，故不显示漏斗；"
+            "要出漏斗须先重跑 screen 落盘分层明细。",
+            "screen_<YYYYMMDD>.json → 无 funnel 键",
+        )
+    rows = []
+    for layer in layers:
+        reasons = layer.get("reasons") or {}
+        parts = [
+            f"{esc(key)} <span class=\"num\">{_thousands(value)}</span>"
+            for key, value in reasons.items()
+        ]
+        reason_html = "；".join(parts) if parts else "—"
+        rows.append(
+            "<tr>"
+            f"<td>{esc(layer.get('stage') or '—')}</td>"
+            f"<td class=\"is-num\">{_thousands(layer.get('in'))}</td>"
+            f"<td class=\"is-num\">{_thousands(layer.get('out'))}</td>"
+            f"<td class=\"is-num\">{_thousands(layer.get('dropped'))}</td>"
+            f"<td>{reason_html}</td>"
+            "</tr>"
+        )
+    caption = (
+        f"来源：screen_{esc(screen.get('as_of'))}.json · funnel 键 · "
+        "每层 in 即上层 out · 成因只给有计数的层"
+    )
+    return _data_table(
+        caption, ("层", "进", "出", "剔除", "成因"), rows, numeric_cols=(1, 2, 3)
+    )
+
+
 def _screen_candidates(ui: dict[str, Any]) -> str:
     """渲染 07 A 档清单：三位交易员候选里 tier=A 的标的。
 
@@ -1249,13 +1304,7 @@ def _trading_sections_screen(
         )
         + "</section>",
         f'<section class="section" aria-labelledby="s6">{_section_head("06", "筛选取舍漏斗", "每一层剔除数量必须闭合到 A+B+C+D")}'
-        + _empty_state(
-            "screen 产物不含逐层剔除明细",
-            "本日 <span class=\"num\">screen_&lt;日期&gt;.json</span> 的键只有 "
-            "<span class=\"num\">as_of / main / east / m1_mode / pool / board_other / detail_csv</span>，"
-            "没有逐层剔除数量，故不显示漏斗；要出漏斗须先让 screen 落盘分层明细。",
-            "screen_<YYYYMMDD>.json → 无 funnel 键",
-        )
+        + _funnel_block(ui)
         + "</section>",
         f'<section class="section" aria-labelledby="s7">{_section_head("07", "A 档清单（可买）", "按资金流强度降序")}'
         + _screen_candidates(ui)
