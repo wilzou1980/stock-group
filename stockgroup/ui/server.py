@@ -1046,7 +1046,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
               ① 没有「本界面启动」的记录 → 409，绝不误杀别的进程；
               ② 子进程已自行结束 → 409，且明确说明「未做任何回滚」；
               ③ 子进程还活着 → terminate（grace 秒后 kill），再按启动前快照
-                 还原整库与 `<跑批日>` 产物目录，并清掉 `.lock` 与当日完成标记；
+                 还原整库、`<跑批日>` 产物目录与采集落盘目录，并把 `.lock` 与
+                 当日完成标记**还原成跑前状态**（跑前有就放回，没有才删）；
               ④ 回滚是否成功如实写进响应，成功才报 `rolled_back=true`。
         参数：无（从 self.server 取启动记录）。
         返回：无。
@@ -1078,7 +1079,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
             facts = rollback.restore(snapshot) if isinstance(
                 snapshot, rollback.Snapshot
             ) else {"db_restored": False, "outputs_action": "kept",
-                   "removed_files": [], "db_sha256": ""}
+                   "collect_action": "kept", "removed_files": [],
+                   "restored_files": [], "db_sha256": ""}
         except (OSError, sqlite3.Error) as exc:
             # 回滚失败必须如实报「未回滚」，不能杀完进程就宣称已还原
             self.log_message("POST %s 回滚失败：%r", self.path, exc)
@@ -1112,7 +1114,9 @@ class _BoardHandler(BaseHTTPRequestHandler):
                 "exit_code": exit_code,
                 "db_restored": facts.get("db_restored"),
                 "outputs_action": facts.get("outputs_action"),
+                "collect_action": facts.get("collect_action"),
                 "removed_files": facts.get("removed_files"),
+                "restored_files": facts.get("restored_files"),
                 "reason": "已终止并回滚到启动前状态",
             }),
         )

@@ -8,8 +8,10 @@
 
 边界：
     - 快照落在 `data/tmp/rollback/<跑批日>_<时间戳>/`，不进 `data/outputs/`；
-    - 只还原与本次界面启动相关的库文件和 `<跑批日>` 产物目录，
-      `data/collect/` 一个字节都不碰（需求 §四）；
+    - 还原范围 = 库文件 + `<跑批日>` 产物目录 + 采集落盘目录 + 当日锁与「已完成」标记；
+      采集落盘目录（`config.COLLECT_OUT_DIR`，即 `data/collect/`）**要还原**——
+      需求 §一④ 的口径是「回滚今天的所有操作」，产物回了而 `collect/` 没回，
+      库里读的源与盘上的源就不自洽（W136 真机实测：`universe.csv` 被重写却没被还原）；
     - 复制/还原失败即抛 `OSError` 或 `sqlite3.Error`，由调用方转成 HTTP 500，
       绝不静默当成「已回滚」。
 """
@@ -34,6 +36,13 @@ KEEP_SNAPSHOTS: int = 3
 # 库文件的旁挂文件后缀：还原前必须清掉，否则旧 -wal 会把还原的库盖回半旧状态
 _DB_SIDE_SUFFIXES: tuple[str, ...] = ("-wal", "-shm")
 
+# 采集落盘目录里会被清掉的临时残留特征：采集写 CSV 时先落 `*-tmp` 再改名，
+# 被打断就会留下这些半成品；回滚到跑前状态时它们本就不该存在。
+_TMP_RESIDUE_MARK: str = "-tmp"
+
+# 快照里保存「跑前状态文件」的子目录名（当日锁与「已完成」标记）
+_STATE_DIR_NAME: str = "state"
+
 
 @dataclass(frozen=True)
 class Snapshot:
@@ -46,8 +55,17 @@ class Snapshot:
         db_copy: 库副本路径；库本来就不存在时为 None（还原时不动库）。
         outputs_copy: 产物目录副本；启动前不存在时为 None。
         outputs_existed: 启动前 `<跑批日>` 产物目录是否存在。
+        collect_copy: 采集落盘目录副本；启动前不存在时为 None。
+        collect_existed: 启动前采集落盘目录是否存在。
+        skip_flag_copy: 「已完成」标记副本；启动前不存在时为 None。
+        skip_flag_existed: 启动前 `skip_daily_<跑批日>.flag` 是否存在。
+        lock_copy: 当日锁副本；启动前不存在时为 None。
+        lock_existed: 启动前 `.lock` 是否存在。
 
     说明：本类是纯数据，不带行为；所有副作用都在模块函数里，便于测试替换。
+          三个「是否存在」的布尔值是 W136 补的：跑前就有的标记/锁必须**还原**，
+          不能像 W134 那样无条件删掉——12-18 那天 15:01 真跑过、标记本来在盘上，
+          删掉等于谎称「这天没跑过」，下次点按钮会重跑一整天。
     """
 
     as_of: str
@@ -56,6 +74,12 @@ class Snapshot:
     db_copy: Path | None
     outputs_copy: Path | None
     outputs_existed: bool
+    collect_copy: Path | None = None
+    collect_existed: bool = False
+    skip_flag_copy: Path | None = None
+    skip_flag_existed: bool = False
+    lock_copy: Path | None = None
+    lock_existed: bool = False
 
 
 def snapshot_root() -> Path:
@@ -110,6 +134,52 @@ def skip_flag_path_of(run_compact: str) -> Path:
     return Path(config.TMP_DIR) / f"skip_daily_{run_compact}.flag"
 
 
+def collect_dir_of() -> Path:
+    """返回采集落盘目录（即 `data/collect/`）。
+
+    功能：把「采集目录在哪」收敛到一处。路径取自 `config.COLLECT_OUT_DIR`
+          （`stockgroup/config.py:73`，`DATA_DIR/"collect"`），与
+          `pipeline/runner.py` 打印「采集完成，落盘目录 …」用的是同一个常量，
+          本模块不自造常量名。
+    参数：无。
+    返回：采集落盘目录 Path。
+    异常：无。
+    副作用：无（只读模块常量）。
+    """
+    return Path(config.COLLECT_OUT_DIR)
+
+
+def _state_copy(dir_path: Path, name: str) -> Path:
+    """返回快照内保存「跑前状态文件」的副本路径。
+
+    功能：当日锁与「已完成」标记放在快照的 `state/` 子目录下，文件名保持原样
+          （`.lock`、`skip_daily_<跑批日>.flag`），便于人工进快照目录核对。
+    参数：
+        dir_path: 快照目录。
+        name: 原文件名。
+    返回：副本路径（不创建目录）。
+    异常：无。
+    副作用：无。
+    """
+    return dir_path / _STATE_DIR_NAME / name
+
+
+def _tmp_residues(collect_dir: Path) -> list[Path]:
+    """列出采集目录里的 `-tmp` 半成品残留。
+
+    功能：采集写 CSV 采用「先写 `<name>-tmp` 再改名」，进程被打断就会留下这些
+          半成品；回滚到跑前状态时它们本不该存在，故一并清掉。
+    参数：
+        collect_dir: 采集落盘目录。
+    返回：命中的路径列表（文件或目录）；目录不存在时为空列表。
+    异常：无（`iterdir` 的 `PermissionError` 会抛出，由调用方按复制失败处理）。
+    副作用：只读目录项。
+    """
+    if not collect_dir.is_dir():
+        return []
+    return [p for p in collect_dir.iterdir() if _TMP_RESIDUE_MARK in p.name]
+
+
 def sha256_of(path: Path) -> str:
     """算出文件的 SHA-256（分块读，避免把 400MB 库整个读进内存）。
 
@@ -158,6 +228,9 @@ def prepare(as_of: str, run_compact: str) -> Snapshot:
     功能：把整库复制到 `<TMP_DIR>/rollback/<跑批日>_<时间戳>/stockgroup.db`，
           并在启动前 `<跑批日>` 产物目录存在时整目录复制一份；不存在就只记事实，
           终止时据此删掉本次运行新造的目录。
+          同时记下三样「跑前状态」：采集落盘目录整目录副本、当日锁与「已完成」
+          标记是否存在（存在则连内容一起复制）。W136 真机实测抓到的两个缺陷都出在
+          这里：标记被无条件删、`data/collect/` 完全没进快照。
     参数：
         as_of: 数据日（带横线），仅用于日志与快照元数据。
         run_compact: 跑批日紧凑串，决定产物目录。
@@ -167,7 +240,8 @@ def prepare(as_of: str, run_compact: str) -> Snapshot:
         `OSError`: 快照目录建不出来或产物目录复制失败（此时调用方不得起子进程）。
         `sqlite3.Error`: 库备份失败（同上）。
     副作用：
-        在 `config.TMP_DIR` 下新建一个快照目录，可能复制整库与整个产物目录。
+        在 `config.TMP_DIR` 下新建一个快照目录，可能复制整库、整个产物目录、
+        采集落盘目录，以及锁与标记两个小文件。
     """
     root = snapshot_root()
     root.mkdir(parents=True, exist_ok=True)
@@ -193,6 +267,31 @@ def prepare(as_of: str, run_compact: str) -> Snapshot:
         outputs_copy = dir_path / "outputs"
         shutil.copytree(outputs_src, outputs_copy)
 
+    collect_src = collect_dir_of()
+    collect_existed = collect_src.is_dir()
+    collect_copy: Path | None = None
+    if collect_existed:
+        collect_copy = dir_path / "collect"
+        shutil.copytree(collect_src, collect_copy)
+
+    # 锁与「已完成」标记：只记存在性 + 内容（各只有几十字节），还原时按记录放置
+    state_dir = dir_path / _STATE_DIR_NAME
+    skip_src = skip_flag_path_of(run_compact)
+    skip_flag_existed = skip_src.is_file()
+    skip_flag_copy: Path | None = None
+    if skip_flag_existed:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        skip_flag_copy = _state_copy(dir_path, skip_src.name)
+        shutil.copy2(skip_src, skip_flag_copy)
+
+    lock_src = lock_path_of(run_compact)
+    lock_existed = lock_src.is_file()
+    lock_copy: Path | None = None
+    if lock_existed:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        lock_copy = _state_copy(dir_path, lock_src.name)
+        shutil.copy2(lock_src, lock_copy)
+
     return Snapshot(
         as_of=as_of,
         run_compact=run_compact,
@@ -200,6 +299,12 @@ def prepare(as_of: str, run_compact: str) -> Snapshot:
         db_copy=db_copy,
         outputs_copy=outputs_copy,
         outputs_existed=outputs_existed,
+        collect_copy=collect_copy,
+        collect_existed=collect_existed,
+        skip_flag_copy=skip_flag_copy,
+        skip_flag_existed=skip_flag_existed,
+        lock_copy=lock_copy,
+        lock_existed=lock_existed,
     )
 
 
@@ -217,22 +322,28 @@ def discard(snap: Snapshot) -> None:
 
 
 def restore(snap: Snapshot) -> dict[str, Any]:
-    """把库与当日产物还原到快照时刻，并清掉本次运行留下的锁与标记。
+    """把库、当日产物、采集落盘目录与状态文件还原到快照时刻。
 
     功能：按 Q-1「整库快照还原」执行：
           ① 产物目录——启动前存在则整目录覆盖回去，不存在则删掉本次新造的；
           ② 库文件——清掉 `-wal`/`-shm` 后整文件覆盖回去；
-          ③ 清掉 `.lock` 与当日「已完成」标记，使下一次启动不被挡住。
+          ③ 采集落盘目录——启动前存在则整目录覆盖回去，不存在则删掉本次新造的；
+             并清掉重写时留下的 `*-tmp` 半成品；
+          ④ 当日锁与「已完成」标记——**按跑前状态**还原：跑前有就放回原内容，
+             跑前没有才删除。W134 曾无条件删除，等于把「12-18 已跑过」改成
+             「没跑过」，下次点按钮会重跑一整天（W136 真机实测抓到的缺陷 1）。
     参数：
         snap: `prepare()` 的返回。
     返回：
         {"db_restored": bool, "outputs_action": "restored"|"removed"|"kept",
-         "removed_files": [文件名...], "db_sha256": str}。
+         "collect_action": "restored"|"removed"|"kept",
+         "removed_files": [文件名...], "restored_files": [文件名...], "db_sha256": str}。
     异常：
         `OSError`: 删除或复制失败（调用方须如实报失败，不得声称已回滚）。
     副作用：
         覆盖 `config.DB_PATH`；覆盖或删除 `<OUTPUTS_DIR>/<跑批日>`；
-        删除 `.lock` 与 `skip_daily_<跑批日>.flag`。
+        覆盖或删除 `config.COLLECT_OUT_DIR`；还原或删除 `.lock` 与
+        `skip_daily_<跑批日>.flag`。
     """
     outputs_dir = outputs_dir_of(snap.run_compact)
     outputs_action = "kept"
@@ -245,6 +356,18 @@ def restore(snap: Snapshot) -> dict[str, Any]:
     elif outputs_dir.is_dir():
         shutil.rmtree(outputs_dir)
         outputs_action = "removed"
+
+    collect_dir = collect_dir_of()
+    collect_action = "kept"
+    if snap.collect_existed:
+        if collect_dir.is_dir():
+            shutil.rmtree(collect_dir)
+        if snap.collect_copy is not None:
+            shutil.copytree(snap.collect_copy, collect_dir)
+        collect_action = "restored"
+    elif collect_dir.is_dir():
+        shutil.rmtree(collect_dir)
+        collect_action = "removed"
 
     db_target = Path(config.DB_PATH)
     db_restored = False
@@ -264,15 +387,37 @@ def restore(snap: Snapshot) -> dict[str, Any]:
         db_restored = True
 
     removed_files: list[str] = []
-    for artifact in (lock_path_of(snap.run_compact), skip_flag_path_of(snap.run_compact)):
-        if artifact.exists():
-            artifact.unlink()
-            removed_files.append(artifact.name)
+    restored_files: list[str] = []
+
+    # 采集目录里的 `-tmp` 半成品：多数情况由上面的整目录还原顺手带走，
+    # 但「跑前不存在采集目录」或还原后又有人写入时仍可能残留，故再清一遍。
+    for residue in _tmp_residues(collect_dir):
+        if residue.is_dir():
+            shutil.rmtree(residue)
+        else:
+            residue.unlink()
+        removed_files.append(residue.name)
+
+    # 状态文件按跑前状态还原：存在的放回原内容，不存在的才删。
+    state_pairs = (
+        (lock_path_of(snap.run_compact), snap.lock_copy, snap.lock_existed),
+        (skip_flag_path_of(snap.run_compact), snap.skip_flag_copy, snap.skip_flag_existed),
+    )
+    for target, copy, existed in state_pairs:
+        if existed and copy is not None and copy.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(copy, target)
+            restored_files.append(target.name)
+        elif not existed and target.exists():
+            target.unlink()
+            removed_files.append(target.name)
 
     return {
         "db_restored": db_restored,
         "outputs_action": outputs_action,
+        "collect_action": collect_action,
         "removed_files": removed_files,
+        "restored_files": restored_files,
         "db_sha256": sha256_of(db_target),
     }
 

@@ -164,6 +164,8 @@ class _FakeProc:
         lock_path: Path,
         day_dir: Path,
         progress_state: str = "RUNNING",
+        flag_path: Path | None = None,
+        collect_dir: Path | None = None,
     ) -> None:
         self.pid = 4321
         self.terminated = False
@@ -188,6 +190,21 @@ class _FakeProc:
             encoding="utf-8",
         )
         self.wrote.append(progress)
+        # 当日「已完成」标记：跑到底的流水线会写它，这里让替身也写一份
+        if flag_path is not None:
+            flag_path.parent.mkdir(parents=True, exist_ok=True)
+            flag_path.write_text("as_of=2026-12-18\n", encoding="utf-8")
+            self.wrote.append(flag_path)
+        # 采集目录：真跑会重写 `universe.csv` 并可能留下 `-tmp` 半成品，
+        # 这里模拟「改写一个已有文件 + 新增一个文件」，用来看回滚是否收得回来
+        if collect_dir is not None:
+            collect_dir.mkdir(parents=True, exist_ok=True)
+            universe = collect_dir / "universe.csv"
+            universe.write_text("code,name\n000001,跑批后写入\n", encoding="utf-8")
+            self.wrote.append(universe)
+            added = collect_dir / "bars_today.csv"
+            added.write_text("code,close\n000001,10.00\n", encoding="utf-8")
+            self.wrote.append(added)
         report = day_dir / "复盘报告.md"
         report.write_text("半成品，应当被回滚删除\n", encoding="utf-8")
         self.wrote.append(report)
@@ -214,13 +231,15 @@ class _FakeProc:
 def sandbox(monkeypatch: pytest.MonkeyPatch) -> Any:
     """把库、产物目录、快照目录全部关进 `data/tmp/` 下的临时目录。
 
-    功能：同时钉住三件事——
+    功能：同时钉住五件事——
           ① `config.DB_PATH` 指向迷你库（真快照要复制它）；
           ② `config.OUTPUTS_DIR` 指向临时产物根（`.lock` 与当日目录都落这里）；
           ③ `config.TMP_DIR` 指向临时快照根（`rollback.prune()` 不会碰真实快照）；
-          ④ 「最新交易日」钉成 RUN_DATE，时钟钉到另一天。
+          ④ `config.COLLECT_OUT_DIR` 指向临时采集目录（W136 起采集目录也进快照，
+             不指走就会复制/删掉真实的 `data/collect/`）；
+          ⑤ 「最新交易日」钉成 RUN_DATE，时钟钉到另一天。
     参数：monkeypatch: pytest 的 monkeypatch。
-    返回：生成器，产出命名空间（root / db / outputs / tmp）。
+    返回：生成器，产出命名空间（root / db / outputs / tmp / collect）。
     异常：无。
     副作用：改若干模块属性，用例结束自动还原；结束时删临时目录。
     """
@@ -234,6 +253,7 @@ def sandbox(monkeypatch: pytest.MonkeyPatch) -> Any:
     db_path = root / "db" / "stockgroup.db"
     outputs = root / "outputs"
     tmp = root / "tmp"
+    collect = root / "collect"
     outputs.mkdir(parents=True, exist_ok=True)
     tmp.mkdir(parents=True, exist_ok=True)
     _make_db(db_path)
@@ -241,6 +261,7 @@ def sandbox(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(_config, "DB_PATH", db_path)
     monkeypatch.setattr(_config, "OUTPUTS_DIR", outputs)
     monkeypatch.setattr(_config, "TMP_DIR", tmp)
+    monkeypatch.setattr(_config, "COLLECT_OUT_DIR", collect)
     monkeypatch.setattr(
         srv,
         "read_bar_latest_date",
@@ -249,7 +270,9 @@ def sandbox(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(ui_sources, "today_dashed", lambda: "2026-12-19")
     monkeypatch.setattr(srv, "today_dashed", lambda: "2026-12-19", raising=False)
     try:
-        yield SimpleNamespace(root=root, db=db_path, outputs=outputs, tmp=tmp)
+        yield SimpleNamespace(
+            root=root, db=db_path, outputs=outputs, tmp=tmp, collect=collect
+        )
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -505,3 +528,238 @@ def test_failed_terminal_keeps_snapshot(
     assert len(_snapshot_dirs()) == 1, (
         f"失败后快照必须保留，实际 {[p.name for p in _snapshot_dirs()]}"
     )
+
+
+# ============ 四、W136：跑前状态必须还原（标记/锁）+ 采集目录进快照 ============
+
+
+def _dir_digests(path: Path) -> dict[str, str]:
+    """算目录内每个文件的 sha256（按相对路径），用来逐文件比对。
+
+    功能：给「回滚后目录与跑前一致」提供可比的指纹表；新增文件会以新键出现，
+          消失文件会缺键，两者都能被断言抓到。
+    参数：
+        path: 目标目录。
+    返回：{相对路径: sha256}；目录不存在时为空字典。
+    异常：读取失败由 open 抛出。
+    副作用：只读。
+    """
+    if not path.is_dir():
+        return {}
+    return {
+        str(p.relative_to(path)).replace("\\", "/"): _sha256(p)
+        for p in sorted(path.rglob("*"))
+        if p.is_file()
+    }
+
+
+def test_abort_restores_skip_flag_that_existed_before(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """跑前就有「当日已完成」标记时，abort 必须把它**还原**，不许删掉。
+
+    这是 W136 缺陷 1 的回归：12-18 那天 15:01 真跑过，标记本来在盘上；
+    W134 无条件 unlink，等于谎称这天没跑过，下次点按钮会重跑一整天。
+    """
+    from stockgroup.ui import server as srv
+
+    flag = sandbox.tmp / f"skip_daily_{RUN_COMPACT}.flag"
+    flag.write_text("as_of=2026-12-18 done=1\n", encoding="utf-8")
+    flag_before = _sha256(flag)
+    assert flag_before, "前置：标记文件要真的有内容"
+
+    day_dir = sandbox.outputs / RUN_COMPACT
+    lock_path = srv._run_lock_path(RUN_DATE)
+    monkeypatch.setattr(
+        srv.subprocess,
+        "Popen",
+        lambda argv, **_kwargs: _FakeProc(lock_path, day_dir),
+    )
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 2.0)
+
+    with _fresh_server() as port:
+        assert _request(port, "POST", "/api/run")[0] == 202
+        status, _headers, payload = _request(port, "POST", "/api/run/abort")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 200, f"终止应 200，实际 {status}：{data}"
+    assert data["rolled_back"] is True, f"须报已回滚：{data}"
+    assert flag.is_file(), "跑前存在的「已完成」标记必须还原，不许被删"
+    assert _sha256(flag) == flag_before, (
+        f"标记内容必须逐字节还原：跑前 {flag_before}，现在 {_sha256(flag)}"
+    )
+    assert flag.name in (data.get("restored_files") or []), (
+        f"响应须如实写明明细在 restored_files：{data}"
+    )
+
+
+def test_abort_removes_skip_flag_created_during_run(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """跑前没有标记时，跑批过程中新写的标记必须在 abort 后删掉。
+
+    与上一条成对：还原的判据是「跑前有没有」，不是「一律删」或「一律留」。
+    """
+    from stockgroup.ui import server as srv
+
+    flag = sandbox.tmp / f"skip_daily_{RUN_COMPACT}.flag"
+    assert not flag.exists(), "前置：跑前不该有标记"
+
+    day_dir = sandbox.outputs / RUN_COMPACT
+    lock_path = srv._run_lock_path(RUN_DATE)
+    monkeypatch.setattr(
+        srv.subprocess,
+        "Popen",
+        lambda argv, **_kwargs: _FakeProc(lock_path, day_dir, flag_path=flag),
+    )
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 2.0)
+
+    with _fresh_server() as port:
+        assert _request(port, "POST", "/api/run")[0] == 202
+        assert flag.is_file(), "前置：替身进程应在跑批中写下标记"
+        status, _headers, payload = _request(port, "POST", "/api/run/abort")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 200, f"终止应 200，实际 {status}：{data}"
+    assert not flag.exists(), "跑前不存在的标记必须被删掉，否则会把今天算成已跑完"
+    assert flag.name in (data.get("removed_files") or []), (
+        f"响应须如实写明明细在 removed_files：{data}"
+    )
+
+
+def test_restore_puts_back_lock_that_existed_before(sandbox: Any) -> None:
+    """跑前就存在的 `.lock` 必须按原内容放回（锁存在时 POST 起不来，故直接调模块）。
+
+    功能：覆盖 abort 走不到的路径——`_launch_or_reject` 见到 `.lock` 就 409，
+          所以「锁本来就在」这一态只能对 `rollback.prepare/restore` 直接验。
+    """
+    from stockgroup.ui import rollback
+
+    lock = rollback.lock_path_of(RUN_COMPACT)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text("pid=99999 at=stub\n", encoding="utf-8")
+    lock_before = _sha256(lock)
+
+    snap = rollback.prepare(RUN_DATE, RUN_COMPACT)
+    try:
+        # 模拟本次运行：锁被改写、标记被新建
+        lock.write_text("pid=17808 at=run\n", encoding="utf-8")
+        flag = rollback.skip_flag_path_of(RUN_COMPACT)
+        flag.write_text("done\n", encoding="utf-8")
+
+        facts = rollback.restore(snap)
+    finally:
+        rollback.discard(snap)
+
+    assert lock.is_file(), "跑前存在的锁必须还原"
+    assert _sha256(lock) == lock_before, "锁内容必须逐字节还原"
+    assert lock.name in facts["restored_files"], f"须记入 restored_files：{facts}"
+    assert not flag.exists(), "跑前不存在的标记仍应删掉"
+    assert facts["collect_action"] == "kept", (
+        f"跑前没有采集目录、运行中也没建时，动作应为 kept：{facts}"
+    )
+
+
+def test_abort_restores_collect_dir(sandbox: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`data/collect/` 必须整目录还原：跑批重写的文件回到跑前内容，新增文件消失。
+
+    这是 W136 缺陷 2 的回归：真机实测 20:20 那次 run 重写了 `collect/universe.csv`
+    （mtime 15:32→20:20），abort 后它没被还原，于是「产物回了、源没回」，状态不自洽。
+    """
+    from stockgroup.ui import server as srv
+
+    sandbox.collect.mkdir(parents=True, exist_ok=True)
+    (sandbox.collect / "universe.csv").write_text(
+        "code,name\n000001,跑前写入\n", encoding="utf-8"
+    )
+    (sandbox.collect / "meta.json").write_text('{"stocks": 4606}\n', encoding="utf-8")
+    before = _dir_digests(sandbox.collect)
+    assert len(before) == 2, f"前置：跑前应有两个文件，实际 {before}"
+
+    day_dir = sandbox.outputs / RUN_COMPACT
+    lock_path = srv._run_lock_path(RUN_DATE)
+    monkeypatch.setattr(
+        srv.subprocess,
+        "Popen",
+        lambda argv, **_kwargs: _FakeProc(
+            lock_path, day_dir, collect_dir=sandbox.collect
+        ),
+    )
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 2.0)
+
+    with _fresh_server() as port:
+        assert _request(port, "POST", "/api/run")[0] == 202
+        status, _headers, payload = _request(port, "POST", "/api/run/abort")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 200, f"终止应 200，实际 {status}：{data}"
+    assert data["collect_action"] == "restored", f"须报采集目录已还原：{data}"
+    assert _dir_digests(sandbox.collect) == before, (
+        "采集目录必须逐文件回到跑前状态："
+        f"跑前 {before}，现在 {_dir_digests(sandbox.collect)}"
+    )
+    assert not (sandbox.collect / "bars_today.csv").exists(), "跑批新增的文件必须消失"
+
+
+def test_abort_removes_collect_dir_created_during_run(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """跑前没有采集目录时，跑批新建的整个目录必须被删掉。"""
+    from stockgroup.ui import server as srv
+
+    assert not sandbox.collect.exists(), "前置：跑前不该有采集目录"
+    day_dir = sandbox.outputs / RUN_COMPACT
+    lock_path = srv._run_lock_path(RUN_DATE)
+    monkeypatch.setattr(
+        srv.subprocess,
+        "Popen",
+        lambda argv, **_kwargs: _FakeProc(
+            lock_path, day_dir, collect_dir=sandbox.collect
+        ),
+    )
+    monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 2.0)
+
+    with _fresh_server() as port:
+        assert _request(port, "POST", "/api/run")[0] == 202
+        assert sandbox.collect.is_dir(), "前置：替身进程应建出采集目录"
+        status, _headers, payload = _request(port, "POST", "/api/run/abort")
+    data = json.loads(payload.decode("utf-8"))
+
+    assert status == 200, f"终止应 200，实际 {status}：{data}"
+    assert data["collect_action"] == "removed", f"须报采集目录已删除：{data}"
+    assert not sandbox.collect.exists(), "跑前不存在的采集目录必须整个删掉"
+
+
+def test_restore_cleans_tmp_residue_in_collect(sandbox: Any) -> None:
+    """采集目录里**跑前就存在**的 `*-tmp` 半成品，回滚后也必须消失。
+
+    说明为什么用「跑前就有的残留」：运行中新造的残留会被整目录还原顺手带走，
+    验不到 `_tmp_residues()`；只有已被拍进快照的残留才会被 copytree 带回来，
+    这一条才真正守住「回滚到跑前状态时不留半成品」。
+    """
+    from stockgroup.ui import rollback
+
+    sandbox.collect.mkdir(parents=True, exist_ok=True)
+    good = sandbox.collect / "universe.csv"
+    good.write_text("code,name\n000001,跑前写入\n", encoding="utf-8")
+    good_before = _sha256(good)
+    residue_file = sandbox.collect / "bars.csv-tmp"
+    residue_file.write_text("half written\n", encoding="utf-8")
+    residue_dir = sandbox.collect / "snapshot-tmp"
+    residue_dir.mkdir()
+    (residue_dir / "inner.csv").write_text("x\n", encoding="utf-8")
+
+    snap = rollback.prepare(RUN_DATE, RUN_COMPACT)
+    assert (snap.collect_copy / "bars.csv-tmp").is_file(), (
+        "前置：残留应被拍进快照，否则本用例验不到清理逻辑"
+    )
+    try:
+        facts = rollback.restore(snap)
+    finally:
+        rollback.discard(snap)
+
+    assert good.is_file() and _sha256(good) == good_before, "正常文件必须原样保留"
+    assert not (sandbox.collect / "bars.csv-tmp").exists(), "`-tmp` 半成品文件必须清掉"
+    assert not (sandbox.collect / "snapshot-tmp").exists(), "`-tmp` 半成品目录必须清掉"
+    assert "bars.csv-tmp" in facts["removed_files"], f"须如实记入 removed_files：{facts}"
+    assert facts["collect_action"] == "restored", f"采集目录应报 restored：{facts}"

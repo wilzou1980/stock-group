@@ -364,13 +364,16 @@ def _redirect_outputs(monkeypatch: pytest.MonkeyPatch, root: Path) -> Path:
     """把产物目录、库、临时目录三处一起指向本用例的临时目录。
 
     功能：`POST /api/run` 现在会在起子进程之前调用
-          `stockgroup/ui/rollback.py::prepare()` **整库复制** `config.DB_PATH`。
-          只隔离 `OUTPUTS_DIR` 的三个后果都不轻：跑测试时反复复制仓库里那本
+          `stockgroup/ui/rollback.py::prepare()` **整库复制** `config.DB_PATH`，
+          W136 起还会把采集落盘目录整目录复制进快照。
+          只隔离 `OUTPUTS_DIR` 的后果都不轻：跑测试时反复复制仓库里那本
           433 MB 真库；临时快照被写进真实的 `data/tmp/rollback/`；一旦某用例
-          走到 abort/restore，还会拿快照覆盖真库。故三处一起指走：
-            ① `OUTPUTS_DIR` → `root`（`.lock` 与当日产物目录）
-            ② `DB_PATH`     → `root/"db/stockgroup.db"`（几 KB 假库）
-            ③ `TMP_DIR`     → `root/"tmp"`（快照根与 skip flag）
+          走到 abort/restore，还会拿快照覆盖真库与真实 `data/collect/`。
+          故四处一起指走：
+            ① `OUTPUTS_DIR`      → `root`（`.lock` 与当日产物目录）
+            ② `DB_PATH`          → `root/"db/stockgroup.db"`（几 KB 假库）
+            ③ `TMP_DIR`          → `root/"tmp"`（快照根与 skip flag）
+            ④ `COLLECT_OUT_DIR`  → `root/"collect"`（采集落盘目录）
     参数：
         monkeypatch: pytest 的 monkeypatch（用例结束自动还原）。
         root: `out_root` fixture 给出的临时目录。
@@ -386,6 +389,7 @@ def _redirect_outputs(monkeypatch: pytest.MonkeyPatch, root: Path) -> Path:
     tmp_dir = root / "tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr("stockgroup.config.TMP_DIR", tmp_dir)
+    monkeypatch.setattr("stockgroup.config.COLLECT_OUT_DIR", root / "collect")
     _assert_db_not_real()
     return root
 
@@ -1000,11 +1004,11 @@ def test_prepare_snapshots_fake_db_and_never_touches_real_db(
     )
 
 
-def test_redirect_outputs_isolates_db_and_tmp(
+def test_redirect_outputs_isolates_db_tmp_and_collect(
     monkeypatch: pytest.MonkeyPatch,
     out_root: Path,
 ) -> None:
-    """`_redirect_outputs()` 必须同时把库与临时目录指走，不是只指产物目录。"""
+    """`_redirect_outputs()` 必须把库、临时目录、采集目录一起指走，不是只指产物目录。"""
     from stockgroup import config as _config
 
     _redirect_outputs(monkeypatch, out_root)
@@ -1015,6 +1019,10 @@ def test_redirect_outputs_isolates_db_and_tmp(
     )
     assert Path(_config.TMP_DIR) == out_root / "tmp", (
         f"临时目录须指向临时根下的 tmp，实际 {_config.TMP_DIR}"
+    )
+    assert Path(_config.COLLECT_OUT_DIR) == out_root / "collect", (
+        "采集目录须指向临时根下的 collect（W136 起它也进快照，"
+        f"不指走会复制真实 data/collect/），实际 {_config.COLLECT_OUT_DIR}"
     )
     assert Path(_config.DB_PATH).is_file(), "假库必须真的建出来"
     # 隔离后仍能算作「不是真库」——这一条同时守住守卫本身没写错
