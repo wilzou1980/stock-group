@@ -193,13 +193,16 @@ def _rail(current: str) -> str:
 
 
 def _run_dialog(as_of: str = "") -> str:
-    """渲染「启动复盘」弹窗的静态骨架（无数据、无内联脚本）。
+    """渲染「更新数据」弹窗的静态骨架（无数据、无内联脚本）。
 
     功能：需求 §一③ 的四项要求落在这份骨架上——
           ① 八个阶段以人话描述列出（文案见 /static/run-panel.js 的 STEPS）；
           ② 顶部一条总进度条（第 x / 7 阶段 + 百分比）；
           ③ 失败只显示一句人话原因，不暴露堆栈与文件名；
           ④ 运行中关闭要二次确认，并另有「终止并回滚」按钮。
+          W137b 追加两个一次性状态：点按钮后先出「正在检查…」（#runChecking），
+          服务端回 completed=true 时切「已完成 … 的数据更新」（#runDone），
+          后者只留一个关闭按钮，不渲染阶段列表与后端 reason 原文。
           进度与状态全部由 /static/run-panel.js 从 /api/run-status 填，
           这里只写结构与中性文案，不含任何示例数字。
     参数：
@@ -218,16 +221,23 @@ def _run_dialog(as_of: str = "") -> str:
         '<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle" '
         'aria-describedby="runDlgDesc">\n'
         '  <div class="modal__head">\n'
-        '    <h2 class="modal__title" id="runDlgTitle">启动最新交易日复盘 · '
+        '    <h2 class="modal__title" id="runDlgTitle">更新数据 · '
         '<span id="dlgStateLabel">未运行</span></h2>\n'
         '    <button type="button" class="modal__close" aria-label="关闭弹窗" '
         'data-close-dialog>×</button>\n'
         "  </div>\n"
         '  <div class="modal__body">\n'
-        '    <p class="modal__dek" id="runDlgDesc">复盘会按顺序跑完 8 个阶段，'
-        "进度在这里逐段亮起。运行中可以关掉弹窗让它在后台继续，"
-        "也可以选择终止本次运行，回到点击启动之前的状态。</p>\n"
+        '    <p class="modal__dek" id="runDlgDesc">点按钮后先检查今天的数据有没有'
+        "更新过：没更新就开始跑，已经更新过就直接告诉你结果。运行中可以关掉弹窗"
+        "让它在后台继续，也可以选择终止本次运行，回到点击之前的状态。</p>\n"
         f"{as_of_line}"
+        '    <div class="run-loading" id="runChecking" role="status" hidden>\n'
+        '      <span class="run-loading__spin" aria-hidden="true"></span>\n'
+        "      <span>正在检查今天的数据是否已更新…</span>\n"
+        "    </div>\n"
+        '    <div class="run-notice" id="runDone" role="status" hidden>\n'
+        '      <div class="run-notice__title" id="runDoneText"></div>\n'
+        "    </div>\n"
         '    <div class="run-notice" id="runNotice" role="status" hidden>\n'
         '      <div class="run-notice__title" id="runNoticeTitle"></div>\n'
         '      <div class="run-notice__body" id="runNoticeBody"></div>\n'
@@ -269,7 +279,7 @@ def _run_dialog(as_of: str = "") -> str:
         '    <button type="button" class="btn btn--danger" id="abortBtn" hidden>'
         "终止并回滚</button>\n"
         '    <button type="button" class="btn btn--primary" id="launchInDlg">'
-        "启动复盘</button>\n"
+        "开始更新</button>\n"
         '    <button type="button" class="btn btn--ghost" data-close-dialog>'
         "关闭</button>\n"
         "  </div>\n"
@@ -393,13 +403,15 @@ def _metric_card(label: str, value: str, foot: str) -> str:
 
 
 def _launch_dock() -> str:
-    """渲染固定在视口右下角的单个「启动最新交易日复盘」按钮（需求 §一②，W137 收紧）。
+    """渲染固定在视口右下角的单个「更新数据」按钮（需求 §一②，W137b 定文案）。
 
     功能：只输出一个按钮 + 定位容器，**不含任何说明文字**：
           用户 2026-12-20 否决了首版的悬浮卡片——容器不再有背景、圆角、边框、
           阴影与内边距，也不再挂「等价命令 / 数据日」两行旁注。定位与尺寸全部
           由 page-fixes.css 的 `.launch-dock`（`position: fixed`，距右/距下 24px）
-          与 `.launch-dock__btn`（`min-height: var(--target-min)`，可点目标 ≥44px）承担。
+          与 app.css 的 `.btn`（`min-height: var(--target-min)`，可点目标 ≥44px）承担；
+          按钮内不再有 `launch-dock__btn` 这类附加类，外观就是一颗原生的主按钮。
+          W137b（用户口径）：文案固定四个字「更新数据」，不写日期、命令与状态小字。
     参数：无。
     返回：
         `div.launch-dock` 包一个 `button#run-launch` 的 HTML（无旁注节点）。
@@ -408,8 +420,8 @@ def _launch_dock() -> str:
     """
     return (
         '<div class="launch-dock">'
-        '<button type="button" class="btn btn--primary launch-dock__btn" '
-        'id="run-launch">启动最新交易日复盘</button>'
+        '<button type="button" class="btn btn--primary" '
+        'id="run-launch">更新数据</button>'
         "</div>"
     )
 def _trader_title(account_id: str, trader: Any) -> str:

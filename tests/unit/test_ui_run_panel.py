@@ -117,13 +117,13 @@ def test_three_pages_include_script_and_dialog(running_server: tuple[str, int]) 
 
 
 def test_home_launch_button_is_enabled_and_wired(running_server: tuple[str, int]) -> None:
-    """首页启动按钮不再永久 disabled，且带 id 供脚本绑定。"""
+    """首页按钮不再永久 disabled，文案逐字为「更新数据」，且带 id 供脚本绑定。"""
     _host, port = running_server
     status, _headers, payload = _request(port, "GET", "/")
     assert status == 200
     text = payload.decode("utf-8")
-    m = re.search(r'<button[^>]*id="run-launch"[^>]*>启动最新交易日复盘</button>', text)
-    assert m is not None, "首页缺 id=run-launch 的「启动最新交易日复盘」按钮"
+    m = re.search(r'<button[^>]*id="run-launch"[^>]*>更新数据</button>', text)
+    assert m is not None, "首页缺 id=run-launch 的「更新数据」按钮"
     assert "disabled" not in m.group(0), f"按钮不应默认 disabled：{m.group(0)}"
     assert text.count('id="run-launch"') == 1, "run-launch 必须恰好 1 处"
 
@@ -180,14 +180,15 @@ def test_js_skip_badge_label_and_success_title() -> None:
 
 
 def test_dialog_has_sr_announce_node_and_loading_transition(running_server: tuple[str, int]) -> None:
-    """弹窗需有读屏状态播报节点；首次拉状态前显示过渡态，不先冒充「未运行」。"""
+    """弹窗需有读屏状态播报节点；点击后先出「检查中」过渡态，不先冒充「未运行」。"""
     _host, port = running_server
     _status, _headers, payload = _request(port, "GET", "/")
     html = payload.decode("utf-8")
     assert 'id="runAnnounce"' in html and 'aria-live="polite"' in html, "弹窗缺读屏播报节点"
+    assert 'id="runChecking"' in html, "弹窗缺「正在检查」过渡态节点"
     js = JS_PATH.read_text(encoding="utf-8")
-    assert "function renderLoading()" in js, "点击首页按钮后应有读取中过渡态"
-    assert "renderLoading();" in js, "点击首页按钮后须调用 renderLoading()"
+    assert "function renderChecking()" in js, "点击首页按钮后应有检查中过渡态"
+    assert "renderChecking();" in js, "点击首页按钮后须调用 renderChecking()"
 
 
 def test_js_polls_while_stalled_and_stops_on_terminal_states() -> None:
@@ -200,7 +201,7 @@ def test_js_polls_while_stalled_and_stops_on_terminal_states() -> None:
 
 
 def test_home_has_no_command_or_pipeline_copy(running_server: tuple[str, int]) -> None:
-    """首页不再出现命令文本与流程说明（W137 用户口径：按钮就是一个纯按钮）。
+    """首页不再出现命令文本与流程说明（W137b 用户口径：按钮就是「更新数据」）。
 
     原断言（首页须给出 `python -m stockgroup run <最新交易日> --commit` 且出现
     至少 2 次）已被用户否决的卡片样式一并作废：命令、数据日旁注、流程箭头
@@ -213,7 +214,15 @@ def test_home_has_no_command_or_pipeline_copy(running_server: tuple[str, int]) -
     assert "python -m stockgroup" not in text, "首页不得再出现命令文本"
     assert "--commit" not in text, "首页不得再出现 --commit"
     assert "&lt;当日&gt;" not in text, "首页不得残留旧占位符「<当日>」"
-    assert "启动最新交易日复盘" in text, "首页按钮文案须是「启动最新交易日复盘」"
+    assert "更新数据" in text, "首页按钮文案须是「更新数据」"
+    assert "启动最新交易日复盘" not in text, "首页不得残留旧按钮文案「启动最新交易日复盘」"
+    assert "启动复盘" not in text, "首页不得出现「启动复盘」"
+    assert "流水线" not in text, "首页不得出现「流水线」"
+    assert "完整流水线" not in text, "首页不得出现「完整流水线」"
+    assert "采集行情 →" not in text, "首页不得出现流程箭头「采集行情 →」"
+    assert "真跑一次" not in text, "首页不得出现「真跑一次」"
+    assert "仅限只读" not in text, "首页不得出现「仅限只读」"
+    assert "不提交" not in text, "首页不得出现「不提交」"
     assert "启动今日复盘" not in text, "首页不得残留「启动今日复盘」旧标题"
     assert "真跑复盘并落库" not in text, "按钮旁不得再挂「真跑复盘并落库」说明"
 

@@ -1,5 +1,5 @@
 /*
- * 启动复盘面板：首页右下角浮动按钮 → 弹窗 → 只读轮询进度。
+ * 更新数据面板：首页右下角浮动按钮 → 弹窗 → 只读轮询进度。
  *
  * 红线（docs/需求/需求_20261220_首页UI改版.md §一②③④、宪章 v1.2 第二款）：
  *   - 启动只发 POST /api/run，不发任何业务参数，日期由服务器取最新交易日；
@@ -263,14 +263,42 @@
     }
   }
 
-  // 首次拉状态前的过渡态：不先冒充「未运行」
-  function renderLoading() {
-    show(byId("runLoading"), true);
+  // 点按钮后的第一个状态：只报「正在检查」，不提前渲染阶段明细（W137b）
+  function renderChecking() {
+    show(byId("launchInDlg"), true);
+    show(byId("runChecking"), true);
+    show(byId("runDone"), false);
+    show(byId("runLoading"), false);
     show(byId("runError"), false);
     show(byId("runNotice"), false);
     show(byId("progressWrap"), false);
-    text("dlgStateLabel", "读取中…");
+    text("dlgStateLabel", "检查中…");
     renderSteps(null);
+  }
+
+  // 后端回 completed=true：今天的数据已经更新过，不重跑（W137b）
+  // 只留一行「已完成 <日期> 的数据更新」，不渲染阶段列表，也不回显后端
+  // reason（里面带着强制重跑参数的命令原文，贴出去等于把命令行给用户看）。
+  function renderCompleted(body) {
+    var day = (body && (body.date || body.as_of)) || "今天";
+    var line = "已完成 " + day + " 的数据更新";
+    text("runDoneText", line);
+    show(byId("runDone"), true);
+    show(byId("runChecking"), false);
+    show(byId("runLoading"), false);
+    show(byId("progressWrap"), false);
+    show(byId("runNotice"), false);
+    show(byId("runError"), false);
+    var steps = byId("stepList");
+    if (steps) {
+      while (steps.firstChild) {
+        steps.removeChild(steps.firstChild);
+      }
+    }
+    show(byId("launchInDlg"), false);
+    show(byId("abortBtn"), false);
+    text("dlgStateLabel", "已完成");
+    announce(line);
   }
 
   function humanStage(stageName) {
@@ -281,20 +309,24 @@
   function renderFailure(prog) {
     var exitCode = prog ? prog.exit_code : null;
     var stageName = (prog && prog.error && prog.error.stage) || null;
-    var title = "复盘没能跑完，失败于「" + humanStage(stageName) + "」";
+    // W137b：失败只说「更新失败」+ 一行可读原因，退出码与阶段名进原因句
+    var title = "更新失败";
+    var reason =
+      "失败于「" + humanStage(stageName) + "」这一步，后面的步骤没有再往下跑。";
     if (typeof exitCode === "number") {
-      title += "（退出码 " + exitCode + "）";
+      reason += "（退出码 " + exitCode + "）";
     }
+    reason += "可以让开发看一眼运行日志，再点一次更新。";
     text("runErrorTitle", title);
     text(
       "runErrorText",
-      "这一步没通过，后面几项不会再往下跑。可以让开发看一眼运行日志，再启动一次。"
+      reason
     );
     show(byId("runError"), true);
     show(byId("runLoading"), false);
     show(byId("progressWrap"), true);
     text("dlgStateLabel", "未完成");
-    announce(title);
+    announce(title + "：" + reason);
   }
 
   function timeOfDay(isoText) {
@@ -368,6 +400,7 @@
 
   function applyProgress(prog, overall, asOf) {
     var view = computeView(prog);
+    show(byId("runDone"), false);
     renderProgress(view.reached);
     renderSteps(view);
 
@@ -486,13 +519,19 @@
           text("dlgStateLabel", "启动失败");
           return;
         }
+        if (body.completed === true) {
+          // 今天的数据已经更新过：不重跑，只回一行完成提示
+          setBusy(false);
+          renderCompleted(body);
+          return;
+        }
         if (body.started === false) {
           // 该交易日已经跑完、服务端拒绝重跑（不是失败）
           setBusy(false);
           text("runErrorTitle", "这个交易日已经跑过了");
           text(
             "runErrorText",
-            "不重复跑同一天。要重跑得用命令行加强制参数，页面上只做常规启动。"
+            "不重复跑同一天。要重跑请换一个交易日，或让开发手工处理。"
           );
           show(byId("runError"), true);
           text("dlgStateLabel", "未重跑");
@@ -584,7 +623,7 @@
 
   function onLaunchClick() {
     openDialog();
-    renderLoading();
+    renderChecking();
     launch();
   }
 

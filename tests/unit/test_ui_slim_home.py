@@ -36,9 +36,10 @@ import pytest
 
 UI_DIR: Path = Path(__file__).resolve().parents[2] / "stockgroup" / "ui"
 CSS_PATH: Path = UI_DIR / "static" / "page-fixes.css"
+JS_PATH: Path = UI_DIR / "static" / "run-panel.js"
 
-# 按钮文案（用户口径：六个字加日期无关的固定标签，逐字比对）
-BUTTON_LABEL: str = "启动最新交易日复盘"
+# 按钮文案（W137b 用户口径：就叫「更新数据」，不加日期、命令与状态小字）
+BUTTON_LABEL: str = "更新数据"
 
 # 首页不得出现的文案：一条都不许有
 FORBIDDEN_SNIPPETS: tuple[str, ...] = (
@@ -51,6 +52,8 @@ FORBIDDEN_SNIPPETS: tuple[str, ...] = (
     "→ 数据门禁",
     "真跑一次",
     "流水线",
+    "启动复盘",
+    "启动最新交易日复盘",
 )
 
 # 卡片式说明节点：容器里出现任何一个都算回到被否决的样式
@@ -137,7 +140,7 @@ def _home_html(port: int) -> str:
 
 
 def test_home_has_exactly_one_run_launch_button(running_server: tuple[str, int]) -> None:
-    """首页只出现一个 `#run-launch`，按钮可见文案逐字等于「启动最新交易日复盘」。
+    """首页只出现一个 `#run-launch`，按钮可见文案逐字等于「更新数据」。
 
     三条断言都对着「用户看到的那个按钮」：
       ① `id="run-launch"` 在整页恰好 1 处（多一个就红）；
@@ -306,3 +309,52 @@ def test_data_date_appears_exactly_once_in_dialog(
     dock = re.search(r'<p class="modal__dateline">(.*?)</p>', text, re.DOTALL)
     assert dock is not None, "弹窗里缺少数据日那一行（.modal__dateline）"
     assert "数据日" in dock.group(1), f"弹窗内数据日行内容异常：{dock.group(1)}"
+
+
+def test_dialog_completed_state_shows_one_line_and_close_only(
+    running_server: tuple[str, int],
+) -> None:
+    """已完成数据更新时：弹窗只留一行完成提示 + 一个关闭按钮。
+
+    判据分三层：
+      ① 骨架里有 `#runDone` / `#runDoneText` 两个节点（没有这两行就红）；
+      ② 脚本走 `completed === true` 分支，拼出「已完成 <日期> 的数据更新」，
+         并隐藏二次启动（`launchInDlg`）与终止（`abortBtn`）两个按钮；
+      ③ 脚本任何位置都不出现 `--force` 与 `body.reason`——后端 reason 里带着
+         `run … --force` 的命令原文，回显就等于把命令行贴给用户。
+    """
+    _host, port = running_server
+    html = _home_html(port)
+    js = JS_PATH.read_text(encoding="utf-8")
+
+    assert 'id="runDone"' in html, "弹窗缺完成态容器 #runDone"
+    assert 'id="runDoneText"' in html, "弹窗缺完成态文案节点 #runDoneText"
+    assert "completed === true" in js, "脚本必须区分 completed=true 的完成态回包"
+    assert '"已完成 " + day + " 的数据更新"' in js, "完成态文案须为「已完成 <日期> 的数据更新」"
+    assert 'show(byId("launchInDlg"), false)' in js, "完成态必须隐藏二次启动按钮"
+    assert 'show(byId("abortBtn"), false)' in js, "完成态必须隐藏终止按钮"
+    assert "--force" not in js, "脚本不得回显后端 reason 里的 --force 命令原文"
+    assert "body.reason" not in js, "脚本不得把后端 reason 原文写进页面"
+
+
+def test_dialog_running_state_keeps_stage_list(running_server: tuple[str, int]) -> None:
+    """真开跑（202）时仍走「总体进度 + 8 个分项阶段」那套，不许被完成态吞掉。"""
+    _host, port = running_server
+    html = _home_html(port)
+    js = JS_PATH.read_text(encoding="utf-8")
+
+    assert 'id="stepList"' in html, "弹窗缺阶段列表容器 #stepList"
+    assert 'id="progressWrap"' in html, "弹窗缺总体进度容器 #progressWrap"
+    assert 'aria-valuemax="8"' in html, "总体进度必须是 8 个阶段"
+    assert "renderChecking();" in js, "点击后先出「检查中」态"
+    assert "renderSteps(view);" in js, "开跑后必须按进度渲染阶段列表"
+    assert "startPolling();" in js, "开跑后必须开始轮询"
+
+
+def test_dialog_failure_copy_has_no_stack(running_server: tuple[str, int]) -> None:
+    """失败态只说「更新失败」+ 一行可读原因，不贴 traceback 与文件路径。"""
+    js = JS_PATH.read_text(encoding="utf-8")
+
+    assert '"更新失败"' in js, "失败标题须逐字为「更新失败」"
+    for leak in ("Traceback", "stack", ".py", "\\", "/data/"):
+        assert leak not in js, f"失败文案不得含 {leak!r} 这类技术细节"

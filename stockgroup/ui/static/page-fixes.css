@@ -104,13 +104,15 @@ table.data .is-num {
 }
 
 /* ---------------------------------------------------------------------------
-   6. 右下角常驻「启动最新交易日复盘」单按钮（需求 §一②；W137 按用户口径收紧）
+   6. 右下角常驻「更新数据」单按钮（需求 §一②；W137b 定文案与纯按钮外观）
    依据：用户 2026-12-20 否决首版的悬浮卡片——不要容器外观、不要说明行，
          只留一个纯按钮贴在视口右下角。故 `.launch-dock` 只负责定位：
          无背景、无边框、无圆角、无阴影、无内边距（内边距会把按钮顶离角落，
          验收 A-02 要求按钮本身距右/下边缘 ≤32px，这里直接贴 24px）。
          z-index 低于 --z-drawer(200) 高于内容，避免压住弹窗遮罩。
-         动效仍是位移，尊重 prefers-reduced-motion（宪章无障碍第 7 条）。
+         W137b 追加：按钮自身不带任何附加类，外观全部来自 app.css 的 `.btn`
+         （已含 min-height: var(--target-min) 与原生过渡），本文件不再另写
+         悬停位移或禁用态——减少动效由 app.css:709 的全局兜底负责。
    ------------------------------------------------------------------------- */
 .launch-dock {
   position: fixed;
@@ -124,22 +126,6 @@ table.data .is-num {
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-
-.launch-dock__btn {
-  min-height: var(--target-min);
-  min-width: 132px;
-  transition: transform var(--dur-slow) var(--ease-out);
-}
-
-.launch-dock__btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-
-.launch-dock__btn:disabled {
-  opacity: 0.62;
-  cursor: progress;
-  transform: none;
 }
 
 /* 减少动效：app.css:709 已有全局的 prefers-reduced-motion 兜底
