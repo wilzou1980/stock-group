@@ -239,15 +239,16 @@ def test_launch_dock_css_has_no_card_chrome() -> None:
 BODY_FORBIDDEN_WORDS: tuple[str, ...] = (
     "bar",
     "tradable_pool",
-    "meta",
     "equity_curve",
     "日 K 行数",
     "全池标的",
     "可交易池",
-    "数据日",
     "近 5 个交易日",
     "近5个交易日",
 )
+
+# W149 起「数据日」短标签与 `.card__meta` 小字是设计稿 §4 规定的骨架一部分，
+# 不再是「过程数据残留」，因此从正文禁用词里移出；改由下面两条用例精确定位它们出现的位置。
 
 
 def _main_body(text: str) -> str:
@@ -295,15 +296,23 @@ def test_home_keeps_only_holdings_and_curve(running_server: tuple[str, int]) -> 
     assert body.count("<table") >= 1, "删块后仍应至少保留持仓或净值其中一张表"
 
 
-def test_data_date_appears_exactly_once_in_dialog(
+def test_data_day_chip_lives_in_topbar_not_body(
     running_server: tuple[str, int],
 ) -> None:
-    """「数据日」整页只出现一次，且那一次在进度弹窗里，不在正文。"""
+    """W149：数据日短标签是顶栏骨架的一部分，正文里一处都不许出现。
+
+    判据分三层：①顶栏有 `#dataChip` 且写着「数据日 MM-DD」；
+    ②整页「数据日」恰好 2 处（顶栏 chip + 弹窗日期行）；③正文零命中。
+    """
     _host, port = running_server
     text = _home_html(port)
 
-    assert text.count("数据日") == 1, (
-        f"「数据日」整页应恰好 1 处（弹窗内），实际 {text.count('数据日')} 处"
+    chip = re.search(
+        r'<span class="chip" id="dataChip">数据日 ([0-9]{2}-[0-9]{2})</span>', text
+    )
+    assert chip is not None, "顶栏缺数据日短标签（#dataChip）"
+    assert text.count("数据日") == 2, (
+        f"「数据日」应只在顶栏 chip 与弹窗日期行各 1 处，实际 {text.count('数据日')} 处"
     )
     assert "数据日" not in _main_body(text), "「数据日」不应出现在正文"
     dock = re.search(r'<p class="modal__dateline">(.*?)</p>', text, re.DOTALL)

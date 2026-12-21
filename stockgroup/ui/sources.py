@@ -190,6 +190,39 @@ def read_bar_coverage() -> dict[str, Any]:
     return {"ok": True, "kinds": kinds, "total_rows": total, "error": None}
 
 
+def _latest_daily_trade_date(conn: sqlite3.Connection) -> str | None:
+    """取 bar 表 kind='daily' 的最新交易日，走 trade_date 索引倒序取首行。
+
+    功能：`SELECT MAX(trade_date) FROM bar WHERE kind='daily'` 在
+          (kind, code, trade_date) 唯一索引上无法直接取 MAX，会扫全表
+          （2026-12-21 实测真库 2,901,056 行耗时 20.3 s，首页要调两次 → 40 s）。
+          改用 idx_bar_trade_date 倒序取第一行 daily，实测 0.24 s，结果同口径。
+    参数：
+        conn: 已打开的只读连接。
+    返回：
+        "YYYY-MM-DD" 字符串；bar 无 daily 行时返回 None。
+    异常：无（sqlite3.Error 由调用方的 try 块统一消化）。
+    副作用：只读查询，不写盘。
+    说明：仅当库里确有 idx_bar_trade_date 时才强制走该索引；索引缺失（老库、
+          sqlite 重建表）时退回 MAX 全表查询，保证结果仍正确。
+    """
+    has_index = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_bar_trade_date'"
+    ).fetchone()
+    if has_index:
+        row = conn.execute(
+            "SELECT trade_date FROM bar INDEXED BY idx_bar_trade_date "
+            "WHERE kind = 'daily' ORDER BY trade_date DESC LIMIT 1"
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT MAX(trade_date) FROM bar WHERE kind = 'daily'"
+        ).fetchone()
+    if row and row[0]:
+        return str(row[0])
+    return None
+
+
 def read_bar_latest_date() -> dict[str, Any]:
     """读库中 bar 表（daily）的最新交易日，作为看板默认显示的数据日。
 
@@ -202,7 +235,7 @@ def read_bar_latest_date() -> dict[str, Any]:
         bar 有数据时 date 为最新交易日、source="bar"；
         库/表缺失或无行时 date 为服务器当日、source="server"（并在页面上写明回退原因）。
     异常：无（内部消化）。
-    副作用：只读打开数据库一次，走 trade_date 索引取 MAX，不做全表扫描。
+    副作用：只读打开数据库一次，走 idx_bar_trade_date 倒序取首行，不做全表扫描。
     说明：只认 kind='daily'（个股日 K）。etf/index 的最新日与它同日，但语义上
           「数据日」指行情层交付的那一天，个股日 K 是主口径，故不取三者的交集
           ——交集会在某一类滞后时把整块看板拖回更早的日期，反而失真。
@@ -218,9 +251,7 @@ def read_bar_latest_date() -> dict[str, Any]:
     try:
         conn = _open_readonly(config.DB_PATH)
         try:
-            row = conn.execute(
-                "SELECT MAX(trade_date) FROM bar WHERE kind = 'daily'"
-            ).fetchone()
+            row = (_latest_daily_trade_date(conn),)
         finally:
             conn.close()
     except sqlite3.Error as exc:
@@ -608,10 +639,7 @@ def read_holdings_detail() -> dict[str, Any]:
         conn = _open_readonly(config.DB_PATH)
         try:
             # 全局最新 daily 交易日：与 read_bar_latest_date 同口径，保证各票同日可比
-            latest_row = conn.execute(
-                "SELECT MAX(trade_date) FROM bar WHERE kind = 'daily'"
-            ).fetchone()
-            latest = str(latest_row[0]) if latest_row and latest_row[0] else None
+            latest = _latest_daily_trade_date(conn)
             # 该日各票收盘价（整数分）；缺失的票不进 prices，渲染侧显示 null
             prices: dict[str, int] = {}
             if latest is not None:

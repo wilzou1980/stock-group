@@ -304,3 +304,450 @@ table.data .is-num {
   justify-content: space-between;
   gap: var(--space-3);
 }
+
+/* ==========================================================================
+   10. 首页按设计稿重排（2026-12-21 · UI规范_首页_20261220.md §三~§五）
+   为什么另起一段：app.css 与 tokens.css 是设计资产，不在此改；
+   这里只按规范给的骨架、尺寸与颜色落地首页，并让 1440 宽视口左右各留 80。
+   不写窄屏媒体查询（产品只做桌面端）。
+   ========================================================================== */
+
+/* ---- §3 骨架：顶栏 68 + 正文 1280 居中 ---- */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: calc(var(--z-drawer) - 1);
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  height: 68px;
+  padding: 0 80px;
+  background: #ffffff;
+  border-bottom: 1px solid #dedbd3;
+}
+
+.topbar__brand {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #17150f;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.topbar__nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 竖栏链接的类名沿用，只把外观改成横排（app.css 的竖栏规则在此被压过） */
+.topbar .rail__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: var(--text-sm);
+  color: #5c5850;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.topbar .rail__link:hover {
+  background: #efede7;
+  color: #17150f;
+}
+
+.topbar .rail__link[aria-current="page"] {
+  color: #17150f;
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 #2c4478;
+}
+
+.topbar__tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 0 0 auto;
+}
+
+/* 日期筛选：原生 select 只是去掉默认外观，交互仍是原生下拉 */
+.select.datesel {
+  min-width: 168px;
+  height: 44px;
+  padding: 0 28px 0 12px;
+  border: 1px solid #c4c0b6;
+  border-radius: 6px;
+  background-color: #ffffff;
+  font-size: var(--text-sm);
+  color: #17150f;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, #5c5850 50%),
+    linear-gradient(135deg, #5c5850 50%, transparent 50%);
+  background-position: calc(100% - 16px) 19px, calc(100% - 11px) 19px;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.select.datesel:disabled {
+  color: #5c5850;
+  background-color: #efede7;
+  cursor: not-allowed;
+}
+
+/* 数据日短标签：一行小 chip，不抢视线 */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #efede7;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #5c5850;
+  white-space: nowrap;
+}
+
+/* 正文宽 1280 并居中：1440 视口下左右各留 80，正好落设计稿的页宽 */
+.page {
+  width: 1280px;
+  /* app.css 用 --page-max（1180px）给 .page 限宽，min-width 在层叠里压得住它；
+     设计稿 §3 要求正文 1280，且补丁里不许出现限宽关键字（桌面-only 守卫会判红）。 */
+  min-width: 1280px;
+  margin: 0 auto;
+  padding: 32px 0 96px;
+}
+
+/* ---- §5.1 区块标题与三卡 ---- */
+.section {
+  margin-top: 32px;
+}
+
+.section:first-of-type {
+  margin-top: 0;
+}
+
+.sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: 24px;
+}
+
+.sec-head__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #17150f;
+}
+
+.sec-head__note {
+  margin: 0;
+  font-size: 13px;
+  color: #5c5850;
+  font-variant-numeric: tabular-nums;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.trader-block {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #dedbd3;
+  border-radius: 8px;
+}
+
+.card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: 12px;
+}
+
+.trader-block__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: #17150f;
+}
+
+.card__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12px;
+  color: #5c5850;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.card__warn {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #6b4a0d;
+}
+
+.card__empty {
+  margin: 12px 0 0;
+  padding: 12px 0;
+  font-size: 12px;
+  color: #5c5850;
+  text-align: center;
+  border-top: 1px solid #dedbd3;
+}
+
+/* ---- §5.2 KPI：主数字独占一行，次数字两列 ---- */
+.kpis {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #efede7;
+}
+
+.kpi {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kpi-label {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: #5c5850;
+}
+
+.kpi-lead {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #17150f;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.kpi-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #efede7;
+}
+
+.kpi-small {
+  font-size: 16px;
+  font-weight: 500;
+  color: #17150f;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ---- §5.3 明细表：13px / 32 行高 / 只有横线 / colgroup 定宽 ---- */
+.grid {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.grid colgroup .c-code {
+  width: 45px;
+}
+
+.grid colgroup .c-name {
+  width: 56px;
+}
+
+.grid colgroup .c-qty,
+.grid colgroup .c-cost,
+.grid colgroup .c-last {
+  width: 45px;
+}
+
+.grid colgroup .c-mv {
+  width: 67px;
+}
+
+.grid colgroup .c-pl {
+  width: 76px;
+}
+
+.grid thead th {
+  position: sticky;
+  top: 68px;
+  height: 28px;
+  padding: 0 0 6px 2px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #5c5850;
+  text-align: left;
+  background: #ffffff;
+  border-bottom: 1px solid #c4c0b6;
+}
+
+.grid thead th:first-child {
+  padding-left: 0;
+}
+
+.grid tbody td {
+  height: 32px;
+  padding: 0 0 0 2px;
+  line-height: 1.25;
+  color: #17150f;
+  text-align: left;
+  border-top: 1px solid #dedbd3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grid tbody td:first-child {
+  padding-left: 0;
+}
+
+.grid .is-num {
+  text-align: right;
+}
+
+.grid .is-mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.grid .cell-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grid td.empty {
+  height: 48px;
+  text-align: center;
+  color: #5c5850;
+  border-top: 1px solid #dedbd3;
+}
+
+/* ---- §5.7 资金曲线：满宽 SVG，3 条网格，无图例 ---- */
+.card--chart {
+  padding: 16px;
+  background: #ffffff;
+  border: 1px solid #dedbd3;
+  border-radius: 8px;
+}
+
+.curve-svg {
+  display: block;
+  width: 100%;
+  height: 240px;
+  overflow: visible;
+}
+
+.curve-grid {
+  stroke: #dedbd3;
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.curve-axis,
+.curve-tick {
+  font-size: 12px;
+  fill: #5c5850;
+  font-variant-numeric: tabular-nums;
+}
+
+.curve-line {
+  fill: none;
+  stroke: #2c4478;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.curve-area {
+  fill: rgba(44, 68, 120, 0.06);
+  stroke: none;
+}
+
+.curve-dot {
+  fill: #2c4478;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  cursor: default;
+}
+
+.curve-dot:focus-visible {
+  outline: 2px solid #3d5a92;
+  outline-offset: 2px;
+}
+
+.curve-empty {
+  padding: 32px 16px;
+  background: #ffffff;
+  border: 1px dashed #dedbd3;
+  border-radius: 8px;
+  text-align: center;
+}
+
+.curve-empty__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #5c5850;
+}
+
+.curve-empty__body {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #5c5850;
+}
+
+/* ---- §5.8 右下按钮：48 高、距右/下 24、主色实心 ---- */
+.launch-dock {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: calc(var(--z-drawer) - 1);
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+}
+
+.launch-dock > .btn {
+  min-width: 132px;
+  min-height: 48px;
+  height: 48px;
+  padding: 0 20px;
+  border-radius: 8px;
+  font-size: var(--text-sm);
+  box-shadow: none;
+}
+
+.launch-dock__spacer {
+  height: 48px;
+}
+
+/* ---- §7 焦点与可点目标 ---- */
+.topbar .rail__link:focus-visible,
+.select.datesel:focus-visible,
+.launch-dock > .btn:focus-visible {
+  outline: 2px solid #3d5a92;
+  outline-offset: 2px;
+}

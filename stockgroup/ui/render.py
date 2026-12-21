@@ -162,33 +162,55 @@ def _section_head(num: str, title: str, note: str) -> str:
     )
 
 
-def _rail(current: str) -> str:
-    """渲染左侧导航。
+def _sec_head(title: str, note: str, anchor: str) -> str:
+    """渲染不带编号的区块标题行（首页专用）。
 
-    功能：三项导航，当前页恰好一个 aria-current="page"。
+    功能：设计规范 §四 要求区块标题只有中文名 + 右侧一行灰注：不带 01/02 编号、
+          不带 kicker、不带「来源：」长句；标题带 id 供 `section[aria-labelledby]` 引用。
     参数：
-        current: 当前路由，如 "/"、"/trading"、"/issues"。
+        title: 区块标题（如「持仓情况」）。
+        note: 右侧说明（如「收盘价取 2026-12-18」）。
+        anchor: 标题元素 id，供 aria-labelledby 指向。
     返回：
-        nav.rail 的 HTML。
+        `div.sec-head` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return (
+        '<div class="sec-head">'
+        f'<h2 class="sec-head__title" id="{esc(anchor)}">{esc(title)}</h2>'
+        f'<p class="sec-head__note">{esc(note)}</p>'
+        "</div>"
+    )
+
+
+def _topbar(current: str, tools: str) -> str:
+    """渲染单行顶栏：品牌 + 三条导航 + 右侧工具区。
+
+    功能：设计规范 §三/§四 要求顶栏只有一行（68px）：品牌、导航、交易日筛选与
+          数据日短标签同排，左侧竖栏与页首大标题一并去掉。
+          导航链接沿用 `.rail__link` 类名——app.css 是设计资产不可改，
+          横排外观统一在 page-fixes.css 的 `.topbar` 段覆写。
+    参数：
+        current: 当前路由（决定 aria-current="page" 落在哪条）。
+        tools: 右侧工具区 HTML（首页是日期筛选 + 数据日标签，其它页是状态徽标）。
+    返回：
+        `header.topbar` 的 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
     links = []
-    for idx, href, label in NAV_ITEMS:
+    for _idx, href, label in NAV_ITEMS:
         aria = ' aria-current="page"' if href == current else ""
-        links.append(
-            f'<a class="rail__link" href="{esc(href)}"{aria}>'
-            f'<span class="rail__idx">{esc(idx)}</span>{esc(label)}</a>'
-        )
+        links.append(f'<a class="rail__link" href="{esc(href)}"{aria}>{esc(label)}</a>')
     return (
-        '<nav class="rail" aria-label="主导航">'
-        '<div class="rail__brand">'
-        '<span class="rail__mark">stockgroup</span>'
-        '<span class="rail__sub">A 股每日复盘</span>'
-        "</div>"
-        f'<div class="rail__nav">{"".join(links)}</div>'
-        '<div class="rail__foot">本机看板 · 默认只读<br>127.0.0.1</div>'
-        "</nav>"
+        '<header class="topbar">'
+        '<a class="topbar__brand" href="/">投资组</a>'
+        '<nav class="topbar__nav" aria-label="主导航">'
+        + "".join(links)
+        + "</nav>"
+        f'<div class="topbar__tools">{tools}</div>'
+        "</header>"
     )
 
 
@@ -294,16 +316,17 @@ def _shell(
     body: str,
     as_of: str = "",
 ) -> str:
-    """套上整页骨架（跳过链接 + 导航 + 顶栏 + 正文 + 启动复盘弹窗）。
+    """套上整页骨架（跳过链接 + 单行顶栏 + 正文 + 数据更新弹窗）。
 
-    功能：三页共用的外层结构，保证无障碍入口与导航一致。
-          弹窗骨架与 /static/run-panel.js 放三页都有，供首页按钮与后续扩展复用。
+    功能：三页共用的外层结构：一行顶栏（品牌/导航/工具区）+ 居中正文；
+          设计规范 §三 取消了左侧竖栏与页首大标题，正文最宽 1280 居中。
+          弹窗骨架三页都带，供右下角按钮与后续扩展复用。
     参数：
         route: 当前路由，供导航高亮。
-        title: 页面标题（同时用于 <title> 与顶栏）。
-        topbar_meta: 顶栏右侧徽标区 HTML。
+        title: 页面标题（用于 <title>）。
+        topbar_meta: 顶栏右侧工具区 HTML。
         body: 正文 HTML。
-        as_of: 数据日；只在进度弹窗里写一次（首页正文不写，W139b 口径）。
+        as_of: 数据日；只在弹窗里写一次（首页正文不写）。
     返回：
         整页 HTML 字符串。
     异常：无。
@@ -321,16 +344,10 @@ def _shell(
         '<script src="/static/portfolio-date.js" defer></script>\n'
         "</head>\n<body>\n"
         '<a class="skip-link" href="#main">跳到主要内容</a>\n'
-        '<div class="app">\n'
-        f"{_rail(route)}\n"
-        '<div class="main">\n'
-        '<header class="topbar">'
-        f'<span class="topbar__title">{esc(title)}</span>'
-        f'<div class="topbar__meta">{topbar_meta}</div>'
-        "</header>\n"
+        f"{_topbar(route, topbar_meta)}\n"
         '<main class="page" id="main">\n'
         f"{body}\n"
-        "</main>\n</div>\n</div>\n"
+        "</main>\n"
         f"{_run_dialog(as_of)}"
         "</body>\n</html>\n"
     )
@@ -380,26 +397,157 @@ def _run_state_badge(state: str) -> tuple[str, str]:
     return badge_map.get(state, ("none", state))
 
 
-def _metric_card(label: str, value: str, foot: str) -> str:
-    """渲染一个指标卡（标签 / 数值 / 口径脚注）。
+_GRID_HEAD: tuple[str, ...] = ("代码", "名称", "股数", "成本价", "现价", "市值", "浮盈亏")
+_GRID_COLS: tuple[str, ...] = ("c-code", "c-name", "c-qty", "c-cost", "c-last", "c-mv", "c-pl")
 
-    功能：首页 01 区块的四个指标卡结构一致，抽出来避免各处手抄 `.metric`
-          结构走样；脚注一律写字段名或表名，保证每个数字可追溯。
+
+def _kpis(total: str, market: str, cash: str) -> str:
+    """渲染两段式 KPI：资产总额独占一行，持仓总额与现金并排。
+
+    功能：设计规范 §5.2 —— 三列等分时 28px 的金额会被裁，故用两段式：
+          主数字（资产总额）满宽、次数字两列 16px；只写中文标签，不出字段名。
     参数：
-        label: 指标名。
-        value: 已渲染好的数值 HTML（可含 `<span class="num">`）。
-        foot: 口径来源说明（纯文本，函数内转义）。
+        total: 已渲染的资产总额（`_money_cell` 的输出）。
+        market: 已渲染的持仓总额。
+        cash: 已渲染的现金。
     返回：
-        `div.metric` 的 HTML。
+        `div.kpis` 的 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
     return (
-        '<div class="metric">'
-        f'<div class="metric__label">{esc(label)}</div>'
-        f'<div class="metric__value">{value}</div>'
-        f'<div class="metric__foot">{esc(foot)}</div>'
-        "</div>"
+        '<div class="kpis">'
+        '<p class="kpi kpi--lead">'
+        '<span class="kpi-label">资产总额</span>'
+        f'<span class="kpi-lead">{total}</span></p>'
+        '<div class="kpi-pair">'
+        '<p class="kpi"><span class="kpi-label">持仓总额</span>'
+        f'<span class="kpi-small">{market}</span></p>'
+        '<p class="kpi"><span class="kpi-label">现金</span>'
+        f'<span class="kpi-small">{cash}</span></p>'
+        "</div></div>"
+    )
+
+
+def _grid_table(caption: str, body_rows: Sequence[str]) -> str:
+    """渲染 7 列持仓明细表（colgroup 定宽、仅横线、空仓只给一行）。
+
+    功能：设计规范 §5.3 的列序与对齐在此一次写死：代码/名称左对齐，其余右对齐
+          并走等宽数字；`colgroup` 按 §3 的配比定宽防裁切；空仓时只给一行
+          `colspan="7"` 的灰字，且不画表头。
+    参数：
+        caption: 读屏用的表说明（视觉隐藏）。
+        body_rows: 已拼好的 `<tr>` 字符串列表；空列表表示空仓。
+    返回：
+        `table.grid` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    cols = "".join(f'<col class="{name}">' for name in _GRID_COLS)
+    cells = []
+    for index, text in enumerate(_GRID_HEAD):
+        cls = ' class="is-num"' if index else ""
+        cells.append(f'<th scope="col"{cls}>{esc(text)}</th>')
+    head = f"<thead><tr>{''.join(cells)}</tr></thead>" if body_rows else ""
+    body = (
+        f"<tbody>{''.join(body_rows)}</tbody>"
+        if body_rows
+        else '<tbody><tr><td class="empty" colspan="7">当前空仓</td></tr></tbody>'
+    )
+    return (
+        f'<table class="grid"><caption class="sr-only">{esc(caption)}</caption>'
+        f"<colgroup>{cols}</colgroup>{head}{body}</table>"
+    )
+
+
+def _grid_row(row: dict[str, Any]) -> str:
+    """拼一行持仓明细（7 列，顺序与 `_GRID_HEAD` 一致）。
+
+    功能：代码走等宽字体；名称带 `title` 全文、超长省略；金额列右对齐。
+    参数：
+        row: 明细行（code/name/qty/cost_total_cents/last_cents/
+             market_value_cents/profit_cents）。
+    返回：
+        `<tr>` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    name = str(row.get("name") or "—")
+    return (
+        "<tr>"
+        f'<td class="is-mono">{esc(row.get("code"))}</td>'
+        f'<td class="cell-name" title="{esc(name)}">{esc(name)}</td>'
+        f'<td class="is-num">{_thousands(row.get("qty"))}</td>'
+        f'<td class="is-num">{money(_cost_px(row))}</td>'
+        f'<td class="is-num">{money(row.get("last_cents"))}</td>'
+        f'<td class="is-num">{money(row.get("market_value_cents"))}</td>'
+        f"{_cell_num(row.get('profit_cents'), sign_color=True)}"
+        "</tr>"
+    )
+
+
+def _card_meta(rows: Sequence[dict[str, Any]]) -> str:
+    """生成卡头右侧小字：只数与浮盈亏合计。
+
+    功能：正数带「+」并走 `.up`（红），负数带「−」并走 `.down`（绿），
+          0 用正文色——颜色不单独承载信息，符号先说话。
+    参数：
+        rows: 该账户的明细行。
+    返回：
+        `span.card__meta-text` 的 HTML（无明细时为「0 只 · 浮盈亏 0.00」）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    count = len(rows)
+    profit = sum(int(row.get("profit_cents") or 0) for row in rows)
+    if profit > 0:
+        text, cls = f"+{money(profit)}", " up"
+    elif profit < 0:
+        text, cls = f"−{money(-profit)}", " down"
+    else:
+        text, cls = money(0), ""
+    return (
+        f'<span class="card__meta-text">{count} 只 · 浮盈亏 '
+        f'<span class="num{cls}">{text}</span></span>'
+    )
+
+
+def _holdings_card(
+    *,
+    account_id: str,
+    title: str,
+    badge_html: str,
+    meta: str,
+    total: str,
+    market: str,
+    cash: str,
+    body_html: str,
+    note: str = "",
+) -> str:
+    """渲染一位交易员的持仓卡片：卡头 + 两段式 KPI + 明细区。
+
+    功能：三张卡共用同一结构；服务端渲染与 /static/portfolio-date.js 的客户端
+          重建必须逐字一致，改这里要同步改 JS（切换交易日时整块替换）。
+    参数：
+        account_id: 账户主键（写成 data-account）。
+        title: 交易员显示名。
+        badge_html: 来源徽标（快照/重算/不可用）；旧路径可为空串。
+        meta: 卡头右侧小字（只数 · 浮盈亏）。
+        total/market/cash: 三个 KPI 的已渲染值。
+        body_html: 明细区 HTML（7 列表、空仓一行、或「该日数据不可用」）。
+        note: 不可用原因等一行提示；空串表示不显示。
+    返回：
+        `article.trader-block` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    warn = f'<p class="card__warn" role="status">{esc(note)}</p>' if note else ""
+    return (
+        f'<article class="trader-block" data-account="{esc(account_id)}">'
+        '<header class="card__head">'
+        f'<h3 class="trader-block__title">{esc(title)}</h3>'
+        f'<span class="card__meta">{badge_html}{meta}</span>'
+        "</header>" + _kpis(total, market, cash) + warn + body_html + "</article>"
     )
 
 
@@ -451,92 +599,41 @@ def _trader_block(
     cash_cents: int | None,
     rows: Sequence[dict[str, Any]],
 ) -> str:
-    """渲染一位交易员的「持仓情况」块：三个指标 + 该交易员的持仓明细。
+    """渲染一位交易员的持仓卡片（无来源标注的旧路径）。
 
-    功能：按用户 2026-12-20 口径，一位交易员一块——顶部只放
-          「资产总额 / 持仓总额 / 现金」三个数，下面跟 7 列明细
-          （代码/名称/股数/成本价/现价/市值/浮盈亏）。
-          资产总额 = account.cash_cents + 该账户所有持仓市值之和；
-          任一持仓当日无收盘价（last_cents 为 None）时，持仓总额与资产总额
-          一律显示「—」并在块内注明原因，绝不拿 0 或成本价顶替。
-          空仓的交易员同样渲染这一块，明细处写「空仓」。
+    功能：顶部三数取 account 表现金与持仓明细的市值之和；任一持仓当日无收盘价
+          （last_cents 为 None）时，持仓总额与资产总额一律「—」并在卡内注明原因，
+          绝不拿 0 或成本价顶替。空仓同样出这一块，明细区写「当前空仓」。
     参数：
         account_id: account 表主键，用于 data-account 标记。
         trader: account.trader 列原值（标题兜底用）。
         cash_cents: 该账户现金（整数分），None 表示读不到。
-        rows: 该账户的 holding 明细行（sources.read_holdings_detail 的 rows 子集）。
+        rows: 该账户的 holding 明细行。
     返回：
         `article.trader-block` 的 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
+    title = _trader_title(account_id, trader)
     missing_price = any(row.get("last_cents") is None for row in rows)
     market_sum = sum(int(row.get("market_value_cents") or 0) for row in rows)
     if missing_price or cash_cents is None:
-        total_text = "—"
-        market_text = "—" if missing_price else money(market_sum)
+        total_cell = _money_cell(None)
+        market_cell = _money_cell(None) if missing_price else _money_cell(market_sum)
     else:
-        market_text = money(market_sum)
-        total_text = money(int(cash_cents) + market_sum)
-    cash_text = money(cash_cents)
-
-    metrics = (
-        '<div class="metrics metrics--trio">'
-        + _metric_card(
-            "资产总额",
-            total_text if total_text == "—" else f'<span class="num">{total_text}</span>',
-            "现金 + 持仓市值",
-        )
-        + _metric_card(
-            "持仓总额",
-            market_text if market_text == "—" else f'<span class="num">{market_text}</span>',
-            "Σ 持仓市值（数量×当日收盘价）",
-        )
-        + _metric_card(
-            "现金",
-            cash_text if cash_text == "—" else f'<span class="num">{cash_text}</span>',
-            "账户表现金",
-        )
-        + "</div>"
-    )
-
-    if missing_price:
-        warn = (
-            '<p class="trader-block__warn" role="status">'
-            "缺当日收盘价，资产总额与持仓总额暂不计算</p>"
-        )
-    else:
-        warn = ""
-
-    if rows:
-        body_rows = [
-            "<tr>"
-            f'<td class="is-mono">{esc(row.get("code"))}</td>'
-            f'<td>{esc(row.get("name"))}</td>'
-            f'<td class="is-num">{_thousands(row.get("qty"))}</td>'
-            f'<td class="is-num">{money(row.get("cost_px_cents"))}</td>'
-            f'<td class="is-num">{money(row.get("last_cents"))}</td>'
-            f'<td class="is-num">{money(row.get("market_value_cents"))}</td>'
-            + _cell_num(row.get("profit_cents"), sign_color=True)
-            + "</tr>"
-            for row in rows
-        ]
-        detail = _data_table(
-            "来源：账户持仓 × 当日收盘价 · 浮盈亏＝(现价−成本价)×股数",
-            ("代码", "名称", "股数", "成本价", "现价", "市值", "浮盈亏"),
-            body_rows,
-            numeric_cols=(2, 3, 4, 5, 6),
-        )
-    else:
-        detail = '<p class="trader-block__empty">空仓</p>'
-
-    return (
-        f'<article class="trader-block" data-account="{esc(account_id)}">'
-        f'<h3 class="trader-block__title">{esc(_trader_title(account_id, trader))}</h3>'
-        + metrics
-        + warn
-        + detail
-        + "</article>"
+        total_cell = _money_cell(int(cash_cents) + market_sum)
+        market_cell = _money_cell(market_sum)
+    note = "缺当日收盘价，资产总额与持仓总额暂不计算" if missing_price else ""
+    return _holdings_card(
+        account_id=account_id,
+        title=title,
+        badge_html="",
+        meta=_card_meta(rows),
+        total=total_cell,
+        market=market_cell,
+        cash=_money_cell(cash_cents),
+        body_html=_grid_table(f"{title}持仓明细", [_grid_row(row) for row in rows]),
+        note=note,
     )
 
 
@@ -608,7 +705,7 @@ def _holdings_section(snap: dict[str, Any]) -> str:
                 grouped[account_id],
             )
         )
-    return f'<div class="trader-blocks">{"".join(blocks)}</div>'
+    return "".join(blocks)
 
 
 # 来源标记：中文三态，页面上不出现字段名、函数名或英文状态值（W144）
@@ -678,100 +775,61 @@ def _cost_px(row: dict[str, Any]) -> int | None:
 def _portfolio_trader_block(
     account: dict[str, Any], rows: Sequence[dict[str, Any]]
 ) -> str:
-    """渲染一位交易员的「按交易日」块：标题 + 来源标记 + 三个指标 + 明细。
+    """渲染一位交易员的「按交易日」卡片：来源徽标 + 两段式 KPI + 7 列明细。
 
-    功能：与 `_trader_block` 的版式一致（一交易员一块、三数在上、七列明细在下），
-          但数字直接取报表里算好的现金/持仓市值/总资产，本函数不做二次加总，
-          免得页面与接口各算一遍。报表判定该账户算不出数（source=unavailable）
-          时三个数一律「—」、明细处写「该日数据不可用」，绝不显示 0。
+    功能：数字直接取报表算好的现金/持仓市值/总资产，页面不二次加总，免得两边
+          各算一遍；报表判定算不出（source=unavailable）时三个数一律「—」、
+          明细区写「该日数据不可用」并在卡内给原因，绝不显示 0。
     参数：
-        account: 报表 accounts 里的一项（含 account_id/trader/cash_cents/
+        account: 报表 accounts 里的一项（account_id/trader/cash_cents/
                  market_value_cents/total_asset_cents/source/reason）。
-        rows: 该账户的明细行（含 code/name/qty/cost_total_cents/last_cents/
-              market_value_cents/profit_cents）。
+        rows: 该账户的明细行。
     返回：
         `article.trader-block` 的 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
     account_id = str(account.get("account_id") or "")
-    trader = account.get("trader")
+    title = _trader_title(account_id, account.get("trader"))
     source = str(account.get("source") or "")
     usable = source in ("snapshot", "replay")
-    cash = account.get("cash_cents") if usable else None
-    market_value = account.get("market_value_cents") if usable else None
-    total_asset = account.get("total_asset_cents") if usable else None
-
-    metrics = (
-        '<div class="metrics metrics--trio">'
-        + _metric_card("资产总额", _money_cell(total_asset), "现金 + 持仓市值")
-        + _metric_card(
-            "持仓总额",
-            _money_cell(market_value),
-            "Σ 持仓市值（数量×当日收盘价）",
-        )
-        + _metric_card("现金", _money_cell(cash), "账户表现金")
-        + "</div>"
-    )
-
-    reason = str(account.get("reason") or "").strip()
-    warn = (
-        f'<p class="trader-block__warn" role="status">{esc(reason)}</p>'
-        if reason
-        else ""
-    )
-
-    if not usable:
-        detail = '<p class="trader-block__empty">该日数据不可用</p>'
-    elif rows:
-        body_rows = [
-            "<tr>"
-            f'<td class="is-mono">{esc(row.get("code"))}</td>'
-            f'<td>{esc(row.get("name"))}</td>'
-            f'<td class="is-num">{_thousands(row.get("qty"))}</td>'
-            f'<td class="is-num">{money(_cost_px(row))}</td>'
-            f'<td class="is-num">{money(row.get("last_cents"))}</td>'
-            f'<td class="is-num">{money(row.get("market_value_cents"))}</td>'
-            + _cell_num(row.get("profit_cents"), sign_color=True)
-            + "</tr>"
-            for row in rows
-        ]
-        detail = _data_table(
-            "来源：该交易日资产与持仓报表 · 浮盈亏＝市值−成本总额",
-            ("代码", "名称", "股数", "成本价", "现价", "市值", "浮盈亏"),
-            body_rows,
-            numeric_cols=(2, 3, 4, 5, 6),
-        )
+    if usable:
+        total_cell = _money_cell(account.get("total_asset_cents"))
+        market_cell = _money_cell(account.get("market_value_cents"))
+        cash_cell = _money_cell(account.get("cash_cents"))
+        body_html = _grid_table(f"{title}持仓明细", [_grid_row(row) for row in rows])
+        meta = _card_meta(rows)
     else:
-        detail = '<p class="trader-block__empty">空仓</p>'
-
-    return (
-        f'<article class="trader-block" data-account="{esc(account_id)}">'
-        '<div class="trader-block__head">'
-        f'<h3 class="trader-block__title">{esc(_trader_title(account_id, trader))}</h3>'
-        f"{_portfolio_source_badge(source)}"
-        "</div>"
-        + metrics
-        + warn
-        + detail
-        + "</article>"
+        total_cell = market_cell = cash_cell = _money_cell(None)
+        body_html = '<p class="card__empty">该日数据不可用</p>'
+        meta = ""
+    return _holdings_card(
+        account_id=account_id,
+        title=title,
+        badge_html=_portfolio_source_badge(source),
+        meta=meta,
+        total=total_cell,
+        market=market_cell,
+        cash=cash_cell,
+        body_html=body_html,
+        note="" if usable else str(account.get("reason") or ""),
     )
 
 
 def _portfolio_blocks(payload: dict[str, Any]) -> str:
-    """把「按交易日报表」渲染成一交易员一块的持仓区块。
+    """把「按交易日报表」渲染成三张交易员卡片。
 
-    功能：以报表 accounts 为块清单（三账户就是三块），明细按账户分组；
-          报表没给某账户（库内缺该账户）时不画空占位，宁可少一块也不编数据。
+    功能：以报表 accounts 为卡片清单（三账户就是三张），明细按账户分组；
+          报表没给某账户时不画空占位，宁可少一张也不编数据。
+          按 account_id 升序出块：与 account 表的 `ORDER BY id` 一致，
+          页面块顺序与库内顺序永远对得上（客户端重建也按同一顺序）。
     参数：
         payload: `sources.read_portfolio_on()` 的返回体（ok=True）。
     返回：
-        `div.trader-blocks` 包若干交易员块的 HTML；无账户时给区块级空态。
+        三张 `article.trader-block` 拼接的 HTML；无账户时给区块级空态。
     异常：无。
     副作用：无（纯函数）。
     """
-    # 按账户 id 升序出块：与 account 表的 `ORDER BY id` 一致，页面块顺序与
-    # 库内顺序永远对得上；不照抄报表返回顺序（那边按 config.ACCOUNT_IDS 排）。
     accounts = sorted(
         (item for item in payload.get("accounts") or [] if isinstance(item, dict)),
         key=lambda item: str(item.get("account_id")),
@@ -786,67 +844,79 @@ def _portfolio_blocks(payload: dict[str, Any]) -> str:
     for row in payload.get("holdings") or []:
         if isinstance(row, dict):
             grouped.setdefault(str(row.get("account_id")), []).append(row)
-    blocks = [
-        _portfolio_trader_block(
-            account, grouped.get(str(account.get("account_id")), [])
-        )
+    return "".join(
+        _portfolio_trader_block(account, grouped.get(str(account.get("account_id")), []))
         for account in accounts
-    ]
-    return f'<div class="trader-blocks">{"".join(blocks)}</div>'
+    )
 
 
-def _date_filter(payload: dict[str, Any], selected: str) -> str:
-    """渲染首页工具条上的「交易日」下拉（W144）。
+def _topbar_tools(payload: dict[str, Any], selected: str, data_day: str) -> str:
+    """渲染顶栏右侧工具区：交易日下拉 + 数据日短标签 + 读屏状态位。
 
-    功能：选项来自报表的可用日期清单（能出数的日期），按时间倒序、默认选中
-          当前展示的那一天；清单读不到时禁用下拉并说明原因，不画点不动的假控件。
-          下拉只切换「当日资产与持仓」，不整页刷新。
+    功能：下拉选项来自报表的可用日期清单（能出数的日期），倒序、默认选中当前日；
+          清单读不到时禁用下拉，不画点不动的假控件。切换只替换持仓三张卡，
+          不整页刷新（/static/portfolio-date.js）。
     参数：
         payload: `sources.read_portfolio_on()` 的返回体。
         selected: 当前展示的交易日（YYYY-MM-DD）。
+        data_day: 数据日短标签文字（如「12-18」）。
     返回：
-        `div.date-filter` 的 HTML（含 label、select 与状态位）。
+        顶栏工具区 HTML（label + select + chip + 状态位）。
     异常：无。
     副作用：无（纯函数）。
     """
     dates = [str(item) for item in payload.get("available_dates") or []]
     dates.sort(reverse=True)
     if not dates:
-        control = (
-            '<select class="select" id="dateFilter" aria-describedby="dateHint" disabled>'
-            f'<option value="{esc(selected)}">{esc(selected or "—")}</option>'
-            "</select>"
-        )
-        hint = "日期清单读不到，暂不能切换"
+        options = f'<option value="{esc(selected)}">{esc(selected or "—")}</option>'
+        select = f'<select class="select datesel" id="dateFilter" disabled>{options}</select>'
     else:
         options = "".join(
             f'<option value="{esc(day)}"'
             f'{" selected" if day == selected else ""}>{esc(day)}</option>'
             for day in dates
         )
-        control = f'<select class="select" id="dateFilter">{options}</select>'
-        hint = f"可回看 {len(dates)} 个交易日"
-    return (
-        '<div class="date-filter" role="group" aria-label="按交易日查看">'
-        '<label class="date-filter__label" for="dateFilter">交易日</label>'
-        + control
-        + f'<span class="date-filter__hint" id="dateHint">{esc(hint)}</span>'
-        + '<span class="date-filter__status" id="dateStatus" '
+        select = f'<select class="select datesel" id="dateFilter">{options}</select>'
+    chip = f'<span class="chip" id="dataChip">数据日 {esc(data_day)}</span>'
+    status = (
+        '<span class="date-status sr-only" id="dateStatus" '
         'role="status" aria-live="polite"></span>'
-        "</div>"
+    )
+    return (
+        '<label class="sr-only" for="dateFilter">交易日</label>'
+        + select
+        + chip
+        + status
     )
 
 
-def _page_index(snap: dict[str, Any]) -> str:
-    """渲染首页（两块：持仓情况 / 资金曲线，加右下角启动按钮）。
+def _date_filter(
+    payload: dict[str, Any], selected: str, data_day: str = ""
+) -> str:
+    """顶栏日期筛选（保留旧名，供既有调用与测试使用）。
 
-    功能：按 W139b 口径把首页收到最小——「最新行情层交付」与「近 5 个交易日净值」
-          两块连同其表名、池口径、行数一类过程数据一并删除，正文不再出现
-          bar / meta / 池 等词；正文只留持仓三块与资金曲线，数据日只在
-          进度弹窗里出现一次。
-          每个数字仍可追溯到 SQLite 或磁盘产物，读不到即空态；
-          「启动复盘」仍是右下角常驻浮动按钮（W137 口径），由
-          /static/run-panel.js 接入 POST /api/run 与 POST /api/run/abort。
+    功能：等价于 `_topbar_tools()` 的薄包装——W147 的测试直接调 `_date_filter`，
+          W149 把控件搬进顶栏后仍保留这个名字，避免无故改别人的调用点。
+    参数：
+        payload: `sources.read_portfolio_on()` 的返回体。
+        selected: 当前展示的交易日。
+        data_day: 数据日短标签文字；省略时取 selected 的 MM-DD。
+    返回：
+        工具区 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    short = data_day or (selected[5:] if len(selected) >= 10 else selected)
+    return _topbar_tools(payload, selected, short)
+
+
+def _page_index(snap: dict[str, Any]) -> str:
+    """渲染首页：持仓情况 / 资金曲线两块 + 右下角「更新数据」。
+
+    功能：按设计规范 §四 的骨架：视觉上没有大标题（h1 只给读屏），
+          两个区块标题不带编号、不带 kicker、不带「来源：」长句；
+          顶栏一行内放品牌、导航、交易日下拉与数据日短标签。
+          每个数字仍可追溯到 SQLite 或磁盘产物，读不到即空态。
     参数：
         snap: collect_snapshot()+_attach_ui_data() 的快照字典。
     返回：
@@ -854,54 +924,35 @@ def _page_index(snap: dict[str, Any]) -> str:
     异常：无。
     副作用：无（纯函数）。
     """
-    state = snap["progress"]["state"]
-    kind, label = _run_state_badge(state)
     ui = _ui_data(snap)
-    head = (
-        '<div class="pagehead">'
-        '<span class="pagehead__kicker">复盘总览 · 默认落地页</span>'
-        '<div class="pagehead__row">'
-        '<h1 class="pagehead__title">一天的事，从这一个按钮开始</h1></div>'
-        '<p class="pagehead__dek">持仓和资金曲线都从库里读出来，'
-        "读不到就如实显示空态。</p>"
-        "</div>"
-    )
     # 持仓与资产按交易日取（W144）：交易日、来源标记与数字都来自同一份报表，
-    # 页面只负责如实显示；切换日期由 /static/portfolio-date.js 走
-    # GET /api/portfolio?date=… 局部替换，不整页刷新。
+    # 切换日期由 /static/portfolio-date.js 走 GET /api/portfolio?date=… 局部替换。
     portfolio = ui.get("portfolio") or {}
     selected = str(portfolio.get("date") or snap.get("as_of") or "")
-    holdings_note = f"所选交易日 {selected}" if selected else "无可用交易日"
-    section_01 = (
-        '<section class="section" aria-labelledby="holdings">'
-        + _section_head("01", "持仓情况", holdings_note)
-        + '<div class="section__body" id="holdingsBody" aria-busy="false">'
-        + _holdings_section(snap)
-        + "</div>"
-        + "</section>"
-    )
-    section_02 = (
-        '<section class="section" aria-labelledby="curve">'
-        + _section_head("02", "资金曲线", "逐日净值 · 分母为三账户本金合计")
-        + _curve_block(ui, caption="逐日净值 · 分母为三账户本金合计")
-        + "</section>"
-    )
+    short_day = selected[5:] if len(selected) >= 10 else selected
+    price_note = f"收盘价取 {selected}" if selected else "收盘价取最新交易日"
     body = (
-        head
-        + _date_filter(portfolio, selected)
-        + section_01
-        + section_02
+        '<h1 class="sr-only">投资看板 · 持仓与资金</h1>'
+        '<section class="section" aria-labelledby="holdingsTitle">'
+        + _sec_head("持仓情况", price_note, "holdingsTitle")
+        + '<div class="cards" id="holdingsBody" aria-busy="false">'
+        + _holdings_section(snap)
+        + "</div></section>"
+        '<section class="section" aria-labelledby="curveTitle">'
+        + _sec_head("资金曲线", _curve_note(ui), "curveTitle")
+        + _curve_card(ui)
+        + "</section>"
         + _launch_dock()
-        + _footline(
-            (
-                '本机看板 · 只绑 <span class="num">127.0.0.1</span>',
-                "只读看板 · 唯一写入口是右下角按钮",
-            )
-        )
-        # 浮动按钮是 position:fixed，末尾留一行等高占位，页脚不会被压住
+        # 浮动按钮是 position:fixed，末尾留一行等高占位，避免压住最后一块内容
         + '<div class="launch-dock__spacer" aria-hidden="true"></div>'
     )
-    return _shell("/", "首页", _badge(kind, label), body, snap["as_of"])
+    return _shell(
+        "/",
+        "首页",
+        _topbar_tools(portfolio, selected, short_day),
+        body,
+        snap["as_of"],
+    )
 
 
 # ============ 真实数据块（server 注入的 ui_data 各读取器结果） ============
@@ -1077,6 +1128,150 @@ def _curve_block(
         "</p>"
         "</div>"
     )
+
+
+def _curve_note(ui: dict[str, Any]) -> str:
+    """生成「资金曲线」右侧一行灰注：三账户合计与较本金涨跌。
+
+    功能：有净值点就写「三账户合计 x · 净值%」，没有就如实写「净值序列尚未落库」；
+          不写表名、不写行数。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        纯文本说明（不含 HTML）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    equity = ui.get("equity") or {}
+    points = equity.get("points") or []
+    if not (equity.get("ok") and points):
+        return "净值序列尚未落库"
+    last = points[-1]
+    return (
+        f"三账户合计 {money(last.get('total_asset_cents'))} · "
+        f"{last.get('nav_pct') or '—'}"
+    )
+
+
+def _curve_svg(points: Sequence[dict[str, Any]]) -> str:
+    """把净值点画成满宽 SVG：3 条水平网格、日期刻度、可聚焦数据点。
+
+    功能：纵轴按数据实际区间铺开（不从 0 起时在轴旁标出区间极值，不静默截断）；
+          无图例；每个数据点 `tabindex="0"` 且带 `<title>`，键盘可读；
+          纵轴单位写「万元」，横轴最多 3 个日期刻度。
+    参数：
+        points: 净值点列表（date / total_asset_cents / nav_pct）。
+    返回：
+        `<svg class="curve-svg">` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    width, height = 1120, 240
+    pad_l, pad_r, pad_t, pad_b = 76, 16, 18, 34
+    plot_w = width - pad_l - pad_r
+    plot_h = height - pad_t - pad_b
+    values = [int(point.get("total_asset_cents") or 0) for point in points]
+    low, high = min(values), max(values)
+    if low == high:
+        low, high = low - 1, high + 1
+    span = high - low
+
+    def y_of(value: int) -> float:
+        return pad_t + plot_h - (value - low) / span * plot_h
+
+    count = len(points)
+    step = plot_w / (count - 1) if count > 1 else 0.0
+    x_of = [
+        pad_l + (plot_w / 2 if count == 1 else step * index)
+        for index in range(count)
+    ]
+
+    parts: list[str] = []
+    for frac, value in ((0.0, high), (0.5, (high + low) // 2), (1.0, low)):
+        gy = y_of(value)
+        parts.append(
+            f'<line class="curve-grid" x1="{pad_l}" y1="{gy:.1f}" '
+            f'x2="{width - pad_r}" y2="{gy:.1f}"></line>'
+        )
+        parts.append(
+            f'<text class="curve-axis" x="{pad_l - 10}" y="{gy + 4:.1f}" '
+            f'text-anchor="end">{value / 1_000_000:,.1f}</text>'
+        )
+    parts.append(
+        f'<text class="curve-axis" x="{pad_l - 10}" y="{pad_t - 4}" '
+        'text-anchor="end">万元</text>'
+    )
+
+    if count > 1:
+        line = " ".join(
+            f"{x_of[i]:.1f},{y_of(values[i]):.1f}" for i in range(count)
+        )
+        area = (
+            f"{x_of[0]:.1f},{pad_t + plot_h:.1f} " + line + " "
+            f"{x_of[-1]:.1f},{pad_t + plot_h:.1f}"
+        )
+        parts.append(f'<polygon class="curve-area" points="{area}"></polygon>')
+        parts.append(f'<polyline class="curve-line" points="{line}"></polyline>')
+
+    for index, point in enumerate(points):
+        cx, cy = x_of[index], y_of(values[index])
+        label = f"{point.get('date')} · {money(point.get('total_asset_cents'))}"
+        parts.append(
+            f'<circle class="curve-dot" cx="{cx:.1f}" cy="{cy:.1f}" r="4" '
+            f'tabindex="0" role="img" aria-label="{esc(label)}" '
+            f'focusable="true"><title>{esc(label)}</title></circle>'
+        )
+
+    ticks = [0] if count == 1 else sorted({0, count // 2, count - 1})
+    for index in ticks:
+        day = str(points[index].get("date") or "")
+        parts.append(
+            f'<text class="curve-tick" x="{x_of[index]:.1f}" '
+            f'y="{height - 12}" text-anchor="middle">{esc(day[5:] or day)}</text>'
+        )
+    return (
+        f'<svg class="curve-svg" viewBox="0 0 {width} {height}" '
+        'role="img" aria-label="三账户合计资金曲线" '
+        'preserveAspectRatio="none">' + "".join(parts) + "</svg>"
+    )
+
+
+def _curve_card(ui: dict[str, Any]) -> str:
+    """渲染资金曲线卡：SVG + 同数据的读屏兜底表（无数据则空态）。
+
+    功能：有净值点才画；没有就如实空态，绝不画示意曲线。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        `div.card.card--chart` 的 HTML，或无数据时的空态 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    equity = ui.get("equity") or {}
+    points = equity.get("points") or []
+    if not (equity.get("ok") and points):
+        return (
+            '<div class="curve-empty">'
+            '<div class="curve-empty__title">数据未接入 · 曲线为空</div>'
+            '<p class="curve-empty__body">'
+            f"{esc(equity.get('error') or '净值序列尚未落库')}。"
+            "此处空态，不画任何点。</p></div>"
+        )
+    rows = [
+        "<tr>"
+        f"<td>{esc(point.get('date'))}</td>"
+        f'<td class="is-num">{money(point.get("total_asset_cents"))}</td>'
+        f'<td class="is-num">{esc(point.get("nav_pct"))}</td>'
+        "</tr>"
+        for point in points
+    ]
+    table = (
+        '<table class="sr-only"><caption>资金曲线数据（与上图同源）</caption>'
+        '<thead><tr><th scope="col">日期</th><th scope="col">总资产</th>'
+        '<th scope="col">净值</th></tr></thead>'
+        f"<tbody>{''.join(rows)}</tbody></table>"
+    )
+    return f'<div class="card card--chart">{_curve_svg(points)}{table}</div>'
 
 
 def _trades_table(ui: dict[str, Any], caption: str, only_as_of: str | None = None) -> str:

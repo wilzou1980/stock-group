@@ -245,10 +245,12 @@ def test_detail_table_header_is_exactly_seven_columns(three_traders_html: str) -
 def test_empty_account_still_renders_block_with_empty_label(
     three_traders_html: str,
 ) -> None:
-    """空仓的「右侧交易员」块照样出现，明细处写「空仓」，且不画空表。"""
+    """空仓的「右侧交易员」块照样出现，明细区只有一行 colspan=7 的空态。"""
     block = _block(three_traders_html, "right")
-    assert "空仓" in block, f"空仓块必须写「空仓」：{block[:400]}"
-    assert "<table" not in block, f"空仓块不该画空表：{block[:400]}"
+    assert '<td class="empty" colspan="7">当前空仓</td>' in block, (
+        f"空仓块必须给一行 colspan=7 的「当前空仓」：{block[:500]}"
+    )
+    assert "<thead" not in block, f"空仓不该画表头：{block[:500]}"
     assert "200,000.00" in block, f"空仓账户资产应等于现金 200,000.00：{block[:400]}"
 
 
@@ -283,7 +285,9 @@ def test_missing_close_price_yields_dash_not_zero(
     # 只看三个指标卡的数值：前两张必须「—」，且不得出现 0.00 顶替
     values = [
         re.sub(r"<[^>]+>", "", cell).strip()
-        for cell in re.findall(r'<div class="metric__value">(.*?)</div>', block, re.DOTALL)
+        for cell in re.findall(
+            r'<span class="kpi-(?:lead|small)">(.*?)</span>', block, re.DOTALL
+        )
     ]
     assert len(values) == 3, f"应渲染三张指标卡：{values}"
     assert values[0] == "—", f"资产总额应为「—」：{values}"
@@ -307,9 +311,9 @@ def test_total_asset_equals_cash_plus_market_value(three_traders_html: str) -> N
         block = _block(three_traders_html, account_id)
         total = cash + sum(values)
         expected = f"{total // 100:,}.{total % 100:02d}"
-        # 指标卡里的数值都在 metric__value 内，取第一张卡（资产总额）
+        # 指标卡的数值都在 kpi-lead / kpi-small 内，取第一段（资产总额）
         first_value = re.search(
-            r'<div class="metric__value">(?:<span class="num">)?([\d,]+\.\d{2})',
+            r'<span class="kpi-lead">(?:<span class="num">)?([\d,]+\.\d{2})',
             block,
         )
         assert first_value is not None, f"账户 {account_id} 的资产总额没渲染出数字：{block[:300]}"

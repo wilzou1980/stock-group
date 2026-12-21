@@ -127,32 +127,81 @@
     return Math.floor(total / qty);
   }
 
+  function moneyCell(cents) {
+    var span = el("span", "num", "");
+    span.textContent = money(cents);
+    return span;
+  }
+
   /**
-   * 建一张指标卡。
+   * 建两段式 KPI。
    *
-   * 功能：结构对齐服务端的 .metric（标签 / 数值 / 口径脚注）。
+   * 功能：结构对齐服务端 .kpis——主数字（资产总额）独占一行 28px，
+   *       持仓总额与现金并排 16px；不可用时三处都写破折号。
    * 参数：
-   *   label: 指标名。
-   *   cents: 整数分金额，null 显示破折号。
-   *   foot: 口径脚注。
-   * 返回：div.metric 元素。
+   *   account: 报表 accounts 里的一项。
+   *   usable: 该日是否算得出数（snapshot/replay）。
+   * 返回：div.kpis 元素。
    * 异常：无。
    * 副作用：无（纯构造）。
    */
-  function metric(label, cents, foot) {
-    var box = el("div", "metric");
-    box.appendChild(el("div", "metric__label", label));
-    var value = el("div", "metric__value");
-    var text = money(cents);
-    if (text === "—") {
-      value.textContent = text;
-    } else {
-      value.appendChild(el("span", "num", text));
-    }
-    box.appendChild(value);
-    box.appendChild(el("div", "metric__foot", foot));
+  function kpis(account, usable) {
+    var box = el("div", "kpis");
+    var lead = el("p", "kpi kpi--lead");
+    lead.appendChild(el("span", "kpi-label", "资产总额"));
+    var leadValue = el("span", "kpi-lead");
+    leadValue.textContent = money(usable ? account.total_asset_cents : null);
+    lead.appendChild(leadValue);
+    box.appendChild(lead);
+
+    var pair = el("div", "kpi-pair");
+    [
+      ["持仓总额", usable ? account.market_value_cents : null],
+      ["现金", usable ? account.cash_cents : null]
+    ].forEach(function (item) {
+      var cell = el("p", "kpi");
+      cell.appendChild(el("span", "kpi-label", item[0]));
+      var value = el("span", "kpi-small");
+      value.textContent = money(item[1]);
+      cell.appendChild(value);
+      pair.appendChild(cell);
+    });
+    box.appendChild(pair);
     return box;
   }
+
+  /**
+   * 建卡头右侧小字：只数 · 浮盈亏合计。
+   *
+   * 功能：正数带「+」走 .up（红）、负数带「−」走 .down（绿）、0 用正文色；
+   *       与服务端 .card__meta-text 结构一致。
+   * 参数：
+   *   rows: 该账户明细数组。
+   * 返回：span.card__meta-text 元素。
+   * 异常：无。
+   * 副作用：无（纯构造）。
+   */
+  function cardMeta(rows) {
+    var count = rows ? rows.length : 0;
+    var profit = 0;
+    (rows || []).forEach(function (row) {
+      profit += Number(row && row.profit_cents) || 0;
+    });
+    var wrap = el("span", "card__meta-text", count + " 只 · 浮盈亏 ");
+    var amount = el("span", "num", "");
+    if (profit > 0) {
+      amount.className = "num up";
+      amount.textContent = "+" + money(profit);
+    } else if (profit < 0) {
+      amount.className = "num down";
+      amount.textContent = "−" + money(-profit);
+    } else {
+      amount.textContent = money(0);
+    }
+    wrap.appendChild(amount);
+    return wrap;
+  }
+
 
   /**
    * 建一行明细。
@@ -164,10 +213,23 @@
    * 异常：无。
    * 副作用：无（纯构造）。
    */
+  /**
+   * 建一行明细。
+   *
+   * 功能：7 列与服务端一致；代码走 is-mono、名称带 title、金额列 is-num，
+   *       浮盈亏按正负着色（符号先说话，颜色只是辅助）。
+   * 参数：
+   *   row: 明细行。
+   * 返回：tr 元素。
+   * 异常：无。
+   * 副作用：无（纯构造）。
+   */
   function detailRow(row) {
     var tr = el("tr", "", null);
     tr.appendChild(el("td", "is-mono", row.code));
-    tr.appendChild(el("td", "", row.name));
+    var nameCell = el("td", "cell-name", String(row.name || "—"));
+    nameCell.setAttribute("title", String(row.name || "—"));
+    tr.appendChild(nameCell);
     tr.appendChild(el("td", "is-num", thousands(row.qty)));
     tr.appendChild(el("td", "is-num", money(costPx(row))));
     tr.appendChild(el("td", "is-num", money(row.last_cents)));
@@ -183,28 +245,47 @@
     return tr;
   }
 
+
+  var GRID_HEAD = ["代码", "名称", "股数", "成本价", "现价", "市值", "浮盈亏"];
+  var GRID_COLS = ["c-code", "c-name", "c-qty", "c-cost", "c-last", "c-mv", "c-pl"];
+
   /**
-   * 建明细表。
+   * 建 7 列明细表。
    *
-   * 功能：结构对齐服务端 .tablewrap + table.data（含 caption），空明细返回 null。
+   * 功能：结构对齐服务端 table.grid——colgroup 定宽防裁切、caption 视觉隐藏、
+   *       空仓只给一行 colspan=7 的灰字（不画表头）。
    * 参数：
    *   rows: 明细行数组。
-   * 返回：div.tablewrap 元素，或 null。
+   * 返回：table.grid 元素。
    * 异常：无。
    * 副作用：无（纯构造）。
    */
-  function detailTable(rows) {
+  function gridTable(rows) {
+    var table = el("table", "grid");
+    table.appendChild(el("caption", "sr-only", "该日持仓明细"));
+    var group = el("colgroup");
+    GRID_COLS.forEach(function (name) {
+      group.appendChild(el("col", name));
+    });
+    table.appendChild(group);
+
     if (!rows || !rows.length) {
-      return null;
+      var emptyBody = el("tbody");
+      var emptyRow = el("tr");
+      var emptyCell = el("td", "empty", "当前空仓");
+      emptyCell.setAttribute("colspan", "7");
+      emptyRow.appendChild(emptyCell);
+      emptyBody.appendChild(emptyRow);
+      table.appendChild(emptyBody);
+      return table;
     }
-    var wrap = el("div", "tablewrap");
-    var table = el("table", "data");
-    var caption = el("caption", "", "来源：该交易日资产与持仓报表 · 浮盈亏＝市值−成本总额");
-    table.appendChild(caption);
+
     var thead = el("thead");
     var headRow = el("tr");
-    HEAD.forEach(function (text, index) {
-      headRow.appendChild(el("th", NUMERIC_COLS.indexOf(index) >= 0 ? "is-num" : "", text));
+    GRID_HEAD.forEach(function (text, index) {
+      var th = el("th", index ? "is-num" : "", text);
+      th.setAttribute("scope", "col");
+      headRow.appendChild(th);
     });
     thead.appendChild(headRow);
     table.appendChild(thead);
@@ -213,15 +294,16 @@
       tbody.appendChild(detailRow(row));
     });
     table.appendChild(tbody);
-    wrap.appendChild(table);
-    return wrap;
+    return table;
   }
 
+
   /**
-   * 建一位交易员的「按交易日」块。
+   * 建一位交易员的卡片。
    *
-   * 功能：标题 + 来源徽标 + 三个指标 + 可选说明 + 明细/空态；
-   *       不可用账户三项显示破折号、明细写「该日数据不可用」，绝不显示 0。
+   * 功能：卡头（名称 + 来源徽标 + 只数与浮盈亏）+ 两段式 KPI + 明细/空态；
+   *       不可用账户三处破折号、明细写「该日数据不可用」并给原因，绝不显示 0。
+   *       结构必须与服务端 render._holdings_card 逐字一致。
    * 参数：
    *   account: 报表 accounts 里的一项。
    *   rows: 该账户明细数组。
@@ -235,54 +317,49 @@
     var article = el("article", "trader-block");
     article.setAttribute("data-account", String((account && account.account_id) || ""));
 
-    var head = el("div", "trader-block__head");
+    var head = el("header", "card__head");
     head.appendChild(el("h3", "trader-block__title", (account && account.trader) || ""));
+    var meta = el("span", "card__meta");
     var badge = BADGES[source];
     if (badge) {
-      head.appendChild(el("span", "badge badge--" + badge.kind, badge.text));
+      meta.appendChild(el("span", "badge badge--" + badge.kind, badge.text));
     }
+    if (usable) {
+      meta.appendChild(cardMeta(rows));
+    }
+    head.appendChild(meta);
     article.appendChild(head);
 
-    var metrics = el("div", "metrics metrics--trio");
-    metrics.appendChild(metric("资产总额", usable ? account.total_asset_cents : null, "现金 + 持仓市值"));
-    metrics.appendChild(metric("持仓总额", usable ? account.market_value_cents : null, "Σ 持仓市值（数量×当日收盘价）"));
-    metrics.appendChild(metric("现金", usable ? account.cash_cents : null, "账户表现金"));
-    article.appendChild(metrics);
-
-    var reason = String((account && account.reason) || "").trim();
-    if (reason) {
-      var warn = el("p", "trader-block__warn", reason);
-      warn.setAttribute("role", "status");
-      article.appendChild(warn);
-    }
+    article.appendChild(kpis(account || {}, usable));
 
     if (!usable) {
-      article.appendChild(el("p", "trader-block__empty", "该日数据不可用"));
-    } else {
-      var table = detailTable(rows);
-      if (table) {
-        article.appendChild(table);
-      } else {
-        article.appendChild(el("p", "trader-block__empty", "空仓"));
+      var reason = String((account && account.reason) || "").trim();
+      if (reason) {
+        var warn = el("p", "card__warn", reason);
+        warn.setAttribute("role", "status");
+        article.appendChild(warn);
       }
+      article.appendChild(el("p", "card__empty", "该日数据不可用"));
+      return article;
     }
+    article.appendChild(gridTable(rows));
     return article;
   }
 
+
   /**
-   * 把报表渲染成持仓区块。
+   * 把报表渲染成一组卡片节点。
    *
-   * 功能：按账户 id 升序一块一位交易员（与服务端出块顺序一致，切换日期时
-   *       块的先后不会跳动），明细按 account_id 分组；没有账户时给一行空态，
-   *       不画示例数据。
+   * 功能：按 account_id 升序出卡（与服务端顺序一致，切换日期时块不跳动）；
+   *       没有账户时给一个空态块，不画示例数据。返回片段由调用方挂到 .cards。
    * 参数：
    *   payload: /api/portfolio 的返回体。
-   * 返回：div.trader-blocks 元素。
+   * 返回：DocumentFragment。
    * 异常：无。
    * 副作用：无（纯构造）。
    */
-  function tradersBox(payload) {
-    var box = el("div", "trader-blocks");
+  function tradersNodes(payload) {
+    var nodes = document.createDocumentFragment();
     var accounts = ((payload && payload.accounts) || []).slice().sort(function (a, b) {
       return String(a && a.account_id) < String(b && b.account_id) ? -1 : 1;
     });
@@ -290,8 +367,8 @@
       var empty = el("div", "empty-state");
       empty.appendChild(el("div", "empty-state__title", "数据未接入 · 持仓为空"));
       empty.appendChild(el("p", "empty-state__body", "该交易日的资产与持仓报表没有账户行，按空态呈现。"));
-      box.appendChild(empty);
-      return box;
+      nodes.appendChild(empty);
+      return nodes;
     }
     var grouped = {};
     ((payload && payload.holdings) || []).forEach(function (row) {
@@ -303,10 +380,11 @@
     });
     accounts.forEach(function (account) {
       var key = String(account && account.account_id);
-      box.appendChild(traderBlock(account, grouped[key] || []));
+      nodes.appendChild(traderBlock(account, grouped[key] || []));
     });
-    return box;
+    return nodes;
   }
+
 
   /**
    * 局部替换 #holdingsBody 的内容。
@@ -319,12 +397,25 @@
    * 异常：无。
    * 副作用：改动页面节点。
    */
+  /**
+   * 局部替换 #holdingsBody 的内容。
+   *
+   * 功能：先清空再挂新节点（不用 innerHTML），切换后把焦点留在下拉上。
+   *       #holdingsBody 本身就是 .cards 网格，卡片直接挂进去，不再套一层容器。
+   * 参数：
+   *   host: #holdingsBody 元素。
+   *   payload: 报表返回体。
+   * 返回：无。
+   * 异常：无。
+   * 副作用：改动页面节点。
+   */
   function renderInto(host, payload) {
     while (host.firstChild) {
       host.removeChild(host.firstChild);
     }
-    host.appendChild(tradersBox(payload));
+    host.appendChild(tradersNodes(payload));
   }
+
 
   /**
    * 更新工具条状态位。
@@ -338,13 +429,26 @@
    * 异常：无。
    * 副作用：改动页面节点属性与文本。
    */
+  /**
+   * 更新顶栏状态位（视觉隐藏，只给读屏）。
+   *
+   * 功能：成功/失败都只写一行文字；失败时加 is-error 类以便配色。
+   * 参数：
+   *   status: #dateStatus 元素（可能为 null）。
+   *   text: 一行说明，空串表示清空。
+   *   isError: 是否为错误态。
+   * 返回：无。
+   * 异常：无。
+   * 副作用：改动页面节点属性与文本。
+   */
   function setStatus(status, text, isError) {
     if (!status) {
       return;
     }
     status.textContent = text || "";
-    status.className = isError ? "date-filter__status is-error" : "date-filter__status";
+    status.className = isError ? "date-status sr-only is-error" : "date-status sr-only";
   }
+
 
   /**
    * 取某交易日的资产与持仓并替换页面内容。
@@ -390,9 +494,10 @@
       .then(function (body) {
         renderInto(host, body);
         select.setAttribute("data-current", requested);
-        var note = document.querySelector('[aria-labelledby="holdings"] .section__note');
+        var head = document.getElementById("holdingsTitle");
+        var note = head ? head.parentElement.querySelector(".sec-head__note") : null;
         if (note) {
-          note.textContent = "所选交易日 " + (body.date || requested);
+          note.textContent = "收盘价取 " + (body.date || requested);
         }
         setStatus(status, "已显示 " + (body.date || requested) + " 的资产与持仓", false);
       })
