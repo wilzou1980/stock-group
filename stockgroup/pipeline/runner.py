@@ -47,12 +47,14 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ctypes
+import inspect
 import io
 import json
 import os
 import sqlite3
 import sys
 import time
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -62,7 +64,7 @@ from stockgroup.cli import commands, trader_run
 from stockgroup.cli.report_io import md5_of, product_names
 from stockgroup.cli.report_mail import deliver_mail
 from stockgroup.cli.schema import _display_path
-from stockgroup.data import check, db
+from stockgroup.data import check, db, fetch
 from stockgroup.data.port_impl import HubDataPort
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
 from stockgroup.pipeline.gates import (
@@ -127,6 +129,9 @@ TRADER_IDS: tuple[str, ...] = config.ACCOUNT_IDS
 
 # 采集阶段的并发，取 `fetch.WORKERS_DEFAULT` 同值（契约 D.5.3 允许 2~32）
 COLLECT_WORKERS: int = 16
+
+# 步骤内进度落盘的最小间隔（秒）：采集回调很密，故节流到至多每 2 秒一次（W300）
+PROGRESS_MIN_INTERVAL_SEC: float = 2.0
 
 # 报告阶段写出的四份产物键，供「报告」阶段拼 message
 REPORT_PRODUCT_KEYS: tuple[str, ...] = ("brief", "wechat", "mail_html", "detail_csv")
@@ -534,6 +539,101 @@ def _mark_failure(
     outcome.failed_exit_code = exit_code
 
 
+def _expected_collect_total() -> int | None:
+    """取本轮采集的应抓只数：全池个股 + ETF + 指数（W300）。
+
+    功能：
+        供采集阶段开始前把 `progress` 置成 `0/应抓只数`。`load_universe()` 读不到
+        源清单时返回 `None`，调用方就保持 `begin()` 时写下的 `0/1`——不编造总数，
+        因为 `cmd_collect` 自己会按同样顺序抛出 `DataMissingError` 并把阶段判失败。
+
+    参数：无。
+
+    返回：
+        应抓只数（正整数），或 `None` 表示 universe 源缺失、无法得知总数。
+
+    异常：无（源缺失被转成 `None`）。
+
+    副作用：只读 universe 源文件。
+    """
+    try:
+        universe = fetch.load_universe()
+    except DataMissingError:
+        return None
+    return len(universe) + len(fetch.ETF_CODES) + len(fetch.INDEX_CODES)
+
+
+def _make_collect_sink(progress: RunProgress) -> Callable[[int, int], None]:
+    """造采集阶段的进度回调：按 `PROGRESS_MIN_INTERVAL_SEC` 节流落盘（W300）。
+
+    功能：
+        抓全池时每完成一只就回调一次（约 4600 次），每次都写进度文件代价过大。
+        节流规则：第一次必写；最后一次（`done == total`）必写，保证结案前进度
+        做满；其余情况距上次落盘不足 `PROGRESS_MIN_INTERVAL_SEC` 秒就跳过。
+        不按时间估算任何百分比——只写回调送来的真实计数。
+
+    参数：
+        progress: 进度对象。
+
+    返回：
+        回调 `(done, total) -> None`。
+
+    异常：无（`set_progress` 的校验异常不吞，原样上抛）。
+
+    副作用：每次放行写一次进度文件。
+    """
+    last_written: list[float | None] = [None]
+
+    def _sink(done: int, total: int) -> None:
+        """节流后把一次真实计数写进进度文件。"""
+        now = time.monotonic()
+        is_last = total > 0 and done >= total
+        previous = last_written[0]
+        if previous is not None and not is_last and now - previous < PROGRESS_MIN_INTERVAL_SEC:
+            return
+        progress.set_progress(STAGE_COLLECT, done, total)
+        last_written[0] = now
+
+    return _sink
+
+
+@contextlib.contextmanager
+def _collect_progress_hook(sink: Callable[[int, int], None]) -> Iterator[None]:
+    """调用期间给 `fetch.collect_all` 注入进度回调，退出即还原（W300）。
+
+    功能：
+        流水线经 `commands.cmd_collect` 间接调 `fetch.collect_all(out_dir, workers=…)`，
+        而该处不在本单改动边界内。故在调用期间临时替换模块属性：仅当原函数签名
+        含 `on_progress` 形参时才注入回调，签名不含（旧替身）就原样转调，避免
+        测试里的 `fake_collect_all(out_dir, workers)` 被多传参数打断。`finally`
+        无条件还原，即使子命令抛异常也不把替身留在模块上。
+
+    参数：
+        sink: 进度回调 `(done, total) -> None`。
+
+    返回：上下文管理器，无返回值。
+
+    异常：无（被调函数自身的异常原样外抛）。
+
+    副作用：临时改写 `stockgroup.data.fetch.collect_all` 属性，退出时还原。
+    """
+    original = fetch.collect_all
+    try:
+        accepts_progress = "on_progress" in inspect.signature(original).parameters
+    except (TypeError, ValueError):
+        accepts_progress = False
+    if accepts_progress:
+        def _wrapped(*a: Any, **kw: Any) -> Any:
+            """带回调转调原 `collect_all`；调用方已显式给回调时尊重之。"""
+            kw.setdefault("on_progress", sink)
+            return original(*a, **kw)
+        fetch.collect_all = _wrapped  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        fetch.collect_all = original  # type: ignore[assignment]
+
+
 def _stage_collect(
     progress: RunProgress,
     outcome: _Outcome,
@@ -567,8 +667,13 @@ def _stage_collect(
         db=args.db,
         json_output=True,
     )
+    # W300：开始前把步骤内计数置成 0/应抓只数；取不到应抓只数则保持 begin 的 0/1
+    expected_total = _expected_collect_total()
+    if expected_total is not None:
+        progress.set_progress(STAGE_COLLECT, 0, expected_total)
     try:
-        code, _ = _invoke_stage(commands.cmd_collect, collect_args)
+        with _collect_progress_hook(_make_collect_sink(progress)):
+            code, _ = _invoke_stage(commands.cmd_collect, collect_args)
     except DataMissingError as err:
         _mark_failure(progress, outcome, STAGE_COLLECT, "data_missing", str(err), 3)
         return False
@@ -1295,7 +1400,9 @@ def _stage_traders(
             `equity_curve` 三行资金曲线快照（写入时补 created_at/updated_at；
             兜底日志分「按最近有效收盘价计值」与「按成本价计值」两类笔数上报）。
     """
-    progress.begin(STAGE_TRADERS, f"三位交易员决策（{' '.join(TRADER_IDS)}）")
+    progress.begin(
+        STAGE_TRADERS, f"三位交易员决策（{' '.join(TRADER_IDS)}）", total=len(TRADER_IDS)
+    )
     db_path = Path(args.db) if args.db else config.DB_PATH
     # 契约 §9.0.2：缺省 false 时凡与 commit 相关的分支一个都不进
     commit_enabled = bool(getattr(args, "commit", False))
@@ -1320,6 +1427,8 @@ def _stage_traders(
             outcome.commit = _commit_snapshot(totals)
         if not ok:
             return False
+        # W300：每完成一位交易员，步骤内计数 +1（真实子项数 3）
+        progress.set_progress(STAGE_TRADERS, TRADER_IDS.index(trader_id) + 1, len(TRADER_IDS))
     if commit_enabled:
         try:
             last_close_rows, cost_fallback_rows = _write_equity_snapshot(

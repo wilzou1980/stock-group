@@ -146,6 +146,8 @@ def blank_stage(name: str) -> dict[str, Any]:
         "finished_at": None,
         "elapsed_sec": None,
         "message": "未开始",
+        # 步骤内真实计数：未开始时 0/1，UI 不必判键是否存在（W300）
+        "progress": {"done": 0, "total": 1},
     }
 
 
@@ -239,32 +241,69 @@ class RunProgress:
         os.replace(staging, target)
         return target
 
-    def begin(self, stage_name: str, message: str) -> None:
+    def begin(self, stage_name: str, message: str, total: int = 1) -> None:
         """标记某阶段开始并立即落盘。
 
         功能：
             把该阶段置为 `RUNNING`、写 `started_at`、把 `current_stage` 指到它，
             其余字段不动。契约 §9.1 要求**每阶段开始时更新一次** `updated_at`，
-            UI 才敢用「30 分钟无更新」判疑似中断。
+            UI 才敢用「30 分钟无更新」判疑似中断。`progress` 计数从 `0/total`
+            起步（W300）：缺省 total=1，有真实子项的阶段（如交易员决策 3 位）
+            由调用方传入。
 
         参数：
             stage_name: 阶段名，必须是七个之一。
             message: 当前动作摘要，如 `抓全池日K 4606 只`。
+            total: 该阶段的应做子项总数，至少 1。
 
         返回：无。
 
         异常：
-            `ValueError`: 阶段名不在七个之内。
+            `ValueError`: 阶段名不在七个之内，或 total 越界。
 
         副作用：写一次进度文件。
         """
         stage = self._stage(stage_name)
+        if isinstance(total, bool) or not isinstance(total, int) or total < 1:
+            raise ValueError(f"begin() 的 total 必须是 >=1 的整数，收到 {total!r}")
         stage["status"] = STATUS_RUNNING
         stage["started_at"] = now_utc_text()
         stage["finished_at"] = None
         stage["elapsed_sec"] = None
         stage["message"] = message
+        # 阶段刚开始时真实计数为 0/total（W300：多给字段，既有字段语义不变）
+        stage["progress"] = {"done": 0, "total": total}
         self.state["current_stage"] = stage_name
+        self.flush()
+
+    def set_progress(self, stage_name: str, done: int, total: int) -> None:
+        """更新某阶段内的真实计数并立即落盘。
+
+        功能：
+            供阶段实现上报「已完成子项数 / 应做子项总数」（W300，需求单
+            §五 Q-2）。只改该阶段的 `progress` 字段，状态与时间戳等既有字段
+            一律不动；落盘仍走 `flush()` 的原子替换。
+
+        参数：
+            stage_name: 阶段名，必须是七个之一。
+            done: 已完成数量，0 到 total 之间。
+            total: 应做总数，至少 1。
+
+        返回：无。
+
+        异常：
+            `ValueError`: 阶段名未知，或计数越界、非整数。
+
+        副作用：写一次进度文件。
+        """
+        stage = self._stage(stage_name)
+        if isinstance(done, bool) or isinstance(total, bool):
+            raise TypeError("set_progress() 的 done/total 必须是整数，不能是 bool")
+        if not isinstance(done, int) or not isinstance(total, int):
+            raise TypeError(f"set_progress() 的 done/total 必须是整数，收到 {done!r}/{total!r}")
+        if total < 1 or done < 0 or done > total:
+            raise ValueError(f"set_progress() 计数越界：done={done}, total={total}")
+        stage["progress"] = {"done": done, "total": total}
         self.flush()
 
     def end(self, stage_name: str, status: str, message: str) -> None:
@@ -293,6 +332,8 @@ class RunProgress:
         stage["finished_at"] = now_utc_text()
         stage["elapsed_sec"] = self._elapsed(stage["started_at"])
         stage["message"] = message
+        # 结案即真实计数做满（W300）
+        stage["progress"] = {"done": stage["progress"]["total"], "total": stage["progress"]["total"]}
         self.state["current_stage"] = None
         self.flush()
 
@@ -321,6 +362,8 @@ class RunProgress:
         stage["finished_at"] = None
         stage["elapsed_sec"] = None
         stage["message"] = message
+        # 跳过也算结案，真实计数做满（W300）
+        stage["progress"] = {"done": stage["progress"]["total"], "total": stage["progress"]["total"]}
         self.state["current_stage"] = None
         self.flush()
 

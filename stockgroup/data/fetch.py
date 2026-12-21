@@ -392,6 +392,7 @@ def fetch_bars(
     codes: list[str],
     workers: int,
     prefix_of: Callable[[str], str] = tx_prefix,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> tuple[dict[str, list[dict[str, str]]], list[str]]:
     """并发抓一批证券的日K。
 
@@ -407,14 +408,17 @@ def fetch_bars(
         codes: 6 位代码列表。
         workers: 并发数，调用方已裁剪到 `WORKERS_MIN`~`WORKERS_MAX`。
         prefix_of: 代码 → 腾讯带前缀代码的函数，默认个股口径 `tx_prefix`。
+        on_progress: 可选进度回调 `(已完成只数, 应抓只数)`；每完成一只回调一次，
+            失败也只计入已完成（它也算走完了这一只）。缺省 `None` 时行为与
+            旧实现完全一致（W300）。
 
     返回：
         (成功的代码 → 日K 列表, 失败代码列表)。
 
-    异常：无（逐只异常被折算成失败）。
+    异常：无（逐只异常被折算成失败；回调自身的异常不吞，原样上抛）。
 
     副作用：
-        发起多个 HTTPS 请求。
+        发起多个 HTTPS 请求；提供回调时按其副作用执行。
     """
 
     def _one(code: str) -> tuple[str, list[dict[str, str]] | None]:
@@ -426,6 +430,8 @@ def fetch_bars(
 
     results: dict[str, list[dict[str, str]]] = {}
     failed: list[str] = []
+    total = len(codes)
+    done = 0
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(_one, code) for code in codes]
         for future in as_completed(futures):
@@ -434,6 +440,9 @@ def fetch_bars(
                 results[code] = bars
             else:
                 failed.append(code)
+            done += 1
+            if on_progress is not None:
+                on_progress(done, total)
     return results, sorted(failed)
 
 
@@ -506,7 +515,11 @@ def _write_group(
         last_days.append(bars[-1]["day"])
 
 
-def collect_all(out_dir: Path, workers: int = WORKERS_DEFAULT) -> CollectStat:
+def collect_all(
+    out_dir: Path,
+    workers: int = WORKERS_DEFAULT,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> CollectStat:
     """抓全池并落盘：日K + ETF + 指数 + 快照 + universe + meta。
 
     功能：
@@ -524,6 +537,9 @@ def collect_all(out_dir: Path, workers: int = WORKERS_DEFAULT) -> CollectStat:
     参数：
         out_dir: 落盘根目录，内部会建 `daily/`、`etf/`、`index/`。
         workers: 并发数，内部会裁剪到 2~32。
+        on_progress: 可选进度回调 `(已完成只数, 应抓只数)`；应抓只数 =
+            个股 + ETF + 指数三类之和，每完成一只回调一次、跨三类累计，
+            失败也只计入已完成（W300）。缺省 `None` 时行为与旧实现完全一致。
 
     返回：
         `CollectStat`，含只数、失败数、快照口径统计与首末交易日。
@@ -534,6 +550,7 @@ def collect_all(out_dir: Path, workers: int = WORKERS_DEFAULT) -> CollectStat:
 
     副作用：
         创建目录与文件；发起大量 HTTPS 请求；读取 Wind 凭据（只读）。
+        提供回调时按其副作用执行。
     """
     effective_workers = clamp_workers(workers)
     # 采集段计时起点：从建目录到写 meta，覆盖抓数+落盘，**不含灌库**。
@@ -552,15 +569,39 @@ def collect_all(out_dir: Path, workers: int = WORKERS_DEFAULT) -> CollectStat:
     first_days: list[str] = []
     last_days: list[str] = []
 
-    bars_map, failed = fetch_bars(codes, effective_workers)
+    # 三类合计的应抓只数：个股 + ETF + 指数（W300）
+    total_to_fetch = len(codes) + len(ETF_CODES) + len(INDEX_CODES)
+
+    def _relay(offset: int) -> Callable[[int, int], None] | None:
+        """把单组组内计数折算成全三类累计后转给调用方回调（W300）。
+
+        参数：
+            offset: 本组之前各组已完成只数之和。
+        返回：调用方回调为空时返回 None（保持旧行为）；否则返回转接回调。
+        """
+        if on_progress is None:
+            return None
+
+        def _relayed(done: int, group_total: int) -> None:
+            """单组完成一只时回调一次全三类累计计数。"""
+            if on_progress is not None:
+                on_progress(offset + done, total_to_fetch)
+
+        return _relayed
+
+    bars_map, failed = fetch_bars(codes, effective_workers, on_progress=_relay(0))
     stat.fail = len(failed)
     _write_group(out_dir, "daily", codes, bars_map, stat, first_days, last_days)
 
-    etf_bars, etf_failed = fetch_bars(list(ETF_CODES), effective_workers, etf_tx_prefix)
+    etf_bars, etf_failed = fetch_bars(
+        list(ETF_CODES), effective_workers, etf_tx_prefix, on_progress=_relay(len(codes))
+    )
     stat.fail += len(etf_failed)
     _write_group(out_dir, "etf", ETF_CODES, etf_bars, stat, first_days, last_days)
 
-    index_bars, index_failed = fetch_bars(list(INDEX_CODES), effective_workers, index_tx_prefix)
+    index_bars, index_failed = fetch_bars(
+        list(INDEX_CODES), effective_workers, index_tx_prefix, on_progress=_relay(len(codes) + len(ETF_CODES))
+    )
     stat.fail += len(index_failed)
     _write_group(out_dir, "index", INDEX_CODES, index_bars, stat, first_days, last_days)
 
