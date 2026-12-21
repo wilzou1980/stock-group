@@ -1,0 +1,294 @@
+/* 行为夹具：在无浏览器环境里加载 stockgroup/ui/static/run-panel.js，
+ * 用最小 DOM/fetch 桩驱动脚本的公开事件，把结果以 JSON 打到 stdout。
+ * 只供 tests/unit/test_ui_run_panel_js.py 使用，不写入任何真实 data/ 文件。
+ */
+"use strict";
+
+const fs = require("fs");
+const vm = require("vm");
+
+const src = fs.readFileSync(process.env.RUN_PANEL_JS, "utf8");
+const scenario = process.argv[2] || "A";
+
+// ---------- 最小 DOM 桩 ----------
+const nodes = new Map();
+let focusedId = null;
+let dialogClosedCount = 0;
+const timers = [];
+
+function makeNode(id) {
+  const node = {
+    id: id || "",
+    hidden: false,
+    textContent: "",
+    className: "",
+    disabled: false,
+    open: false,
+    style: {},
+    attrs: {},
+    children: [],
+    listeners: {},
+    setAttribute(name, value) { this.attrs[name] = String(value); },
+    getAttribute(name) { return this.attrs[name]; },
+    addEventListener(type, fn) {
+      (this.listeners[type] = this.listeners[type] || []).push(fn);
+    },
+    dispatch(type, ev) {
+      (this.listeners[type] || []).forEach((fn) => fn(ev || {}));
+    },
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) this.children.splice(idx, 1);
+      return child;
+    },
+    get firstChild() { return this.children[0] || null; },
+    focus() { focusedId = this.id; },
+    showModal() { this.open = true; },
+    close() { this.open = false; dialogClosedCount += 1; }
+  };
+  return node;
+}
+
+function byId(id) {
+  if (!nodes.has(id)) {
+    nodes.set(id, makeNode(id));
+  }
+  return nodes.get(id);
+}
+
+const documentStub = {
+  readyState: "complete",
+  hidden: false,
+  listeners: {},
+  getElementById: byId,
+  createElement: () => makeNode(""),
+  createTextNode: (text) => ({ textContent: String(text), nodeType: 3 }),
+  querySelectorAll: () => [],
+  addEventListener(type, fn) {
+    (this.listeners[type] = this.listeners[type] || []).push(fn);
+  }
+};
+
+// ---------- 路由桩 ----------
+const routes = {};
+const deferreds = [];
+let abortCount = 0;
+
+function makeResponse(body, status) {
+  return {
+    ok: status >= 200 && status < 300,
+    status: status || 200,
+    json: () => Promise.resolve(body)
+  };
+}
+
+function stubFetch(url, opts) {
+  const method = (opts && opts.method) || "GET";
+  const key = method + " " + url;
+  if (key === "POST /api/run/abort") {
+    abortCount += 1;
+  }
+  const handler = routes[key];
+  if (!handler) {
+    return Promise.reject(new Error("未配置路由 " + key));
+  }
+  if (handler.deferred) {
+    return new Promise((resolve) => {
+      deferreds.push((value) => resolve(makeResponse(value, 200)));
+    });
+  }
+  return Promise.resolve(makeResponse(handler.body, handler.status || 200));
+}
+
+// ---------- window 桩 ----------
+const windowStub = {
+  setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; },
+  clearTimeout() {},
+  setInterval() { return 1; },
+  clearInterval() {},
+  location: { reload() {} }
+};
+
+// 场景 B/C 需要在脚本启动那次 fetchStatus 之前就备好路由，
+// 因此先按场景预置初始 /api/run-status 响应（B1/B2/B3/C）。
+if (scenario === "B1" || scenario === "C") {
+  routes["GET /api/run-status"] = {
+    body: {
+      overall_status: "RUNNING",
+      as_of: "2026-12-21",
+      progress: {
+        stages: [
+          { name: "采集行情", status: "RUNNING", elapsed_sec: 12, progress: { done: 3, total: 10 } }
+        ]
+      }
+    }
+  };
+} else if (scenario === "B2") {
+  routes["GET /api/run-status"] = {
+    body: {
+      overall_status: "RUNNING",
+      as_of: "2026-12-21",
+      progress: { stages: [{ name: "选股", status: "RUNNING", elapsed_sec: 3 }] }
+    }
+  };
+} else if (scenario === "B3") {
+  routes["GET /api/run-status"] = {
+    body: { overall_status: "NOT_STARTED", as_of: "2026-12-21", progress: {} }
+  };
+}
+
+const sandbox = {
+  window: windowStub,
+  document: documentStub,
+  fetch: stubFetch,
+  console
+};
+vm.createContext(sandbox);
+vm.runInContext(src, sandbox);
+
+async function flush(turns) {
+  const n = turns || 6;
+  for (let i = 0; i < n; i += 1) {
+    await Promise.resolve();
+  }
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let i = 0; i < n; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+function snapshot() {
+  const out = {};
+  for (const [id, node] of nodes.entries()) {
+    out[id] = {
+      hidden: node.hidden,
+      text: node.textContent,
+      disabled: node.disabled,
+      attrs: node.attrs,
+      width: node.style.width || ""
+    };
+  }
+  return out;
+}
+
+function textOf(id) { return byId(id).textContent; }
+
+async function main() {
+  await flush();
+
+  if (scenario === "A") {
+    // 点了「更新数据」→ /api/run 未返回（pending/busy）→ Esc 必须弹确认
+    routes["POST /api/run"] = { deferred: true };
+    byId("run-launch").dispatch("click");
+    byId("runDialog").dispatch("cancel", { preventDefault() {} });
+    const confirmShownWhileBusy = byId("closeConfirm").hidden === false;
+    // 「继续运行」→ 确认条收起、弹窗不关
+    byId("confirmStay").dispatch("click");
+    const afterStay = { confirmHidden: byId("closeConfirm").hidden, dialogOpen: byId("runDialog").open };
+    // 再按 Esc → 确认 → 「终止并回滚」→ 请求尚未返回时记 pendingAbort
+    byId("runDialog").dispatch("cancel", { preventDefault() {} });
+    byId("confirmClose").dispatch("click");
+    const labelWhilePending = textOf("dlgStateLabel");
+    // 让 /api/run 返回「未启动」→ 如实提示无需回滚并自动关闭
+    deferreds.shift()({ ok: true, started: false });
+    await flush();
+    const noticeAfterNotStarted = {
+      title: textOf("runNoticeTitle"),
+      body: textOf("runNoticeBody"),
+      noticeHidden: byId("runNotice").hidden,
+      dialogOpen: byId("runDialog").open,
+      closedCount: dialogClosedCount
+    };
+    const lastTimer = timers[timers.length - 1];
+    if (lastTimer) { lastTimer.fn(); }
+    const afterNoticeTimer = { dialogOpen: byId("runDialog").open, closedCount: dialogClosedCount };
+    process.stdout.write(JSON.stringify({
+      confirmShownWhileBusy,
+      afterStay,
+      labelWhilePending,
+      noticeAfterNotStarted,
+      afterNoticeTimer,
+      focusedId,
+      stateLabel: textOf("dlgStateLabel")
+    }));
+    return;
+  }
+
+  if (scenario === "B1" || scenario === "B2" || scenario === "B3") {
+    // 初始 fetchStatus 已在启动时跑完（路由预置在脚本加载之前）
+    const result = {
+      name: textOf("stepProgressName"),
+      pct: textOf("stepProgressPct"),
+      count: textOf("stepProgressCount"),
+      barAttrs: byId("stepProgressBar").attrs,
+      fillWidth: byId("stepProgressFill").style.width,
+      stepHidden: byId("stepProgressWrap").hidden,
+      overallPct: textOf("progressPct"),
+      overallText: textOf("progressText"),
+      stateLabel: textOf("dlgStateLabel")
+    };
+    process.stdout.write(JSON.stringify(result));
+    return;
+  }
+
+  if (scenario === "C") {
+    // 运行中（初始路由已预置为 RUNNING）→ 终止回 409 → 提示无需回滚并收弹窗
+    routes["POST /api/run/abort"] = {
+      status: 409,
+      body: { ok: false, aborted: false, rolled_back: false, error: "没有启动中的复盘" }
+    };
+    const runningLabel = textOf("dlgStateLabel");
+    byId("abortBtn").dispatch("click");
+    await flush();
+    const after409 = {
+      noticeTitle: textOf("runNoticeTitle"),
+      noticeBody: textOf("runNoticeBody"),
+      noticeHidden: byId("runNotice").hidden,
+      stateLabel: textOf("dlgStateLabel"),
+      errorHidden: byId("runError").hidden,
+      closedCount: dialogClosedCount
+    };
+    // 自动关闭定时器触发
+    const lastTimer = timers[timers.length - 1];
+    if (lastTimer) { lastTimer.fn(); }
+    const afterTimer = { dialogOpen: byId("runDialog").open, closedCount: dialogClosedCount };
+    process.stdout.write(JSON.stringify({ runningLabel, after409, afterTimer }));
+    return;
+  }
+
+  if (scenario === "D") {
+    // 启动请求未返回时确认终止 → /api/run 回 started=true → 立刻 abort 并回滚
+    routes["POST /api/run"] = { deferred: true };
+    routes["POST /api/run/abort"] = {
+      body: { ok: true, rolled_back: true, aborted: true }
+    };
+    routes["GET /api/run-status"] = {
+      body: {
+        overall_status: "RUNNING",
+        as_of: "2026-12-21",
+        progress: { stages: [{ name: "采集行情", status: "RUNNING" }] }
+      }
+    };
+    byId("run-launch").dispatch("click");
+    byId("runDialog").dispatch("cancel", { preventDefault() {} });
+    byId("confirmClose").dispatch("click");
+    deferreds.shift()({ ok: true, started: true });
+    await flush();
+    process.stdout.write(JSON.stringify({
+      noticeTitle: textOf("runNoticeTitle"),
+      noticeBody: textOf("runNoticeBody"),
+      stateLabel: textOf("dlgStateLabel"),
+      noticeHidden: byId("runNotice").hidden,
+      abortCalled: abortCount > 0
+    }));
+    return;
+  }
+
+  throw new Error("未知场景 " + scenario);
+}
+
+main().catch((err) => {
+  process.stderr.write(String(err && err.stack ? err.stack : err));
+  process.exit(1);
+});

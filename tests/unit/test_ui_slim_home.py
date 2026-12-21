@@ -282,18 +282,23 @@ def test_home_body_has_no_process_words(running_server: tuple[str, int]) -> None
     assert hit == {}, f"首页正文仍残留被删块的词：{hit}"
 
 
-def test_home_keeps_only_holdings_and_curve(running_server: tuple[str, int]) -> None:
-    """删块不许删过头：持仓情况与资金曲线两个板块仍在，旧标题一个都不许回来。"""
+def test_home_keeps_only_holdings(running_server: tuple[str, int]) -> None:
+    """W301 改判（需求单 2026-12-21 §一.2 / A-02）：
+    首页去掉「资金曲线」整块后只保留「持仓情况」——旧标题一个都不许回来，
+    资金曲线的标题、锚点、SVG 也不许出现；三块持仓与明细表仍在，不是把整页删空。
+    """
     _host, port = running_server
     body = _main_body(_home_html(port))
 
     assert "持仓情况" in body, "首页缺「持仓情况」板块"
-    assert "资金曲线" in body, "首页缺「资金曲线」板块"
+    assert "资金曲线" not in body, "首页不应再有「资金曲线」板块"
+    assert "curveTitle" not in body, "首页不应再有资金曲线的锚点"
+    assert 'class="curve-svg"' not in body, "首页不应再有资金曲线 SVG"
     for gone in ("最新行情层交付", "近 5 个交易日净值"):
         assert gone not in body, f"首页仍保留旧板块「{gone}」"
-    # 持仓三块与曲线表格都还在，不是把整页删空
+    # 持仓三块与明细表都还在，不是把整页删空
     assert body.count('data-account="') == 3, "持仓应按三位交易员分三块"
-    assert body.count("<table") >= 1, "删块后仍应至少保留持仓或净值其中一张表"
+    assert body.count("<table") >= 1, "删块后仍应至少保留持仓明细表"
 
 
 def test_data_day_chip_lives_in_topbar_not_body(

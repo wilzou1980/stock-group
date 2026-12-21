@@ -13,12 +13,15 @@
  *                    MALFORMED / ABORTED
  *   progress.progress = run_progress.json 原文（含 stages[]、exit_code、
  *                    finished_at、error），本脚本只读不写。
+ *   stages[].progress = {done, total} 是后端上报的步骤内真实计数（W300）；
+ *                    旧进度文件没有这个字段时按 0 / 1 如实显示，不估算。
  */
 (function () {
   "use strict";
 
   var POLL_MS = 1500;
   var CLOSE_AFTER_DONE_MS = 2400;
+  var CLOSE_AFTER_NOTICE_MS = 1600;
   var TOTAL = 8;
 
   // 八个阶段：index 0 是界面侧的快照步骤（流水线没有这个阶段），
@@ -74,7 +77,10 @@
     busy: false,
     watched: false,
     lastIndex: -1,
-    doneTimer: null
+    doneTimer: null,
+    pending: false,
+    pendingAbort: false,
+    aborting: false
   };
 
   function byId(id) {
@@ -207,6 +213,77 @@
     show(byId("progressWrap"), true);
   }
 
+  // 当前步骤：优先取进度文件里 status=RUNNING 的阶段；没有 RUNNING 阶段时
+  // 取最后一个阶段；进度文件为空时回到界面侧第 0 步（准备快照）
+  function currentStep(prog) {
+    var rawStages = (prog && prog.stages) || [];
+    var i;
+    for (i = 0; i < rawStages.length; i += 1) {
+      if (rawStages[i] && rawStages[i].status === "RUNNING") {
+        return { index: indexOfPipeline(rawStages[i].name), stage: rawStages[i] };
+      }
+    }
+    if (rawStages.length > 0) {
+      var last = rawStages[rawStages.length - 1];
+      return { index: indexOfPipeline(last && last.name), stage: last };
+    }
+    return { index: 0, stage: null };
+  }
+
+  // 读步骤内计数：缺 progress 字段（旧进度文件）按 0 / 1，不按时间估算
+  function readStepCount(stage) {
+    var count = stage && stage.progress;
+    var done = 0;
+    var total = 1;
+    if (
+      count &&
+      typeof count.done === "number" &&
+      typeof count.total === "number"
+    ) {
+      done = count.done;
+      total = count.total;
+    }
+    if (!(total > 0)) {
+      total = 1;
+      done = 0;
+    }
+    if (done < 0) {
+      done = 0;
+    }
+    if (done > total) {
+      done = total;
+    }
+    return { done: done, total: total };
+  }
+
+  // 第二部分「当前步骤进度」：步骤名 + 步骤内百分比 + 已完成 x / 总数
+  function renderStepProgress(prog) {
+    var current = currentStep(prog);
+    var label =
+      current.index >= 0 && STAGES[current.index]
+        ? STAGES[current.index].label
+        : STAGES[0].label;
+    var count = readStepCount(current.stage);
+    var pct = Math.round((count.done / count.total) * 100);
+    text("stepProgressName", label);
+    text("stepProgressPct", pct + "%");
+    text("stepProgressCount", "已完成 " + count.done + " / " + count.total);
+    var bar = byId("stepProgressBar");
+    var fill = byId("stepProgressFill");
+    if (bar) {
+      bar.setAttribute("aria-valuenow", String(count.done));
+      bar.setAttribute("aria-valuemax", String(count.total));
+      bar.setAttribute(
+        "aria-valuetext",
+        "已完成 " + count.done + " / " + count.total
+      );
+    }
+    if (fill) {
+      fill.style.width = pct + "%";
+    }
+    show(byId("stepProgressWrap"), true);
+  }
+
   function renderSteps(view) {
     var host = byId("stepList");
     if (!host) {
@@ -272,8 +349,24 @@
     show(byId("runError"), false);
     show(byId("runNotice"), false);
     show(byId("progressWrap"), false);
+    show(byId("stepProgressWrap"), false);
     text("dlgStateLabel", "检查中…");
     renderSteps(null);
+  }
+
+  // 点弹窗里的「开始更新」后、/api/run 尚未返回时的过渡态：
+  // 明确告诉用户「正在启动」，两根进度条先收起，不显示 0% 冒充没在跑
+  function renderLoading() {
+    show(byId("launchInDlg"), true);
+    show(byId("runChecking"), true);
+    show(byId("runLoading"), true);
+    show(byId("runDone"), false);
+    show(byId("runError"), false);
+    show(byId("runNotice"), false);
+    show(byId("progressWrap"), false);
+    show(byId("stepProgressWrap"), false);
+    text("dlgStateLabel", "正在启动…");
+    announce("正在启动更新");
   }
 
   // 后端回 completed=true：今天的数据已经更新过，不重跑（W137b）
@@ -287,6 +380,7 @@
     show(byId("runChecking"), false);
     show(byId("runLoading"), false);
     show(byId("progressWrap"), false);
+    show(byId("stepProgressWrap"), false);
     show(byId("runNotice"), false);
     show(byId("runError"), false);
     var steps = byId("stepList");
@@ -402,6 +496,7 @@
     var view = computeView(prog);
     show(byId("runDone"), false);
     renderProgress(view.reached);
+    renderStepProgress(prog);
     renderSteps(view);
 
     var currentIndex = view.reached > 0 ? view.reached - 1 : -1;
@@ -454,6 +549,7 @@
         setBusy(false);
         if (overall === "NOT_STARTED") {
           renderProgress(0);
+          renderStepProgress(null);
           renderSteps(null);
           show(byId("runLoading"), false);
           text("dlgStateLabel", "未运行");
@@ -491,9 +587,11 @@
   }
 
   function launch() {
-    if (state.busy || state.running) {
+    if (state.busy || state.running || state.pending) {
       return;
     }
+    state.pending = true;
+    state.pendingAbort = false;
     setBusy(true);
     renderLoading();
     announce("正在启动复盘");
@@ -508,6 +606,25 @@
       })
       .then(function (result) {
         var body = result.body || {};
+        var wantAbort = state.pendingAbort;
+        state.pending = false;
+        state.pendingAbort = false;
+        if (wantAbort) {
+          // 启动请求还没返回时用户就点了关闭并确认终止：
+          // 已经起子进程（202 / started=true）→ 立刻走终止并回滚；
+          // 没起来或已完成 → 如实提示「无需回滚」，不谎报已回滚。
+          if (body.ok && body.started === true) {
+            state.running = true;
+            state.watched = true;
+            setBusy(false);
+            startPolling();
+            abortRun();
+            return;
+          }
+          setBusy(false);
+          renderNoRunToRollback();
+          return;
+        }
         if (!body.ok) {
           setBusy(false);
           text("runErrorTitle", "这次没能启动");
@@ -544,16 +661,18 @@
         fetchStatus();
       })
       .catch(function () {
+        state.pending = false;
+        state.pendingAbort = false;
         setBusy(false);
         renderUnreachable();
       });
   }
 
   function abortRun() {
-    if (!state.running || state.busy) {
+    if (!state.running || state.aborting) {
       return;
     }
-    state.busy = true;
+    state.aborting = true;
     text("dlgStateLabel", "正在终止…");
     announce("正在终止并回滚");
     fetch("/api/run/abort", {
@@ -561,15 +680,31 @@
       headers: { Accept: "application/json" }
     })
       .then(function (res) {
-        return res.json();
+        return res.json().then(function (body) {
+          return { status: res.status, body: body };
+        });
       })
-      .then(function (body) {
-        state.busy = false;
-        state.running = false;
-        stopPolling();
+      .then(function (result) {
+        var body = result.body || {};
+        state.aborting = false;
         if (body && body.ok) {
+          state.running = false;
+          stopPolling();
           renderAborted();
           scheduleReload();
+          return;
+        }
+        // 服务端回 409「没有启动中的复盘」：子进程没起或已自行结束，也如实说
+        // 明没有可回滚的东西，并把弹窗收掉，不留在原地假装还在跑。
+        if (
+          body &&
+          body.aborted === false &&
+          body.rolled_back === false &&
+          body.ok !== true
+        ) {
+          state.running = false;
+          stopPolling();
+          renderNoRunToRollback();
           return;
         }
         text("runErrorTitle", "没能终止");
@@ -578,7 +713,7 @@
         text("dlgStateLabel", "进行中");
       })
       .catch(function () {
-        state.busy = false;
+        state.aborting = false;
         renderUnreachable();
       });
   }
@@ -587,9 +722,26 @@
     return byId("closeConfirm");
   }
 
+  // 「没有可回滚的更新」：先如实提示一句话，再自动关闭弹窗，不静默
+  function renderNoRunToRollback() {
+    var line = "还没有开始更新，无需回滚";
+    text("runNoticeTitle", line);
+    text("runNoticeBody", "当前没有在运行的更新，弹窗马上关闭。");
+    show(byId("runNotice"), true);
+    show(byId("runError"), false);
+    show(byId("runLoading"), false);
+    show(byId("progressWrap"), false);
+    show(byId("stepProgressWrap"), false);
+    text("dlgStateLabel", "未运行");
+    announce(line);
+    window.setTimeout(closeDialogNow, CLOSE_AFTER_NOTICE_MS);
+  }
+
   // 运行中关闭 = 询问是否终止（需求 §一④）：默认「继续运行」，破坏性那个靠右
+  // W301：启动请求尚未返回（state.pending / state.busy）同样弹确认，
+  // 不再允许「点了更新、请求还在检查」这段被静默关掉。
   function requestClose() {
-    if (state.running) {
+    if (state.running || state.busy || state.pending) {
       show(confirmNode(), true);
       var stay = byId("confirmStay");
       if (stay) {
@@ -651,6 +803,13 @@
     if (leave) {
       leave.addEventListener("click", function () {
         show(confirmNode(), false);
+        // 启动请求还没返回：先记下「用户要终止」，等 /api/run 回包后再按结果处理
+        if (state.pending) {
+          state.pendingAbort = true;
+          text("dlgStateLabel", "正在终止…");
+          announce("正在终止并回滚");
+          return;
+        }
         abortRun();
       });
     }

@@ -184,47 +184,75 @@ def _sec_head(title: str, note: str, anchor: str) -> str:
     )
 
 
-def _topbar(current: str, tools: str) -> str:
-    """渲染单行顶栏：品牌 + 三条导航 + 右侧工具区。
+def _topbar(title: str, tools: str) -> str:
+    """渲染顶栏：右侧工具区（导航已改回左侧竖栏 `_rail`）。
 
-    功能：设计规范 §三/§四 要求顶栏只有一行（68px）：品牌、导航、交易日筛选与
-          数据日短标签同排，左侧竖栏与页首大标题一并去掉。
-          导航链接沿用 `.rail__link` 类名——app.css 是设计资产不可改，
-          横排外观统一在 page-fixes.css 的 `.topbar` 段覆写。
+    功能：需求单 2026-12-21 §一.1 要求导航从顶栏横排改回页面左侧竖栏，
+          顶栏只保留页面标题与工具区（首页是交易日筛选 + 数据日短标签，
+          其它页是原状态徽标）。
     参数：
-        current: 当前路由（决定 aria-current="page" 落在哪条）。
+        title: 页面标题（与 `<title>` 同一份，显示在顶栏左侧）。
         tools: 右侧工具区 HTML（首页是日期筛选 + 数据日标签，其它页是状态徽标）。
     返回：
         `header.topbar` 的 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
-    links = []
-    for _idx, href, label in NAV_ITEMS:
-        aria = ' aria-current="page"' if href == current else ""
-        links.append(f'<a class="rail__link" href="{esc(href)}"{aria}>{esc(label)}</a>')
     return (
         '<header class="topbar">'
-        '<a class="topbar__brand" href="/">投资组</a>'
-        '<nav class="topbar__nav" aria-label="主导航">'
-        + "".join(links)
-        + "</nav>"
+        f'<span class="topbar__title">{esc(title)}</span>'
         f'<div class="topbar__tools">{tools}</div>'
         "</header>"
+    )
+
+
+def _rail(current: str) -> str:
+    """渲染左侧竖栏导航（三页共用）。
+
+    功能：需求单 2026-12-21 §一.1 / 验收 A-01 要求菜单改回左侧列表：
+          品牌「stockgroup」、副标题「A 股每日复盘」、三条导航链接
+          （首页 / 交易情况 / 异常与待办）、当前页 `aria-current="page"`、
+          底部脚注「本机看板 · 默认只读 / 127.0.0.1」。外观直接复用
+          app.css 的 `.rail*` 规则，不在补丁里重写。
+    参数：
+        current: 当前路由，决定 `aria-current="page"` 落在哪条链接上。
+    返回：
+        `<nav class="rail" aria-label="主导航">` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    links = []
+    for idx, href, label in NAV_ITEMS:
+        aria = ' aria-current="page"' if href == current else ""
+        links.append(
+            f'<a class="rail__link" href="{esc(href)}"{aria}>'
+            f'<span class="rail__idx">{esc(idx)}</span>{esc(label)}</a>'
+        )
+    return (
+        '<nav class="rail" aria-label="主导航">'
+        '<div class="rail__brand">'
+        '<span class="rail__mark">stockgroup</span>'
+        '<span class="rail__sub">A 股每日复盘</span>'
+        "</div>"
+        f'<div class="rail__nav">{"".join(links)}</div>'
+        '<div class="rail__foot">本机看板 · 默认只读<br>127.0.0.1</div>'
+        "</nav>"
     )
 
 
 def _run_dialog(as_of: str = "") -> str:
     """渲染「更新数据」弹窗的静态骨架（无数据、无内联脚本）。
 
-    功能：需求 §一③ 的四项要求落在这份骨架上——
-          ① 八个阶段以人话描述列出（文案见 /static/run-panel.js 的 STEPS）；
-          ② 顶部一条总进度条（第 x / 7 阶段 + 百分比）；
-          ③ 失败只显示一句人话原因，不暴露堆栈与文件名；
-          ④ 运行中关闭要二次确认，并另有「终止并回滚」按钮。
+    功能：需求单 2026-12-21 §一.3 的两段进度落在这份骨架上——
+          ① 第一部分「总体进度」：第 x / 8 阶段 + 总体进度条（百分比）；
+          ② 第二部分「当前步骤进度」：当前步骤名 + 步骤内进度条 +
+             「已完成 x / 总数」文字；
+          ③ 八个阶段以人话描述列出（文案见 /static/run-panel.js 的 STAGES）；
+          ④ 失败只显示一句人话原因，不暴露堆栈与文件名；
+          ⑤ 运行中或启动中关闭要二次确认，并另有「终止并回滚」按钮。
           W137b 追加两个一次性状态：点按钮后先出「正在检查…」（#runChecking），
-          服务端回 completed=true 时切「已完成 … 的数据更新」（#runDone），
-          后者只留一个关闭按钮，不渲染阶段列表与后端 reason 原文。
+         服务端回 completed=true 时切「已完成 … 的数据更新」（#runDone），
+         后者只留一个关闭按钮，不渲染阶段列表与后端 reason 原文。
           进度与状态全部由 /static/run-panel.js 从 /api/run-status 填，
           这里只写结构与中性文案，不含任何示例数字。
     参数：
@@ -250,8 +278,8 @@ def _run_dialog(as_of: str = "") -> str:
         "  </div>\n"
         '  <div class="modal__body">\n'
         '    <p class="modal__dek" id="runDlgDesc">点按钮后先检查今天的数据有没有'
-        "更新过：没更新就开始跑，已经更新过就直接告诉你结果。运行中可以关掉弹窗"
-        "让它在后台继续，也可以选择终止本次运行，回到点击之前的状态。</p>\n"
+        "更新过：没更新就开始跑，已经更新过就直接告诉你结果。更新进行中关闭弹窗"
+        "需要确认：继续运行则更新不中断，终止并回滚则回到点击之前的状态。</p>\n"
         f"{as_of_line}"
         '    <div class="run-loading" id="runChecking" role="status" hidden>\n'
         '      <span class="run-loading__spin" aria-hidden="true"></span>\n'
@@ -266,12 +294,26 @@ def _run_dialog(as_of: str = "") -> str:
         "    </div>\n"
         '    <div class="progress" id="progressWrap" hidden>\n'
         '      <div class="progress__meta">\n'
+        '        <span>总体进度</span>\n'
         '        <span id="progressText">第 0 / 8 阶段</span>\n'
         '        <span class="num" id="progressPct">0%</span>\n'
         "      </div>\n"
         '      <div class="progress__track" role="progressbar" id="progressBar" '
         'aria-label="复盘总进度" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0">\n'
         '        <span class="progress__bar" id="progressFill"></span>\n'
+        "      </div>\n"
+        "    </div>\n"
+        '    <div class="progress progress--step" id="stepProgressWrap" hidden>\n'
+        '      <div class="progress__meta">\n'
+        '        <span>当前步骤进度 · <span id="stepProgressName">—</span></span>\n'
+        '        <span class="num" id="stepProgressPct">0%</span>\n'
+        "      </div>\n"
+        '      <div class="progress__track" role="progressbar" id="stepProgressBar" '
+        'aria-label="当前步骤进度" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0">\n'
+        '        <span class="progress__bar" id="stepProgressFill"></span>\n'
+        "      </div>\n"
+        '      <div class="progress__meta progress__meta--count">\n'
+        '        <span id="stepProgressCount">已完成 0 / 1</span>\n'
         "      </div>\n"
         "    </div>\n"
         '    <div id="runLoading" class="run-loading" role="status" hidden>\n'
@@ -316,10 +358,10 @@ def _shell(
     body: str,
     as_of: str = "",
 ) -> str:
-    """套上整页骨架（跳过链接 + 单行顶栏 + 正文 + 数据更新弹窗）。
+    """套上整页骨架（跳过链接 + 左侧竖栏 + 顶栏 + 正文 + 数据更新弹窗）。
 
-    功能：三页共用的外层结构：一行顶栏（品牌/导航/工具区）+ 居中正文；
-          设计规范 §三 取消了左侧竖栏与页首大标题，正文最宽 1280 居中。
+    功能：三页共用的外层结构：左侧竖栏（`_rail`）+ 主区（顶栏工具区 +
+          正文）。需求单 2026-12-21 §一.1 把导航从顶栏横排改回左侧竖栏。
           弹窗骨架三页都带，供右下角按钮与后续扩展复用。
     参数：
         route: 当前路由，供导航高亮。
@@ -344,10 +386,14 @@ def _shell(
         '<script src="/static/portfolio-date.js" defer></script>\n'
         "</head>\n<body>\n"
         '<a class="skip-link" href="#main">跳到主要内容</a>\n'
-        f"{_topbar(route, topbar_meta)}\n"
+        '<div class="app">\n'
+        f"{_rail(route)}\n"
+        '<div class="main">\n'
+        f"{_topbar(title, topbar_meta)}\n"
         '<main class="page" id="main">\n'
         f"{body}\n"
         "</main>\n"
+        "</div>\n</div>\n"
         f"{_run_dialog(as_of)}"
         "</body>\n</html>\n"
     )
@@ -911,11 +957,13 @@ def _date_filter(
 
 
 def _page_index(snap: dict[str, Any]) -> str:
-    """渲染首页：持仓情况 / 资金曲线两块 + 右下角「更新数据」。
+    """渲染首页：持仓情况一块 + 右下角「更新数据」。
 
-    功能：按设计规范 §四 的骨架：视觉上没有大标题（h1 只给读屏），
-          两个区块标题不带编号、不带 kicker、不带「来源：」长句；
-          顶栏一行内放品牌、导航、交易日下拉与数据日短标签。
+    功能：需求单 2026-12-21 §一.2 要求首页去掉「资金曲线」整块（标题、
+          图表、数据表全部不出现），只保留持仓情况；三张交易员卡由
+          `.cards` 单列样式从上到下排列（样式在 page-fixes.css）。
+          视觉上没有大标题（h1 只给读屏），区块标题不带编号、不带 kicker；
+          顶栏与左侧竖栏由 `_shell` 统一提供。
           每个数字仍可追溯到 SQLite 或磁盘产物，读不到即空态。
     参数：
         snap: collect_snapshot()+_attach_ui_data() 的快照字典。
@@ -938,10 +986,6 @@ def _page_index(snap: dict[str, Any]) -> str:
         + '<div class="cards" id="holdingsBody" aria-busy="false">'
         + _holdings_section(snap)
         + "</div></section>"
-        '<section class="section" aria-labelledby="curveTitle">'
-        + _sec_head("资金曲线", _curve_note(ui), "curveTitle")
-        + _curve_card(ui)
-        + "</section>"
         + _launch_dock()
         # 浮动按钮是 position:fixed，末尾留一行等高占位，避免压住最后一块内容
         + '<div class="launch-dock__spacer" aria-hidden="true"></div>'
@@ -1364,7 +1408,7 @@ def _plans_conclusion(ui: dict[str, Any]) -> str:
             "</tr>"
         )
     return _data_table(
-        f"来源：trader_&lt;id&gt;_&lt;日期&gt;.json · 三账户合计 · 数据日 {esc(_plans_as_of(ui))}",
+        f"来源：trader_<id>_<日期>.json · 三账户合计 · 数据日 {_plans_as_of(ui)}",
         ("交易员", "总资产", "当日盈亏", "当日%", "累计盈亏", "现金", "持仓市值", "候选数"),
         rows,
         numeric_cols=(1, 2, 3, 4, 5, 6, 7),

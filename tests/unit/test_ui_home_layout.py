@@ -187,31 +187,51 @@ def _block(html: str, account_id: str) -> str:
     return match.group(1)
 
 
-def test_home_has_single_row_topbar(page_html: str) -> None:
-    """§3/§4：顶栏只有一行（品牌 + 导航 + 交易日 + 数据日），没有左侧竖栏。"""
+def test_home_has_rail_and_no_topbar_nav(page_html: str) -> None:
+    """W301 改判（需求单 2026-12-21 §一.1 / A-01）：
+    导航从顶栏横排改回左侧竖栏——`.app > .rail + .main` 恢复，
+    顶栏只留标题与工具区，不再有 `topbar__nav` 横排导航与品牌链接。
+    """
     assert page_html.count('<header class="topbar">') == 1, "顶栏应恰好 1 个"
+    assert 'class="app"' in page_html, "整页骨架应恢复 .app 两栏（竖栏 + 主区）"
+    assert 'class="rail"' in page_html, "应恢复左侧竖栏 nav.rail"
     assert page_html.count('class="rail__link"') == 3, "导航应恰好 3 条"
-    assert 'class="topbar__brand"' in page_html, "顶栏缺品牌"
+    assert page_html.count('aria-current="page"') == 1, "当前页标记应恰好 1 处"
+    assert 'class="rail__brand"' in page_html, "竖栏缺品牌"
+    assert 'class="rail__foot"' in page_html, "竖栏缺底部脚注"
+    assert 'class="topbar__nav"' not in page_html, "顶栏不得再放横排导航"
+    assert 'class="topbar__brand"' not in page_html, "顶栏不再有品牌链接（品牌在竖栏）"
+    assert 'class="topbar__title"' in page_html, "顶栏应保留页面标题"
     assert 'id="dateFilter"' in page_html, "顶栏缺交易日下拉"
     assert 'id="dataChip"' in page_html, "顶栏缺数据日短标签"
-    for gone in ('class="rail"', 'class="pagehead"', 'class="app"'):
-        assert gone not in page_html, f"顶栏改版后不应再有 {gone}"
+    assert 'class="pagehead"' not in page_html, "页首大标题仍不出现"
 
 
 def test_sections_have_no_numbers_or_kickers(page_html: str) -> None:
-    """§八：只有两个区块标题，不带 01/02 编号、不带 kicker、不带长句来源说明。"""
-    assert page_html.count('class="sec-head"') == 2, "应恰好两个区块标题行"
+    """W301 改判（需求单 2026-12-21 §一.2 / A-02）：
+    首页去掉「资金曲线」整块后只剩一个区块标题「持仓情况」；
+    标题仍不带 01/02 编号、不带 kicker、不带长句来源说明。
+    """
+    assert page_html.count('class="sec-head"') == 1, "应恰好一个区块标题行"
     assert "section__num" not in page_html, "区块标题不得带编号"
-    assert page_html.count('class="sec-head__title"') == 2, "区块标题应恰好两个"
-    assert "持仓情况" in page_html and "资金曲线" in page_html
+    assert page_html.count('class="sec-head__title"') == 1, "区块标题应恰好一个"
+    assert "持仓情况" in page_html
+    assert "资金曲线" not in page_html, "首页不得再出现「资金曲线」字样的整块"
+    assert "curveTitle" not in page_html, "资金曲线的锚点 id 不应出现"
     assert "kicker" not in page_html, "区块标题不得带回目词"
 
 
 def test_holdings_render_three_cards(page_html: str, css_text: str) -> None:
-    """§八：三张卡等宽同行，gap 16，描边圆角不用阴影。"""
+    """W301 改判（需求单 2026-12-21 §一.2 / A-02）：三张卡由三列并排改为
+    单列竖排（`.cards` 改单列），每张占满内容宽，仍无阴影。"""
     assert page_html.count('<article class="trader-block"') == 3, "应渲染三张卡"
     assert page_html.count('class="cards"') == 1, "三张卡外层应是一个 .cards 网格"
-    assert "grid-template-columns: repeat(3, minmax(0, 1fr))" in css_text
+    cards = re.search(r"\.cards \{[^}]*\}", css_text, re.DOTALL)
+    assert cards is not None, "缺少 .cards 规则"
+    assert "grid-template-columns: minmax(0, 1fr)" in cards.group(0) or (
+        "grid-template-columns: 1fr" in cards.group(0)
+    ), "W301：.cards 应为单列（三条交易员卡上下排列）"
+    assert "repeat(3" not in cards.group(0), "W301：.cards 不得再排三列"
     assert "gap: 16px" in css_text, ".cards 的间距应是 16"
     for account_id in ("leftlong", "right", "rightlong"):
         assert f'data-account="{account_id}"' in page_html
@@ -260,13 +280,17 @@ def test_kpi_is_two_stage(page_html: str, css_text: str) -> None:
     assert "现金 + 持仓市值" not in page_html and "Σ 持仓市值" not in page_html
 
 
-def test_curve_is_full_width_svg(page_html: str, css_text: str) -> None:
-    """§5.7：满宽 SVG、3 条水平网格、无图例、数据点可 Tab、表格降级 sr-only。"""
-    assert page_html.count('class="curve-svg"') == 1, "资金曲线应是一张满宽 SVG"
-    assert page_html.count('class="curve-grid"') == 3, "网格线应为 3 条"
-    assert page_html.count('tabindex="0"') >= 1, "数据点应可 Tab 聚焦"
-    assert '<table class="sr-only">' in page_html, "曲线数据应保留读屏表格"
-    assert "legend" not in page_html.lower(), "不得出现图例"
+def test_curve_is_removed_from_homepage(page_html: str, css_text: str) -> None:
+    """W301 改判（需求单 2026-12-21 §一.2 / A-02）：首页不再渲染「资金曲线」整块
+    ——标题、SVG、网格线、读屏降级表格一处都不出现；`.curve-svg` 样式仍在
+    page-fixes.css 里（`_curve_block` 等函数保留给其他视图/测试用，页面不渲染）。
+    """
+    assert page_html.count('class="curve-svg"') == 0, "首页不得再渲染资金曲线 SVG"
+    assert page_html.count('class="curve-grid"') == 0, "曲线网格线不应出现"
+    assert '<table class="sr-only">' not in page_html, "曲线读屏降级表格不应出现"
+    assert "资金曲线" not in page_html, "标题不得出现"
+    assert "curveTitle" not in page_html, "锚点不得出现"
+    assert page_html.count('tabindex="0"') == 0, "首页不再有曲线数据点聚焦"
     assert ".curve-svg" in css_text and "height: 240px" in css_text
 
 
@@ -313,8 +337,12 @@ def test_page_has_no_forbidden_words(page_html: str) -> None:
 
 
 def test_accessibility_rules_present(page_html: str, css_text: str) -> None:
-    """§七：焦点环 2px、跳转链接、语义标签、无窄屏媒体查询。"""
+    """§七：焦点环 2px、跳转链接、语义标签、无窄屏媒体查询。
+
+    W301 改判：首页只剩「持仓情况」一个区块标题，h2 变为 1 个
+    （另加弹窗里的 modal__title；三张卡标题仍是 h3）。
+    """
     assert 'class="skip-link"' in page_html
-    assert page_html.count("<h2") >= 2 and "<h3" in page_html
+    assert page_html.count("<h2") >= 1 and "<h3" in page_html
     assert ":focus-visible" in css_text and "outline: 2px solid #3d5a92" in css_text
     assert "@media" not in css_text, "桌面-only：不得出现媒体查询"

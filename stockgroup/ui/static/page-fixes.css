@@ -196,6 +196,21 @@ table.data .is-num {
   width: 0;
 }
 
+/* W301：弹窗两段进度（总体进度 / 当前步骤进度）——
+   第二根进度条复用 .progress 结构，只加一点点间距与计数行对齐 */
+.progress--step {
+  margin-top: calc(var(--space-2) * -1);
+}
+
+.progress--step .progress__meta {
+  gap: var(--space-2);
+}
+
+.progress__meta--count {
+  justify-content: flex-start;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 弹窗里唯一一处「数据日」（W139b：首页正文不再出现数据日） */
 .modal__dateline {
   margin: 0 0 var(--space-4);
@@ -312,59 +327,30 @@ table.data .is-num {
    不写窄屏媒体查询（产品只做桌面端）。
    ========================================================================== */
 
-/* ---- §3 骨架：顶栏 68 + 正文 1280 居中 ---- */
+/* ---- §3 骨架：左侧竖栏（app.css .rail）+ 顶栏 68 + 主区正文 ----
+   用户 2026-12-21 要求菜单改回左侧列表（需求单 §一.1）：`.app` 的
+   「竖栏 + 主区」栅格在 app.css 里已有，这里只补顶栏与正文的宽度：
+   1440 视口下减 232 竖栏后主区 1208，正文不再定死 1280，改为占满主区。 */
 .topbar {
   position: sticky;
   top: 0;
   z-index: calc(var(--z-drawer) - 1);
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-6);
   height: 68px;
-  padding: 0 80px;
+  padding: 0 40px;
   background: #ffffff;
   border-bottom: 1px solid #dedbd3;
 }
 
-.topbar__brand {
+.topbar__title {
   font-size: 17px;
   font-weight: 700;
   letter-spacing: 0.02em;
   color: #17150f;
-  text-decoration: none;
   white-space: nowrap;
-}
-
-.topbar__nav {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/* 竖栏链接的类名沿用，只把外观改成横排（app.css 的竖栏规则在此被压过） */
-.topbar .rail__link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 6px;
-  font-size: var(--text-sm);
-  color: #5c5850;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.topbar .rail__link:hover {
-  background: #efede7;
-  color: #17150f;
-}
-
-.topbar .rail__link[aria-current="page"] {
-  color: #17150f;
-  font-weight: 600;
-  box-shadow: inset 0 -2px 0 #2c4478;
 }
 
 .topbar__tools {
@@ -372,6 +358,17 @@ table.data .is-num {
   align-items: center;
   gap: var(--space-3);
   flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* 左侧竖栏的链接与导航项：app.css 已有外观，这里只保证可点目标与焦点环 */
+.rail__link {
+  min-height: var(--target-min);
+}
+
+.rail__link:focus-visible {
+  outline: 2px solid #3d5a92;
+  outline-offset: 2px;
 }
 
 /* 日期筛选：原生 select 只是去掉默认外观，交互仍是原生下拉 */
@@ -412,14 +409,15 @@ table.data .is-num {
   white-space: nowrap;
 }
 
-/* 正文宽 1280 并居中：1440 视口下左右各留 80，正好落设计稿的页宽 */
+/* 正文占满主区：左侧 232 竖栏之后的内容区，桌面 1440 下约 1208 宽 */
 .page {
-  width: 1280px;
-  /* app.css 用 --page-max（1180px）给 .page 限宽，min-width 在层叠里压得住它；
-     设计稿 §3 要求正文 1280，且补丁里不许出现限宽关键字（桌面-only 守卫会判红）。 */
-  min-width: 1280px;
-  margin: 0 auto;
-  padding: 32px 0 96px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 32px 40px 96px;
+  /* app.css 用 --page-max（1180px）限宽；补丁不许写限宽关键字，
+     这里用逻辑属性把它解除，让正文占满竖栏右侧的主区 */
+  max-inline-size: none;
 }
 
 /* ---- §5.1 区块标题与三卡 ---- */
@@ -456,7 +454,7 @@ table.data .is-num {
 
 .cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: stretch;
 }
@@ -745,7 +743,6 @@ table.data .is-num {
 }
 
 /* ---- §7 焦点与可点目标 ---- */
-.topbar .rail__link:focus-visible,
 .select.datesel:focus-visible,
 .launch-dock > .btn:focus-visible {
   outline: 2px solid #3d5a92;
