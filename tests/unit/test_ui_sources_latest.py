@@ -17,7 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from stockgroup.ui.sources import _latest_daily_trade_date  # noqa: E402
+from stockgroup.ui.sources import _latest_daily_trade_date
 
 
 def _make_conn(*, with_index: bool, rows: str) -> sqlite3.Connection:
@@ -54,6 +54,36 @@ def test_helper_matches_max_query_when_index_exists() -> None:
     finally:
         conn.close()
     assert fast == slow == "2026-12-18"
+
+
+def test_helper_uses_index_desc_path_when_index_exists() -> None:
+    """有索引时必须真走 idx_bar_trade_date 倒序 LIMIT 1，不能悄悄退回 MAX 全表。"""
+    conn = _make_conn(
+        with_index=True,
+        rows="('daily','600000','2026-12-17'),('daily','600001','2026-12-18')",
+    )
+    sqls: list[str] = []
+    conn.set_trace_callback(sqls.append)
+    try:
+        assert _latest_daily_trade_date(conn) == "2026-12-18"
+    finally:
+        conn.close()
+    bar_sqls = [s for s in sqls if "idx_bar_trade_date" in s or "MAX(" in s]
+    assert any("INDEXED BY idx_bar_trade_date" in s for s in bar_sqls), bar_sqls
+    assert not any("MAX(" in s for s in bar_sqls), bar_sqls
+
+
+def test_helper_ignores_non_daily_rows_with_newer_date() -> None:
+    """etf/index 行的日期再新，也不能盖过 daily 的最大交易日。"""
+    conn = _make_conn(
+        with_index=True,
+        rows="('daily','600000','2026-12-17'),('etf','510300','2026-12-18'),"
+             "('index','000001','2026-12-19')",
+    )
+    try:
+        assert _latest_daily_trade_date(conn) == "2026-12-17"
+    finally:
+        conn.close()
 
 
 def test_helper_falls_back_when_index_missing() -> None:
