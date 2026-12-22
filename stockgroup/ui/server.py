@@ -120,6 +120,64 @@ RUN_LOCK_POLL_SECONDS: float = 0.05
 # 不是第二套锁文件；并发真相始终以 CLI 的 .lock 为准。
 _SPAWN_MUTEX = threading.Lock()
 
+# 库文件的 WAL 旁挂后缀：`sources._open_readonly()` 以 `mode=ro` 读 WAL 库后，
+# SQLite 会在库文件旁留下这两个文件（W167 验收 P3-1 实测到 `-shm`/`-wal` 残留）。
+_DB_SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm")
+
+# 回收旁挂时打开库的等待秒数：取得很短，遇到别的进程正在写库就放弃，
+# 不把 HTTP 响应挂在这里，也不与别人抢锁。
+_DB_RECLAIM_TIMEOUT_SECONDS: float = 0.3
+
+
+def _reclaim_db_sidecars() -> list[str]:
+    """回收只读打开 WAL 库后残留的 `-wal`/`-shm` 旁挂文件。
+
+    功能：`sources._open_readonly()` 以 `mode=ro` 读库后，SQLite 会在库旁留下
+          `-shm`/`-wal`；abort 回滚完成时主库已逐字节还原，但这两个旁挂仍在，
+          被验收判为残留（W167 P3-1）。这里用一个 `query_only` 的读写连接
+          让 SQLite 自己收尾：唯一连接正常关闭时它会 checkpoint 并删掉空旁挂，
+          不手写 unlink、不去删别的进程可能正在写的非空 WAL；`-wal` 非空时
+          （有未合并数据或写者正开着库）一律不碰，直接返回空列表；库不是 WAL 模式
+          或旁挂本就不存在时立即返回，不做任何事。
+    参数：无（库路径取 `config.DB_PATH`）。
+    返回：真正消失的旁挂后缀列表（如 `["-wal", "-shm"]`）；没有可回收时为空列表。
+    异常：无（打不开或被别的进程占用时记日志并返回空列表，不向调用方抛）。
+    副作用：以 `query_only` 连接打开 `config.DB_PATH` 并关闭，可能让 SQLite
+          删除库旁的空旁挂文件；不改主库里的业务数据。
+    """
+    db_path = Path(config.DB_PATH)
+    if not db_path.is_file():
+        return []
+    present = [
+        suffix
+        for suffix in _DB_SIDECAR_SUFFIXES
+        if Path(f"{db_path}{suffix}").exists()
+    ]
+    if not present:
+        return []
+    wal_path = Path(f"{db_path}-wal")
+    try:
+        # 非空 -wal 说明有进程往库里写过还没合并的数据（或别的进程正开着它），
+        # 这时 checkpoint 会改主库内容、还可能和写者抢锁——一律不碰，只回收空旁挂。
+        if wal_path.exists() and wal_path.stat().st_size > 0:
+            return []
+        conn = sqlite3.connect(str(db_path), timeout=_DB_RECLAIM_TIMEOUT_SECONDS)
+        try:
+            # 只读查询：绝不经这条连接写业务表，只是让 SQLite 在关闭时收尾
+            conn.execute("PRAGMA query_only = ON")
+            conn.execute("SELECT count(*) FROM sqlite_schema").fetchall()
+        finally:
+            conn.close()
+    except (OSError, sqlite3.Error) as exc:
+        # 别的进程正占着库时，回收失败不影响本次响应，也不动它的文件
+        sys.stderr.write(f"回收库旁挂失败（忽略）：{exc!r}\n")
+        return []
+    return [
+        suffix
+        for suffix in present
+        if not Path(f"{db_path}{suffix}").exists()
+    ]
+
 
 class _OriginRejected(Exception):
     """来源校验未通过，请求被判定为非回环来源。"""
@@ -763,6 +821,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
         """发送一段字节响应。
 
         功能：统一塞入安全头与 Content-Length，避免分块编码歧义。
+              发响应前顺带回收库旁只读打开的 `-wal`/`-shm` 残留（W167 P3-1），
+              让 abort 200 响应发出时旁挂已经不存在。
         参数：
             status: HTTP 状态码。
             content_type: Content-Type 值。
@@ -770,8 +830,10 @@ class _BoardHandler(BaseHTTPRequestHandler):
             extra_headers: 额外响应头。
         返回：无。
         异常：无（发送失败由 http.server 处理）。
-        副作用：写 socket。
+        副作用：写 socket；响应前以只读查询方式连接一次 `config.DB_PATH`，
+              可能让 SQLite 删掉库旁的空旁挂文件。
         """
+        _reclaim_db_sidecars()
         self.send_response(status)
         headers = self._common_headers()
         if extra_headers:
