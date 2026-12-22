@@ -1234,19 +1234,37 @@ def test_as_of_comes_from_bar_not_clock() -> None:
 
 
 def test_as_of_and_run_date_are_separate_fields() -> None:
-    """数据日与跑批日必须是两个独立字段，且数据日不等于「今天」。
+    """数据日与跑批日必须是两个独立字段，各自锁定来源。
 
     数据日回答「数据到哪天」，跑批日回答「哪一天跑批」。
-    契约 §9.1 规定进度文件落在 data/outputs/<跑批日>/，两者不同日是常态。
+    契约 §9.1 规定进度文件落在 data/outputs/<跑批日>/，两者不必不同日。
+    正确口径是分别锁来源，而不是断言「数据日 != 今天」：真库每日导完当日
+    数据后 bar 最新交易日就是今天，这个断言从当天起必然变红（W175 修正）。
+    功能：组合断言快照的日期字段。
+    参数：无。
+    返回：无（断言失败即抛 AssertionError）。
+    异常：AssertionError（任一日期口径不符）。
+    副作用：collect_snapshot() 只读库与磁盘，不写任何文件。
     """
-    from stockgroup.ui.sources import collect_snapshot, today_dashed
+    from stockgroup.ui.sources import collect_snapshot, read_bar_latest_date, today_dashed
 
     snap = collect_snapshot()
-    assert snap["as_of"] != snap["run_date"] or snap["as_of_source"] != "bar", (
-        f"as_of={snap['as_of']} 与 run_date={snap['run_date']} 相同且来源为 bar，"
-        "说明数据日又退回了服务器时钟"
-    )
+    # ① 跑批日必须 == 服务器当日
     assert snap["run_date"] == today_dashed(), "跑批日必须是服务器当日"
+    # ② 数据日按来源分别锁：bar 时必须 == 库中 bar 最新交易日，回退时 == 今天
+    if snap["as_of_source"] == "bar":
+        latest = read_bar_latest_date()
+        assert latest["source"] == "bar", f"bar 来源复核失败：{latest}"
+        assert snap["as_of"] == latest["date"], (
+            f"as_of={snap['as_of']} 与库中 bar 最新交易日 {latest['date']} 不一致"
+        )
+    else:
+        assert snap["as_of_source"] == "server", (
+            f"未知数据日来源：{snap['as_of_source']!r}"
+        )
+        assert snap["as_of"] == today_dashed(), (
+            f"服务器回退时 as_of={snap['as_of']} 应等于今天 {today_dashed()}"
+        )
     # 紧凑形式必须与带横线形式指向同一天，不能各取一次时钟
     assert snap["as_of_compact"] == snap["as_of"].replace("-", "")
     assert snap["run_date_compact"] == snap["run_date"].replace("-", "")
