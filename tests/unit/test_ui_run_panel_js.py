@@ -141,6 +141,38 @@ def test_abort_409_reports_no_rollback_instead_of_pretending_running() -> None:
     assert after["noticeHidden"] is False, "提示必须可见"
     assert after["stateLabel"] == "未运行", "收到 409 后状态文案应回「未运行」，不得仍显示进行中"
     assert after["errorHidden"] is True, "这不是失败态，不应弹错误区"
+    # W168 P3：409 后步骤列表立即清掉「进行中」残留，不等 1600ms 自动关弹窗
+    assert "进行中" not in "".join(row["text"] for row in after["rows"]), (
+        f"409 后步骤列表不得残留进行中，实际 {after['rows']!r}"
+    )
+    assert "待开始" in "".join(row["text"] for row in after["rows"]), (
+        "409 后步骤列表应回初始待开始态"
+    )
+    assert after["abortBtnHidden"] is True, "409 后终止按钮应隐藏"
+    assert after["progressWrapHidden"] is True, "409 后总进度条应收起"
+    assert after["stepProgressWrapHidden"] is True, "409 后步骤进度条应收起"
+    assert out["afterTimer"]["dialogOpen"] is False, "提示展示后应关闭弹窗"
+    assert out["afterTimer"]["closedCount"] == 1
+
+
+def test_abort_409_subprocess_already_exited_uses_accurate_copy() -> None:
+    """W168 P2：第二种 409（子进程已自行结束，带 exit_code）不得套用「还没有开始更新」。"""
+    out = _run("E")
+    assert out["runningLabel"] == "进行中", "初始应处于运行中状态"
+    after = out["after409"]
+    assert after["noticeTitle"] == "子进程已自行结束（退出码 3），本次未做任何回滚", (
+        f"应按服务端含义显示退出码与未回滚，实际 {after['noticeTitle']!r}"
+    )
+    assert "还没有开始更新" not in after["noticeTitle"], (
+        "子进程已自行结束不是「未开始」，文案不得混用"
+    )
+    assert after["stateLabel"] == "未运行", "收到 409 后状态文案应回「未运行」"
+    assert after["errorHidden"] is True, "这不是失败态，不应弹错误区"
+    assert after["noticeHidden"] is False, "提示必须可见"
+    assert "进行中" not in "".join(row["text"] for row in after["rows"]), (
+        f"409 后步骤列表不得残留进行中，实际 {after['rows']!r}"
+    )
+    assert after["abortBtnHidden"] is True, "409 后终止按钮应隐藏"
     assert out["afterTimer"]["dialogOpen"] is False, "提示展示后应关闭弹窗"
     assert out["afterTimer"]["closedCount"] == 1
 

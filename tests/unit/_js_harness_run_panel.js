@@ -112,7 +112,7 @@ const windowStub = {
 
 // 场景 B/C 需要在脚本启动那次 fetchStatus 之前就备好路由，
 // 因此先按场景预置初始 /api/run-status 响应（B1/B2/B3/C）。
-if (scenario === "B1" || scenario === "C") {
+if (scenario === "B1" || scenario === "C" || scenario === "E") {
   routes["GET /api/run-status"] = {
     body: {
       overall_status: "RUNNING",
@@ -173,6 +173,28 @@ function snapshot() {
 }
 
 function textOf(id) { return byId(id).textContent; }
+
+// 递归展开一个节点（含子孙）的可见文字，用来校验步骤列表行内容
+function flatText(node) {
+  if (!node) { return ""; }
+  let out = "";
+  if (typeof node.textContent === "string" && node.textContent) {
+    out += node.textContent;
+  }
+  const kids = node.children || [];
+  for (let i = 0; i < kids.length; i += 1) {
+    out += flatText(kids[i]);
+  }
+  return out;
+}
+
+function stepRows() {
+  const host = byId("stepList");
+  return (host.children || []).map((row) => ({
+    cls: row.className,
+    text: flatText(row)
+  }));
+}
 
 async function main() {
   await flush();
@@ -247,9 +269,44 @@ async function main() {
       noticeHidden: byId("runNotice").hidden,
       stateLabel: textOf("dlgStateLabel"),
       errorHidden: byId("runError").hidden,
-      closedCount: dialogClosedCount
+      closedCount: dialogClosedCount,
+      rows: stepRows(),
+      abortBtnHidden: byId("abortBtn").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden
     };
     // 自动关闭定时器触发
+    const lastTimer = timers[timers.length - 1];
+    if (lastTimer) { lastTimer.fn(); }
+    const afterTimer = { dialogOpen: byId("runDialog").open, closedCount: dialogClosedCount };
+    process.stdout.write(JSON.stringify({ runningLabel, after409, afterTimer }));
+    return;
+  }
+
+  if (scenario === "E") {
+    // 第二种 409：子进程已自行结束（退出码 N），本次未做任何回滚
+    routes["POST /api/run/abort"] = {
+      status: 409,
+      body: {
+        ok: false,
+        aborted: false,
+        rolled_back: false,
+        exit_code: 3,
+        error: "子进程已自行结束（exit_code=3），无需终止；本次未做任何回滚。"
+      }
+    };
+    const runningLabel = textOf("dlgStateLabel");
+    byId("abortBtn").dispatch("click");
+    await flush();
+    const after409 = {
+      noticeTitle: textOf("runNoticeTitle"),
+      noticeBody: textOf("runNoticeBody"),
+      noticeHidden: byId("runNotice").hidden,
+      stateLabel: textOf("dlgStateLabel"),
+      errorHidden: byId("runError").hidden,
+      rows: stepRows(),
+      abortBtnHidden: byId("abortBtn").hidden
+    };
     const lastTimer = timers[timers.length - 1];
     if (lastTimer) { lastTimer.fn(); }
     const afterTimer = { dialogOpen: byId("runDialog").open, closedCount: dialogClosedCount };

@@ -702,9 +702,14 @@
           body.rolled_back === false &&
           body.ok !== true
         ) {
-          state.running = false;
-          stopPolling();
-          renderNoRunToRollback();
+          // W168：两种 409 语义不同，按服务端给的字段区分——
+          // 带 exit_code = 子进程已自行结束（本次未做任何回滚）；
+          // 不带 = 本次界面没有启动中的复盘（未开始/无可终止）。
+          if (Object.prototype.hasOwnProperty.call(body, "exit_code")) {
+            renderRunAlreadyExited(body);
+          } else {
+            renderNoRunToRollback();
+          }
           return;
         }
         text("runErrorTitle", "没能终止");
@@ -725,16 +730,45 @@
   // 「没有可回滚的更新」：先如实提示一句话，再自动关闭弹窗，不静默
   function renderNoRunToRollback() {
     var line = "还没有开始更新，无需回滚";
+    clearRunningSteps();
     text("runNoticeTitle", line);
     text("runNoticeBody", "当前没有在运行的更新，弹窗马上关闭。");
     show(byId("runNotice"), true);
     show(byId("runError"), false);
     show(byId("runLoading"), false);
-    show(byId("progressWrap"), false);
-    show(byId("stepProgressWrap"), false);
     text("dlgStateLabel", "未运行");
     announce(line);
     window.setTimeout(closeDialogNow, CLOSE_AFTER_NOTICE_MS);
+  }
+
+  // W168：子进程已自行结束（服务端 409 带 exit_code）：如实说退出码与「未做任何回滚」，
+  // 不得套用「还没有开始更新」的文案（那是另一种 409）。
+  function renderRunAlreadyExited(body) {
+    var code = body ? body.exit_code : null;
+    var title =
+      typeof code === "number"
+        ? "子进程已自行结束（退出码 " + code + "），本次未做任何回滚"
+        : "子进程已自行结束，本次未做任何回滚";
+    clearRunningSteps();
+    text("runNoticeTitle", title);
+    text("runNoticeBody", "当前没有可终止的进程，弹窗马上关闭。");
+    show(byId("runNotice"), true);
+    show(byId("runError"), false);
+    show(byId("runLoading"), false);
+    text("dlgStateLabel", "未运行");
+    announce(title);
+    window.setTimeout(closeDialogNow, CLOSE_AFTER_NOTICE_MS);
+  }
+
+  // W168：停掉后立刻清掉「进行中」残留——步骤列表回初始待开始、两根进度条收起、
+  // 终止按钮隐藏，不等 1600ms 自动关闭弹窗时才消失。
+  function clearRunningSteps() {
+    state.running = false;
+    stopPolling();
+    renderSteps(null);
+    show(byId("progressWrap"), false);
+    show(byId("stepProgressWrap"), false);
+    setBusy(false);
   }
 
   // 运行中关闭 = 询问是否终止（需求 §一④）：默认「继续运行」，破坏性那个靠右
