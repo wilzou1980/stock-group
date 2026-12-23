@@ -35,6 +35,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import date
 from typing import NoReturn
 
 from stockgroup import config
@@ -60,6 +61,7 @@ SUBCOMMAND_PURPOSE: dict[str, str] = {
     "ui": "起本机看板服务（只绑回环 127.0.0.1）",
     "switches": "查看模块开关状态（只读状态出口）",
     "settle-orders": "执行上一交易日挂单计划（判成交、可选落库与写 carry）",
+    "build-hub": "自产派生层数据（build-hub 命令）",
 }
 
 
@@ -111,6 +113,31 @@ def _add_common_options(parser: argparse.ArgumentParser) -> None:
     """
     parser.add_argument("--db", metavar="PATH", default=None, help="库文件路径，缺省 data/stockgroup.db")
     parser.add_argument("--json", dest="json_output", action="store_true", help="输出机器可读 JSON")
+
+
+def _parse_compact_date(text: str) -> date:
+    """把 `build-hub` 的日期参数限定为 8 位紧凑写法。
+
+    功能：
+        `build-hub` 契约要求 `<YYYYMMDD>` 为 8 位数字且是合法 `date`；
+        `parse_date` 同时接受带横线写法，这里先用正则卡死 8 位形状，再交给
+        `parse_date` 复用日历合法性校验，非 8 位写法一律退 1。
+
+    参数：
+        text: 命令行给出的原始字符串。
+
+    返回：
+        解析出的 `datetime.date`。
+
+    异常：
+        `UsageError`: 不是 8 位数字，或日历上不存在（如 2 月 30 日）。
+
+    副作用：无（纯函数）。
+    """
+    raw = str(text).strip()
+    if len(raw) != 8 or not raw.isdigit():
+        raise UsageError(f"build-hub 的日期只接受 8 位 YYYYMMDD：{text!r}")
+    return parse_date(raw)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -379,5 +406,34 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common_options(settle_orders_parser)
     settle_orders_parser.set_defaults(handler=commands.cmd_settle_orders)
+
+    # 派生层自产（设计 §1.2）：日期只收 8 位紧凑写法；其余选项按契约逐项注册
+    build_hub_parser = subparsers.add_parser("build-hub", help=SUBCOMMAND_PURPOSE["build-hub"])
+    build_hub_parser.add_argument(
+        "as_of", metavar="<YYYYMMDD>", type=_parse_compact_date, help="目标交易日（8 位数字）"
+    )
+    build_hub_parser.add_argument(
+        "--out",
+        metavar="DIR",
+        default=None,
+        help="输出根，缺省 data/hub（config.DATA_HUB_BUILT_DIR）",
+    )
+    build_hub_parser.add_argument(
+        "--src",
+        metavar="DIR",
+        default=None,
+        help="行情层输入根，缺省 data/collect（config.COLLECT_OUT_DIR）",
+    )
+    build_hub_parser.add_argument(
+        "--only", metavar="a,b", default=None, help="只跑这些数据集键（逗号分隔）"
+    )
+    build_hub_parser.add_argument(
+        "--skip", metavar="a,b", default=None, help="跳过这些数据集键（逗号分隔）"
+    )
+    build_hub_parser.add_argument(
+        "--workers", type=int, default=16, metavar="N", help="并发数，缺省 16，必须为正"
+    )
+    _add_common_options(build_hub_parser)
+    build_hub_parser.set_defaults(handler=commands.cmd_build_hub)
 
     return parser

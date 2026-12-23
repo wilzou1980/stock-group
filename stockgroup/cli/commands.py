@@ -1071,6 +1071,23 @@ def cmd_switches(args: argparse.Namespace) -> int:
     return run_switches(args)
 
 
+def cmd_build_hub(args: argparse.Namespace) -> int:
+    """`build-hub`：自产派生层数据（设计 §1.2）。
+
+    功能：转调 `stockgroup.data.hubbuild.run_build`（守卫、上游校验、调度、
+        落盘与摘要输出都在该模块内）；本函数只做薄转发，不重复任何逻辑。
+    参数：
+        args: 含 `as_of`（date）、`out`、`src`、`only`、`skip`、`workers`、
+            `json_output`。
+    返回：进程退出码，成功 0；失败由 `cli` 层按异常类型映射 1/2/3。
+    异常：无（项目异常原样上抛，由 `cli` 层统一处置）。
+    副作用：写 `--out` 指向的目录（默认 data/hub）；`--src` 只读。
+    """
+    from stockgroup.data.hubbuild import run_build
+
+    return run_build(args)
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
     """`ui`：起本机看板服务（契约命令 13）。
 

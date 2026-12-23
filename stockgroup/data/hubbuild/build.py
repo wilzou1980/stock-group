@@ -1,0 +1,490 @@
+"""build-hub 命令总控：参数守卫、数据集调度、落盘与摘要输出。
+
+功能：
+    按 `docs/架构/派生层生产设计_20261223.md` §1.2 的契约实现 `build-hub`：
+
+    - 参数守卫：`--out`/`--src` 均守 BOT 只读区（命中退 1），`--out` 不得落在
+      `--src` 之内（退 1），`--only`/`--skip` 键集校验，`--workers` 必须为正；
+    - 上游校验：`--src` 目录、`meta.json` 必须存在且 `as_of` 等于目标日，否则
+      抛 `DataMissingError`（退出码 3），消息含两份日期；
+    - 调度：W1 只提供 `universe`、`tradable_pool`、`price_index` 三个数据集；
+      `tradable_pool` 复用同一份 `universe` 加载结果，不重复读源；
+    - 落盘：逐数据集调 `hubbuild.writer.write_dataset`，末尾写当日 `gaps` 文件；
+    - 输出：文本模式每数据集一行 + SUMMARY 末行，`--json` 单行机器可读 JSON。
+
+参数：无（模块只定义常量与函数）。
+返回：无。
+异常：见各函数；`run_build` 把项目异常原样上抛，由 `cli` 层映射退出码。
+副作用：写 `--out` 指向的目录；`--src` 只读不写。
+
+依据：`docs/架构/派生层生产设计_20261223.md` §1.2、§4、§5.2；§6 W1 行。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from stockgroup import config
+from stockgroup.data import contracts
+from stockgroup.data.hubbuild import derived, writer
+from stockgroup.data.hubbuild import meta as hubmeta
+from stockgroup.data.hubbuild.sources import price_index_a, universe_a
+from stockgroup.errors import DataMissingError, UsageError
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+# 缺省并发数（与采集侧同款 16；W1 三个数据集串行，参数只收下并校验为正）
+DEFAULT_WORKERS: int = 16
+
+# W1 实现的数据集键，顺序即默认执行顺序（也是 --only 过滤后的规范序）
+W1_DATASETS: tuple[str, ...] = ("universe", "tradable_pool", "price_index")
+
+# 可交易池子目录下使用的文件前缀（BOT 同日份实测为中文名）
+TRADABLE_POOL_PREFIX: str = "可交易池"
+
+# 可交易池在输出根下的子目录
+POOL_SUBDIR: str = "标的池"
+
+# universe 在输出根下的子目录
+UNIVERSE_SUBDIR: str = "标的池"
+
+# price_index 在输出根下的子目录
+PRICE_INDEX_SUBDIR: str = "行情索引"
+
+# 文本摘要里 elapsed 秒数的显示精度
+ELAPSED_DECIMALS: int = 3
+
+
+@dataclass(frozen=True)
+class _DatasetSpec:
+    """一个 W1 数据集的落盘位置与口径常量。
+
+    功能：把「写到哪、列契约是什么、meta 写什么」集中成一张表，调度循环只查表。
+    参数：见各字段注释。
+    返回：无。
+    异常：无。
+    副作用：无。
+    """
+
+    prefix: str  # 文件名前缀（也是 bom_manifest.json 的键）
+    subdir: str  # 输出根下的子目录名
+    columns: tuple[str, ...]  # 列契约（表头与列序）
+    source: str  # 写进 meta.source 的来源说明
+    note: str  # 写进 meta.note 的口径注记
+
+
+# 数据集键 → 落盘规格（W1 只登记三个；W2/W3 再扩表）
+DATASET_SPECS: dict[str, _DatasetSpec] = {
+    "universe": _DatasetSpec(
+        prefix="universe",
+        subdir=UNIVERSE_SUBDIR,
+        columns=universe_a.UNIVERSE_OUT_COLUMNS,
+        source=universe_a.UNIVERSE_SOURCE,
+        note=universe_a.UNIVERSE_NOTE,
+    ),
+    "tradable_pool": _DatasetSpec(
+        prefix=TRADABLE_POOL_PREFIX,
+        subdir=POOL_SUBDIR,
+        columns=derived.TRADABLE_POOL_OUT_COLUMNS,
+        source=derived.TRADABLE_POOL_SOURCE,
+        note=derived.TRADABLE_POOL_NOTE,
+    ),
+    "price_index": _DatasetSpec(
+        prefix="price_index",
+        subdir=PRICE_INDEX_SUBDIR,
+        columns=price_index_a.PRICE_INDEX_OUT_COLUMNS,
+        source=price_index_a.PRICE_INDEX_SOURCE,
+        note=price_index_a.PRICE_INDEX_NOTE,
+    ),
+}
+
+
+@dataclass
+class BuildResult:
+    """一个数据集本次构建的结果摘要（文本/JSON 输出与测试断言共用）。
+
+    功能：承载 `--json` 的 `datasets[]` 元素四项，以及文本单行输出的数值。
+    参数：见各字段注释。
+    返回：无。
+    异常：无。
+    副作用：无。
+    """
+
+    key: str  # 数据集键（universe/tradable_pool/price_index）
+    rows: int  # 落盘数据行数（不含表头）
+    elapsed_ms: int  # 本数据集耗时（毫秒）
+    gaps: int  # 本数据集缺口条数
+
+
+def _normalized(path: Path) -> str:
+    """把路径展开成绝对真实路径并统一大小写，供前缀比较。
+
+    功能：先 `os.path.realpath` 展开 `..` 与符号链接，再 `os.path.normcase`
+        统一 Windows 大小写，避免大小写变体或相对穿越绕过守卫。
+    参数：
+        path: 待归一化的路径（可以尚不存在）。
+    返回：
+        归一化后的路径字符串。
+    异常：无。
+    副作用：无。
+    """
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _inside(path_text: str, root_text: str) -> bool:
+    """判断已归一化路径是否等于根目录或在根目录之下。
+
+    功能：用 `os.sep` 结尾比较，避免 `BOT2` 这类同前缀兄弟目录被误判。
+    参数：
+        path_text: 已归一化的目标路径。
+        root_text: 已归一化的根目录路径。
+    返回：
+        等于或在其下为 True，否则 False。
+    异常：无。
+    副作用：无。
+    """
+    return path_text == root_text or path_text.startswith(root_text + os.sep)
+
+
+def _reject_readonly(path: Path, option: str) -> None:
+    """拒绝 `--out`/`--src` 指向 BOT 只读区。
+
+    功能：与 `commands._reject_readonly_out` 同口径：命中 `config.BOT_ROOT`
+        自身或其子目录即抛 `UsageError`，消息含被拒路径。
+    参数：
+        path: 命令行给出的目录。
+        option: 选项名（`--out` 或 `--src`），用于消息定位。
+    返回：无。
+    异常：
+        `UsageError`: 路径落在只读区内。
+    副作用：无。
+    """
+    readonly_root = _normalized(config.BOT_ROOT)
+    target = _normalized(path)
+    if _inside(target, readonly_root):
+        raise UsageError(
+            f"{option} 不得指向只读区 {config.BOT_ROOT}，请用本仓库 data/ 下的路径；收到 {path}"
+        )
+
+
+def _reject_out_in_src(out_dir: Path, src_dir: Path) -> None:
+    """拒绝 `--out` 等于或落在 `--src` 之内。
+
+    功能：设计 §1.2 要求 `--src` 只读不写，把输出根放进输入根会往源目录写
+        CSV/meta/gaps，故一律退 1 并报出两侧路径。
+    参数：
+        out_dir: 输出根目录。
+        src_dir: 行情层输入根目录。
+    返回：无。
+    异常：
+        `UsageError`: 输出根在输入根之内（含相等）。
+    副作用：无。
+    """
+    if _inside(_normalized(out_dir), _normalized(src_dir)):
+        raise UsageError(
+            f"--out 不得指向 --src 之内（--src 只读）：收到 --out {out_dir}，--src {src_dir}"
+        )
+
+
+def _parse_keys(text: str | None, option: str) -> list[str]:
+    """解析并校验 `--only`/`--skip` 的逗号分隔数据集键。
+
+    功能：空串或空元素报用法错误；键必须在 `contracts.CSV_COLUMNS` 之内
+        （否则是未知键），且属于 W1 已实现的三个数据集（否则报 W1 未实现）。
+    参数：
+        text: 命令行原始值；None 表示未给。
+        option: 选项名（`--only` 或 `--skip`）。
+    返回：
+        校验通过的数据集键列表（保持输入顺序）。
+    异常：
+        `UsageError`: 空取值、未知键或 W1 未实现键。
+    副作用：无。
+    """
+    if text is None:
+        return []
+    keys: list[str] = []
+    for raw in text.split(","):
+        key = raw.strip()
+        if not key:
+            raise UsageError(f"{option} 的取值含空数据集键：{text!r}")
+        if key not in contracts.CSV_COLUMNS:
+            raise UsageError(
+                f"{option} 含未知数据集键：{key}；可用键：{','.join(W1_DATASETS)}"
+            )
+        if key not in W1_DATASETS:
+            raise UsageError(
+                f"{option} 的数据集键 {key} 不在 W1 实现范围；W1 可用键：{','.join(W1_DATASETS)}"
+            )
+        keys.append(key)
+    return keys
+
+
+def _select_datasets(only: str | None, skip: str | None) -> list[str]:
+    """按 `--only`/`--skip` 选出本次要跑的数据集（规范序）。
+
+    功能：同键同时出现在两边即退 1；只给 `--only` 时取其集合，否则取全部
+        W1 数据集；再剔除 `--skip`；结果为空也报用法错误。
+    参数：
+        only: `--only` 原始值或 None。
+        skip: `--skip` 原始值或 None。
+    返回：
+        按 `W1_DATASETS` 固定顺序排列的数据集键列表。
+    异常：
+        `UsageError`: 同键冲突、或过滤后没有可执行数据集。
+    副作用：无。
+    """
+    only_keys = set(_parse_keys(only, "--only"))
+    skip_keys = set(_parse_keys(skip, "--skip"))
+    overlap = sorted(only_keys & skip_keys)
+    if overlap:
+        raise UsageError(f"--only 与 --skip 同时指定了数据集键：{','.join(overlap)}")
+    selected = [key for key in W1_DATASETS if not only_keys or key in only_keys]
+    selected = [key for key in selected if key not in skip_keys]
+    if not selected:
+        raise UsageError("--only/--skip 过滤后没有可执行的数据集")
+    return selected
+
+
+def _validate_src(src_dir: Path, day: date) -> None:
+    """校验 `--src` 目录存在且其 `meta.json` 的 `as_of` 等于目标日。
+
+    功能：设计 §1.2 第三条判据：目录不存在、meta 缺失/损坏、`as_of` 与目标日
+        不符都属「上游输入缺失」→ `DataMissingError`（退出码 3）；`as_of`
+        不符时消息含源日期与目标日期两份值。
+    参数：
+        src_dir: 行情层输入根目录。
+        day: 目标交易日。
+    返回：无。
+    异常：
+        `DataMissingError`: `--src` 目录、meta 文件缺失/不可解析或 `as_of` 不符。
+    副作用：只读 `meta.json`。
+    """
+    if not src_dir.is_dir():
+        raise DataMissingError(f"--src 目录不存在：{src_dir}")
+    meta_path = src_dir / "meta.json"
+    if not meta_path.is_file():
+        raise DataMissingError(f"--src 缺少 meta.json：{meta_path}")
+    try:
+        raw: object = json.loads(meta_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        raise DataMissingError(f"--src 的 meta.json 无法解析：{meta_path}（{exc}）") from exc
+    if not isinstance(raw, dict):
+        raise DataMissingError(f"--src 的 meta.json 顶层不是 JSON 对象：{meta_path}")
+    as_of = raw.get("as_of")
+    if not isinstance(as_of, str) or as_of != day.isoformat():
+        raise DataMissingError(
+            f"--src 的 meta.json as_of={as_of} ≠ 目标日 {day.isoformat()}（文件：{meta_path}）"
+        )
+
+
+def _unique_gaps(gaps: Sequence[dict[str, str]]) -> list[dict[str, str]]:
+    """按 (code, field, error) 三元组去重缺口记录，保持首次出现顺序。
+
+    功能：同一缺口可能被不同数据集各自上报，写进共享的 `gaps_<d>.json` 前去重，
+        避免 count 虚高。
+    参数：
+        gaps: 缺口记录列表。
+    返回：
+        去重后的新列表（每项为浅拷贝）。
+    异常：无。
+    副作用：无。
+    """
+    seen: set[tuple[str, str, str]] = set()
+    unique: list[dict[str, str]] = []
+    for item in gaps:
+        marker = (item.get("code", ""), item.get("field", ""), item.get("error", ""))
+        if marker in seen:
+            continue
+        seen.add(marker)
+        unique.append(dict(item))
+    return unique
+
+
+def _write_dataset(
+    out_dir: Path,
+    day: date,
+    key: str,
+    rows: Sequence[dict[str, str]],
+    checks: dict[str, object],
+    gaps: Sequence[dict[str, str]],
+) -> None:
+    """把某数据集交给 writer 落盘（查表取前缀、子目录、列契约与口径串）。
+
+    功能：`writer.write_dataset` 的唯一调用点，保证三个数据集落盘口径一致。
+    参数：
+        out_dir: 派生层输出根。
+        day: 目标交易日。
+        key: 数据集键（必须在 `DATASET_SPECS` 内）。
+        rows: 行字典列表。
+        checks: 源侧校验计数字典（已含 elapsed_s）。
+        gaps: 本数据集缺口列表。
+    返回：无。
+    异常：
+        `ContractError`: 前缀未登记 BOM 约定或 manifest 冲突（由 writer 抛出）。
+    副作用：在 `out_dir` 下写 CSV/meta 并可能更新 bom_manifest.json。
+    """
+    spec = DATASET_SPECS[key]
+    writer.write_dataset(
+        out_dir,
+        day,
+        key=key,
+        prefix=spec.prefix,
+        subdir=spec.subdir,
+        columns=spec.columns,
+        rows=rows,
+        source=spec.source,
+        checks=checks,
+        gaps=len(gaps),
+        note=spec.note,
+    )
+
+
+def build(
+    day: date,
+    out_root: Path | None = None,
+    src_root: Path | None = None,
+    only: str | None = None,
+    skip: str | None = None,
+    workers: int | None = None,
+) -> list[BuildResult]:
+    """执行一次 build-hub：守卫 → 校验上游 → 逐数据集算并落盘 → 写 gaps。
+
+    功能：
+        按 `W1_DATASETS` 的固定顺序串行处理 `--only/--skip` 选中的数据集；
+        `tradable_pool` 复用同一份 universe 加载结果（只读一次源）。`universe`
+        的缺口归 universe 数据集；未选 universe 时归 tradable_pool，避免同一
+        缺口在共享 gaps 文件里重复计数。所有守卫与上游校验在创建输出目录之前
+        完成，失败时不会留下半成品目录。
+
+    参数：
+        day: 目标交易日。
+        out_root: 输出根；None 取 `config.DATA_HUB_BUILT_DIR`。
+        src_root: 行情层输入根；None 取 `config.COLLECT_OUT_DIR`。
+        only: `--only` 原始值或 None。
+        skip: `--skip` 原始值或 None。
+        workers: 并发数；None 取 `DEFAULT_WORKERS`，≤0 报用法错误（W1 串行）。
+
+    返回：
+        按执行顺序排列的 `BuildResult` 列表。
+
+    异常：
+        `UsageError`: 目录守卫命中、键非法、workers≤0 等（cli 层映射退出码 1）。
+        `DataMissingError`: `--src` 缺失或 meta `as_of` 不符（退出码 3）。
+        `ContractError`/`GateFailure`: 数据集取数或落盘校验失败（退出码 2）。
+
+    副作用：写 `--out` 指向的目录（CSV、meta、bom_manifest、gaps）；`--src` 只读。
+    """
+    out_dir = Path(out_root) if out_root is not None else config.DATA_HUB_BUILT_DIR
+    src_dir = Path(src_root) if src_root is not None else config.COLLECT_OUT_DIR
+    resolved_workers = DEFAULT_WORKERS if workers is None else workers
+    if resolved_workers <= 0:
+        raise UsageError(f"build-hub 的 --workers 必须为正整数，收到 {resolved_workers}")
+    _reject_readonly(out_dir, "--out")
+    _reject_readonly(src_dir, "--src")
+    _reject_out_in_src(out_dir, src_dir)
+    selected = _select_datasets(only, skip)
+    _validate_src(src_dir, day)
+
+    results: list[BuildResult] = []
+    all_gaps: list[dict[str, str]] = []
+    universe_cache: tuple[
+        list[dict[str, str]], dict[str, object], list[dict[str, str]]
+    ] | None = None
+
+    for key in selected:
+        started = time.perf_counter()
+        if key == "universe":
+            if universe_cache is None:
+                universe_cache = universe_a.load_universe(src_dir)
+            rows, checks, gaps = universe_cache
+        elif key == "tradable_pool":
+            if universe_cache is None:
+                universe_cache = universe_a.load_universe(src_dir)
+            rows, pool_checks = derived.apply_pool_rule(universe_cache[0])
+            checks = pool_checks
+            gaps = [] if "universe" in selected else list(universe_cache[2])
+        else:
+            rows, checks, gaps = price_index_a.load_price_index(src_dir, day)
+        elapsed_s = round(time.perf_counter() - started, ELAPSED_DECIMALS)
+        elapsed_ms = round(elapsed_s * 1000)
+        checks_with_time = dict(checks)
+        checks_with_time["elapsed_s"] = elapsed_s
+        _write_dataset(out_dir, day, key, rows, checks_with_time, gaps)
+        results.append(
+            BuildResult(key=key, rows=len(rows), elapsed_ms=elapsed_ms, gaps=len(gaps))
+        )
+        all_gaps.extend(gaps)
+
+    unique_gaps = _unique_gaps(all_gaps)
+    gaps_path = out_dir / f"gaps_{day.strftime('%Y%m%d')}.json"
+    hubmeta.write_json(gaps_path, hubmeta.gaps_payload(day, unique_gaps))
+    return results
+
+
+def run_build(args: argparse.Namespace) -> int:
+    """执行 `build-hub` 子命令：调用 `build` 并按 `--json` 或文本形态输出摘要。
+
+    功能：把解析结果转成 `build()` 入参；成功时按模式打印摘要并返回 0。
+        失败时项目异常原样上抛，由 `cli` 层统一映射退出码与失败 JSON。
+
+    参数：
+        args: 解析结果，含 `as_of`（date）、`out`、`src`、`only`、`skip`、
+            `workers`、`json_output`。
+
+    返回：
+        进程退出码，成功恒为 0。
+
+    异常：
+        `UsageError`/`DataMissingError`/`GateFailure`/`ContractError`: 原样上抛。
+
+    副作用：向标准输出写摘要行；写 `--out` 指向的目录。
+    """
+    day: date = args.as_of
+    json_requested = bool(getattr(args, "json_output", False))
+    started = time.perf_counter()
+    results = build(
+        day,
+        out_root=Path(args.out) if args.out else None,
+        src_root=Path(args.src) if args.src else None,
+        only=args.only,
+        skip=args.skip,
+        workers=args.workers,
+    )
+    elapsed_s = round(time.perf_counter() - started, ELAPSED_DECIMALS)
+    out_dir = Path(args.out) if args.out else config.DATA_HUB_BUILT_DIR
+    gaps_total = sum(item.gaps for item in results)
+    if json_requested:
+        payload: dict[str, object] = {
+            "ok": True,
+            "exit_code": 0,
+            "as_of": day.isoformat(),
+            "datasets": [
+                {
+                    "key": item.key,
+                    "rows": item.rows,
+                    "elapsed_ms": item.elapsed_ms,
+                    "gaps": item.gaps,
+                }
+                for item in results
+            ],
+            "gaps_total": gaps_total,
+            "out": str(out_dir),
+        }
+        print(json.dumps(payload, ensure_ascii=False))
+        return 0
+    for item in results:
+        print(f"[build-hub] {item.key} rows={item.rows} elapsed={item.elapsed_ms}ms")
+    rows_total = sum(item.rows for item in results)
+    print(
+        f"[build-hub] SUMMARY datasets={len(results)} rows_total={rows_total} "
+        f"gaps={gaps_total} elapsed={elapsed_s:.2f}s out={out_dir}"
+    )
+    return 0
