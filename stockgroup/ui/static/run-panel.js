@@ -26,15 +26,16 @@
 
   // 八个阶段：index 0 是界面侧的快照步骤（流水线没有这个阶段），
   // 1..7 的 pipeline 字段对应 run_progress.json 里的中文阶段名。
+  // W184：阶段名只用于整体进度折算与读屏播报，弹窗里不再渲染阶段明细行。
   var STAGES = [
-    { label: "准备快照", desc: "记下这次运行之前的库与产物，便于中途回滚", pipeline: null },
-    { label: "采集行情", desc: "抓最新一个交易日的行情与全池名单", pipeline: "采集行情" },
-    { label: "数据门禁", desc: "核对数据是否完整、能不能进后面几步", pipeline: "数据门禁" },
-    { label: "选股", desc: "按当前筛选口径挑出候选标的", pipeline: "选股" },
-    { label: "交易员决策", desc: "四个交易员各自定买卖与次日挂单", pipeline: "交易员决策" },
-    { label: "全轮校验", desc: "核对成交、持仓、资金与净值是否自洽", pipeline: "全轮校验" },
-    { label: "出报告", desc: "生成当日复盘报告与简报", pipeline: "报告" },
-    { label: "发邮件", desc: "把复盘结果发到指定邮箱", pipeline: "邮件" }
+    { label: "准备快照", pipeline: null },
+    { label: "采集行情", pipeline: "采集行情" },
+    { label: "数据门禁", pipeline: "数据门禁" },
+    { label: "选股", pipeline: "选股" },
+    { label: "交易员决策", pipeline: "交易员决策" },
+    { label: "全轮校验", pipeline: "全轮校验" },
+    { label: "出报告", pipeline: "报告" },
+    { label: "发邮件", pipeline: "邮件" }
   ];
 
   // 徽标文案逐字取设计方案 §3A；「只说不做」，本项目从不真发信
@@ -44,31 +45,6 @@
     SUCCESS: "已完成",
     FAILED: "失败",
     SKIP: "已跳过（未要求发信）"
-  };
-
-  // 徽标修饰类沿用 app.css 已有的五态（pending / running / ok / fail / skip）
-  var BADGE_CLASS = {
-    PENDING: "pending",
-    RUNNING: "running",
-    SUCCESS: "ok",
-    FAILED: "fail",
-    SKIP: "skip"
-  };
-
-  // .step 的整行底色修饰类（app.css：active / fail / skip）
-  var STEP_ROW_CLASS = {
-    RUNNING: " step--active",
-    FAILED: " step--fail",
-    SKIP: " step--skip"
-  };
-
-  // 结果摘要一律用人话，不回显进度文件里的 message（里面有目录名与计数器）
-  var SUMMARY = {
-    PENDING: "",
-    RUNNING: "正在跑这一步",
-    SUCCESS: "这一步已完成",
-    FAILED: "这一步没通过",
-    SKIP: "按当前参数不需要发信"
   };
 
   var state = {
@@ -142,43 +118,17 @@
     return "PENDING";
   }
 
-  function humanDuration(seconds) {
-    if (typeof seconds !== "number" || seconds < 0) {
-      return "";
-    }
-    var total = Math.round(seconds);
-    if (total < 60) {
-      return total + " 秒";
-    }
-    var minutes = Math.floor(total / 60);
-    var rest = total % 60;
-    return minutes + " 分 " + rest + " 秒";
-  }
-
-  // 把进度文件折算成「每一步处于哪一态」+ 已做到第几步
+  // 把进度文件折算成已做到第几步（W184：不再产出逐行状态，只要 reached）
   function computeView(prog) {
-    var kinds = [];
-    var i;
-    for (i = 0; i < TOTAL; i += 1) {
-      kinds.push("PENDING");
-    }
     var rawStages = (prog && prog.stages) || [];
-    for (var j = 0; j < rawStages.length; j += 1) {
-      var one = rawStages[j] || {};
-      var idx = indexOfPipeline(one.name);
-      if (idx >= 0) {
-        kinds[idx] = mapStatus(one.status);
-      }
-    }
-    var touched = rawStages.length > 0;
-    kinds[0] = touched ? "SUCCESS" : "PENDING";
-
-    var completed = 0;
+    // 快照步骤没有对应的进度文件条目：只要有任一阶段开始，它就已完成
+    var completed = rawStages.length > 0 ? 1 : 0;
     var running = false;
-    for (i = 0; i < kinds.length; i += 1) {
-      if (kinds[i] === "SUCCESS" || kinds[i] === "SKIP") {
+    for (var j = 0; j < rawStages.length; j += 1) {
+      var kind = mapStatus(rawStages[j] ? rawStages[j].status : "");
+      if (kind === "SUCCESS" || kind === "SKIP") {
         completed += 1;
-      } else if (kinds[i] === "RUNNING") {
+      } else if (kind === "RUNNING") {
         running = true;
       }
     }
@@ -186,16 +136,10 @@
     if (reached > TOTAL) {
       reached = TOTAL;
     }
-    var rawByName = {};
-    for (var k = 0; k < rawStages.length; k += 1) {
-      if (rawStages[k] && rawStages[k].name) {
-        rawByName[rawStages[k].name] = rawStages[k];
-      }
-    }
-    return { kinds: kinds, completed: completed, reached: reached, byName: rawByName };
+    return { reached: reached };
   }
 
-  // 顶部总进度：第 x / 8 阶段 + 百分比
+  // 总体进度：第 x / 8 阶段 + 百分比（W184 弹窗里唯一一根进度条）
   function renderProgress(reached) {
     var safe = typeof reached === "number" ? reached : 0;
     var pct = Math.round((safe / TOTAL) * 100);
@@ -284,72 +228,31 @@
     show(byId("stepProgressWrap"), true);
   }
 
+  // W184：阶段明细行不再渲染——空容器保持隐藏并清空，任何阶段名/描述/徽标/耗时都不进 DOM
   function renderSteps(view) {
     var host = byId("stepList");
     if (!host) {
       return;
     }
+    show(host, false);
     while (host.firstChild) {
       host.removeChild(host.firstChild);
-    }
-    for (var i = 0; i < STAGES.length; i += 1) {
-      var kind = view ? view.kinds[i] : "PENDING";
-      var badge = { cls: BADGE_CLASS[kind], text: BADGE[kind] };
-
-      // 结构照原型 00-首页.html:320：idx / name(含徽标+desc) / meta 三格栅格
-      var row = document.createElement("div");
-      row.className = "step" + (STEP_ROW_CLASS[kind] || "");
-      row.setAttribute("role", "listitem");
-
-      var idx = document.createElement("span");
-      idx.className = "step__idx";
-      idx.textContent = i + 1 < 10 ? "0" + (i + 1) : String(i + 1);
-
-      var name = document.createElement("span");
-      name.className = "step__name";
-      name.appendChild(document.createTextNode(STAGES[i].label));
-      name.appendChild(document.createTextNode(" "));
-      var tag = document.createElement("span");
-      tag.className = "badge badge--" + badge.cls;
-      tag.textContent = badge.text;
-      name.appendChild(tag);
-      var desc = document.createElement("span");
-      desc.className = "step__desc";
-      desc.textContent = STAGES[i].desc;
-      name.appendChild(desc);
-
-      var meta = document.createElement("span");
-      meta.className = "step__meta";
-      var elapsedText = "";
-      if (view && STAGES[i].pipeline && view.byName[STAGES[i].pipeline]) {
-        elapsedText = humanDuration(view.byName[STAGES[i].pipeline].elapsed_sec);
-      }
-      var time = document.createElement("span");
-      time.className = "step__time";
-      time.textContent = elapsedText;
-      var msg = document.createElement("span");
-      msg.className = "step__msg";
-      msg.textContent = SUMMARY[kind] || "";
-      meta.appendChild(time);
-      meta.appendChild(msg);
-
-      row.appendChild(idx);
-      row.appendChild(name);
-      row.appendChild(meta);
-      host.appendChild(row);
     }
   }
 
   // 点按钮后的第一个状态：只报「正在检查」，不提前渲染阶段明细（W137b）
+  // W184：检查态只留转圈 + 一句检查提示，进度条与底部「开始更新」按钮都不显示
   function renderChecking() {
-    show(byId("launchInDlg"), true);
+    show(byId("launchInDlg"), false);
     show(byId("runChecking"), true);
     show(byId("runDone"), false);
+    show(byId("confirmUpdated"), false);
     show(byId("runLoading"), false);
     show(byId("runError"), false);
     show(byId("runNotice"), false);
     show(byId("progressWrap"), false);
     show(byId("stepProgressWrap"), false);
+    show(byId("abortBtn"), false);
     text("dlgStateLabel", "检查中…");
     renderSteps(null);
   }
@@ -357,10 +260,10 @@
   // 点弹窗里的「开始更新」后、/api/run 尚未返回时的过渡态：
   // 明确告诉用户「正在启动」，两根进度条先收起，不显示 0% 冒充没在跑
   function renderLoading() {
-    show(byId("launchInDlg"), true);
+    show(byId("launchInDlg"), false);
     show(byId("runChecking"), true);
-    show(byId("runLoading"), true);
     show(byId("runDone"), false);
+    show(byId("confirmUpdated"), false);
     show(byId("runError"), false);
     show(byId("runNotice"), false);
     show(byId("progressWrap"), false);
@@ -372,23 +275,20 @@
   // 后端回 completed=true：今天的数据已经更新过，不重跑（W137b）
   // 只留一行「已完成 <日期> 的数据更新」，不渲染阶段列表，也不回显后端
   // reason（里面带着强制重跑参数的命令原文，贴出去等于把命令行给用户看）。
+  // W184：再给一个「确认」按钮，用户点了才关弹窗（不自动关、不刷新页面）。
   function renderCompleted(body) {
     var day = (body && (body.date || body.as_of)) || "今天";
     var line = "已完成 " + day + " 的数据更新";
     text("runDoneText", line);
     show(byId("runDone"), true);
+    show(byId("confirmUpdated"), true);
     show(byId("runChecking"), false);
     show(byId("runLoading"), false);
     show(byId("progressWrap"), false);
     show(byId("stepProgressWrap"), false);
     show(byId("runNotice"), false);
     show(byId("runError"), false);
-    var steps = byId("stepList");
-    if (steps) {
-      while (steps.firstChild) {
-        steps.removeChild(steps.firstChild);
-      }
-    }
+    renderSteps(null);
     show(byId("launchInDlg"), false);
     show(byId("abortBtn"), false);
     text("dlgStateLabel", "已完成");
@@ -419,6 +319,8 @@
     show(byId("runError"), true);
     show(byId("runLoading"), false);
     show(byId("progressWrap"), true);
+    show(byId("confirmUpdated"), false);
+    show(byId("runDone"), false);
     text("dlgStateLabel", "未完成");
     announce(title + "：" + reason);
   }
@@ -438,10 +340,12 @@
     }
     text("runErrorTitle", title);
     text("runNoticeTitle", title);
-    text("runNoticeBody", "库与报告都已更新，正在刷新页面上的数字。");
+    text("runNoticeBody", "");
     show(byId("runError"), false);
     show(byId("runNotice"), true);
     show(byId("runLoading"), false);
+    show(byId("runDone"), false);
+    show(byId("confirmUpdated"), false);
     text("dlgStateLabel", "已完成");
   }
 
@@ -451,6 +355,8 @@
     show(byId("runNotice"), true);
     show(byId("runError"), false);
     show(byId("runLoading"), false);
+    show(byId("runDone"), false);
+    show(byId("confirmUpdated"), false);
     text("dlgStateLabel", "已终止");
   }
 
@@ -458,6 +364,8 @@
     text("runErrorTitle", "没连上看板服务");
     text("runErrorText", "刷新页面再试；一直这样说明看板进程已经不在了。");
     show(byId("runError"), true);
+    show(byId("runDone"), false);
+    show(byId("confirmUpdated"), false);
     text("dlgStateLabel", "状态未知");
   }
 
@@ -494,7 +402,10 @@
 
   function applyProgress(prog, overall, asOf) {
     var view = computeView(prog);
+    // W184：一旦有真实进度（运行中/失败/完成/终止），检查态的转圈就收起
+    show(byId("runChecking"), false);
     show(byId("runDone"), false);
+    show(byId("confirmUpdated"), false);
     renderProgress(view.reached);
     renderStepProgress(prog);
     renderSteps(view);
@@ -551,6 +462,12 @@
           renderProgress(0);
           renderStepProgress(null);
           renderSteps(null);
+          // W184：未运行态不展示进度条（点按钮后先出检查态，不显示 0%）
+          show(byId("progressWrap"), false);
+          show(byId("stepProgressWrap"), false);
+          show(byId("runChecking"), false);
+          show(byId("runDone"), false);
+          show(byId("confirmUpdated"), false);
           show(byId("runLoading"), false);
           text("dlgStateLabel", "未运行");
           stopPolling();
@@ -564,6 +481,11 @@
         }
         stopPolling();
         if (overall === "SUCCESS") { announce("复盘完成"); }
+        // W184：轮询到 SUCCESS 且不是本次 watch → 走「已更新 + 确认」提示，不自动关、不刷新
+        if (overall === "SUCCESS" && !state.watched) {
+          renderCompleted({ date: data.run_date || data.as_of });
+          return;
+        }
         if (overall === "SUCCESS" || overall === "ABORTED") {
           scheduleReload();
         }
@@ -768,6 +690,7 @@
     renderSteps(null);
     show(byId("progressWrap"), false);
     show(byId("stepProgressWrap"), false);
+    show(byId("confirmUpdated"), false);
     setBusy(false);
   }
 
@@ -825,6 +748,13 @@
     var abortBtn = byId("abortBtn");
     if (abortBtn) {
       abortBtn.addEventListener("click", abortRun);
+    }
+    var confirmUpdated = byId("confirmUpdated");
+    if (confirmUpdated) {
+      // W184：已更新态点「确认」才关弹窗；不自动刷新，页面数字保持
+      confirmUpdated.addEventListener("click", function () {
+        closeDialogNow();
+      });
     }
     var stay = byId("confirmStay");
     if (stay) {

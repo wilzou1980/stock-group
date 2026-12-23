@@ -211,11 +211,11 @@ table.data .is-num {
   font-variant-numeric: tabular-nums;
 }
 
-/* 弹窗里唯一一处「数据日」（W139b：首页正文不再出现数据日） */
-.modal__dateline {
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-xs);
-  color: var(--fg-muted);
+/* W184：弹窗已去掉数据日行（用户口径：窗口里除了进度条什么都不要），
+   原来的 .modal__dateline 规则随之删除；已更新态的「确认」按钮靠左对齐，
+   不占满整行（modal__body 是纵向 flex）。 */
+.modal__body > #confirmUpdated {
+  align-self: flex-start;
 }
 
 /* ---------------------------------------------------------------------------

@@ -234,3 +234,62 @@ def test_js_comment_does_not_claim_no_db_write() -> None:
         "脚本头注释须如实说明落库由 CLI 子进程按 --commit 完成"
     )
     assert "不发任何业务参数" in text, "脚本仍须声明不发业务参数"
+
+
+def test_w184_dialog_html_has_no_stage_list_or_extra_copy(running_server: tuple[str, int]) -> None:
+    """W184：弹窗静态骨架不再带说明段、数据日行、阶段列表内容与加载说明。"""
+    _host, port = running_server
+    status, _headers, payload = _request(port, "GET", "/")
+    assert status == 200
+    html = payload.decode("utf-8")
+    assert '<dialog' in html and 'id="runDialog"' in html, "首页缺更新数据弹窗"
+    # 用户口径：窗口里除了进度条什么都不要 —— 说明段与数据日行整段删除
+    assert "modal__dek" not in html, "弹窗不应再有说明段 modal__dek"
+    assert 'id="runDlgDesc"' not in html, "弹窗不应再有说明段节点 runDlgDesc"
+    assert "modal__dateline" not in html, "弹窗不应再有数据日行 modal__dateline"
+    assert 'class="modal__dateline"' not in html, (
+        "首页 HTML 不得含 class=\"modal__dateline\"（W184 裁定：弹窗不再显示数据日行）"
+    )
+    assert 'id="runLoading"' not in html, "弹窗不应再有「正在读取复盘进度…」加载块"
+    # 已更新态的确认按钮存在且默认隐藏（由脚本在完成态显示）
+    assert 'id="confirmUpdated"' in html, "弹窗缺「确认」按钮"
+    assert re.search(r'<button[^>]*id="confirmUpdated"[^>]*hidden', html), (
+        "确认按钮须默认 hidden，只在已更新态显示"
+    )
+    # 阶段列表明细行不在静态 HTML 里出现；空容器保留并 hidden（脚本不再建行）
+    assert re.search(r'id="stepList"[^>]*hidden', html), "阶段列表容器须 hidden"
+    assert "准备快照" not in html, "静态弹窗不得出现阶段名「准备快照」"
+    assert "采集行情" not in html, "静态弹窗不得出现阶段名「采集行情」"
+    assert "正在跑这一步" not in html, "静态弹窗不得出现阶段说明「正在跑这一步」"
+    # 两根进度条仍在（运行态只显示进度条）
+    assert 'id="progressWrap"' in html and 'id="progressBar"' in html, "弹窗缺总体进度条"
+    assert 'id="stepProgressWrap"' in html and 'id="stepProgressBar"' in html, "弹窗缺步骤进度条"
+    # 检查态节点保留
+    assert 'id="runChecking"' in html, "弹窗缺检查态节点"
+    assert "正在检查今天的数据是否已更新" in html, "检查态提示文案须保留"
+    # 三个页面共用同一弹窗骨架
+    for path in ("/trading", "/issues"):
+        s2, _h2, p2 = _request(port, "GET", path)
+        assert s2 == 200
+        t2 = p2.decode("utf-8")
+        assert 'id="confirmUpdated"' in t2 and "modal__dek" not in t2, f"{path} 弹窗未同步 W184"
+
+
+def test_w184_js_does_not_build_stage_rows_and_completes_with_confirm() -> None:
+    """W184：脚本 renderSteps 不建任何阶段行；完成态给确认按钮，确认才关弹窗。"""
+    js = JS_PATH.read_text(encoding="utf-8")
+    # renderSteps 只剩隐藏并清空容器，不再建 .step 行
+    m = re.search(r"function renderSteps\(view\) \{(.*?)\n  \}", js, re.S)
+    assert m is not None, "缺 renderSteps 函数"
+    body = m.group(1)
+    assert 'show(host, false)' in body, "renderSteps 须把阶段容器隐藏"
+    assert "createElement" not in body and "STAGES" not in body, (
+        "renderSteps 不得再创建阶段行或引用阶段名"
+    )
+    assert 'byId("confirmUpdated")' in js, "脚本须绑定确认按钮"
+    # 阶段名仍保留在 STAGES 里仅用于进度折算与读屏播报，不再以行形式渲染
+    assert "desc:" not in js, "脚本不应再保留阶段行描述字段"
+    assert "已完成 " in js and "的数据更新" in js, "已更新态文案须为「已完成 <日期> 的数据更新」"
+    assert "function renderSuccess" in js and 'text("runNoticeBody", "")' in js, (
+        "运行完成提示的多余正文应收掉"
+    )

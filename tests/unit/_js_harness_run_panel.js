@@ -102,12 +102,13 @@ function stubFetch(url, opts) {
 }
 
 // ---------- window 桩 ----------
+let reloadCount = 0;
 const windowStub = {
   setTimeout(fn, ms) { timers.push({ fn, ms }); return timers.length; },
   clearTimeout() {},
   setInterval() { return 1; },
   clearInterval() {},
-  location: { reload() {} }
+  location: { reload() { reloadCount += 1; } }
 };
 
 // 场景 B/C 需要在脚本启动那次 fetchStatus 之前就备好路由，
@@ -133,6 +134,11 @@ if (scenario === "B1" || scenario === "C" || scenario === "E") {
     }
   };
 } else if (scenario === "B3") {
+  routes["GET /api/run-status"] = {
+    body: { overall_status: "NOT_STARTED", as_of: "2026-12-21", progress: {} }
+  };
+} else if (scenario === "F" || scenario === "G") {
+  // W184：点浮动按钮后先进入检查态；两种未更新/已更新分支共用的初始路由
   routes["GET /api/run-status"] = {
     body: { overall_status: "NOT_STARTED", as_of: "2026-12-21", progress: {} }
   };
@@ -339,6 +345,93 @@ async function main() {
       noticeHidden: byId("runNotice").hidden,
       abortCalled: abortCount > 0
     }));
+    return;
+  }
+
+  if (scenario === "F") {
+    // W184 已更新分支：检查态 → POST /api/run 回 completed=true →
+    // 一行「已完成 <日期> 的数据更新」+ 确认按钮 → 点确认才关弹窗，不刷新整页
+    routes["POST /api/run"] = { deferred: true };
+    byId("run-launch").dispatch("click");
+    const checking = {
+      dialogOpen: byId("runDialog").open,
+      checkingHidden: byId("runChecking").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      runDoneHidden: byId("runDone").hidden,
+      confirmHidden: byId("confirmUpdated").hidden,
+      launchInDlgHidden: byId("launchInDlg").hidden,
+      abortBtnHidden: byId("abortBtn").hidden,
+      rows: stepRows(),
+      stateLabel: textOf("dlgStateLabel")
+    };
+    deferreds.shift()({ ok: true, started: false, completed: true, date: "2026-12-23" });
+    await flush();
+    const completed = {
+      dialogOpen: byId("runDialog").open,
+      runDoneHidden: byId("runDone").hidden,
+      doneText: textOf("runDoneText"),
+      confirmHidden: byId("confirmUpdated").hidden,
+      checkingHidden: byId("runChecking").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      rows: stepRows(),
+      launchInDlgHidden: byId("launchInDlg").hidden,
+      abortBtnHidden: byId("abortBtn").hidden,
+      closedCount: dialogClosedCount,
+      reloadCount
+    };
+    byId("confirmUpdated").dispatch("click");
+    const afterConfirm = {
+      dialogOpen: byId("runDialog").open,
+      closedCount: dialogClosedCount,
+      reloadCount
+    };
+    process.stdout.write(JSON.stringify({ checking, completed, afterConfirm }));
+    return;
+  }
+
+  if (scenario === "G") {
+    // W184 运行中分支：POST /api/run 回 started=true → 轮询到 RUNNING →
+    // 只显示两根进度条，不渲染阶段明细行（DOM 里没有任何阶段行）
+    routes["POST /api/run"] = { body: { ok: true, started: true } };
+    routes["GET /api/run-status"] = {
+      body: {
+        overall_status: "RUNNING",
+        as_of: "2026-12-23",
+        progress: {
+          stages: [
+            { name: "采集行情", status: "OK" },
+            { name: "数据门禁", status: "RUNNING", progress: { done: 3, total: 10 } }
+          ]
+        }
+      }
+    };
+    byId("run-launch").dispatch("click");
+    const checking = {
+      checkingHidden: byId("runChecking").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      launchInDlgHidden: byId("launchInDlg").hidden,
+      rows: stepRows()
+    };
+    await flush();
+    const running = {
+      dialogOpen: byId("runDialog").open,
+      checkingHidden: byId("runChecking").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      progressText: textOf("progressText"),
+      overallPct: textOf("progressPct"),
+      stepName: textOf("stepProgressName"),
+      stepCount: textOf("stepProgressCount"),
+      rows: stepRows(),
+      abortBtnHidden: byId("abortBtn").hidden,
+      launchInDlgHidden: byId("launchInDlg").hidden,
+      confirmHidden: byId("confirmUpdated").hidden,
+      stateLabel: textOf("dlgStateLabel")
+    };
+    process.stdout.write(JSON.stringify({ checking, running }));
     return;
   }
 

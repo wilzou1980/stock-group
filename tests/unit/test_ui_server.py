@@ -1271,17 +1271,26 @@ def test_as_of_and_run_date_are_separate_fields() -> None:
 
 
 def test_page_marks_data_date_and_run_date(running_server: tuple[str, int]) -> None:
-    """数据日只出现在顶栏短标签与进度弹窗里，另两页仍标数据日与跑批日。
+    """数据日只在首页顶栏短标签出现 1 处；另两页仍标数据日与跑批日。
 
-    W149 口径：顶栏 chip 与弹窗日期行各一处，正文零命中；`/trading`、`/issues` 未受影响。
+    W149 口径经 W184 修订（经理 21:14 裁定）：弹窗数据日行已随「多余文字一律不要」
+    删除，首页整页「数据日」计数由 2 改为 1（仅顶栏 #dataChip），且弹窗内不得再含
+    .modal__dateline；`/trading`、`/issues` 另两页的「数据日」「跑批日」断言保留。
     """
     _host, port = running_server
 
     _status, _headers, payload = _request(port, "GET", "/")
     home = payload.decode("utf-8")
-    # W149：顶栏新增「数据日 MM-DD」短标签（设计稿 §3），仍要求正文零命中。
-    assert home.count("数据日") == 2, (
-        f"首页「数据日」应恰好 2 处（顶栏标签 + 弹窗），实际 {home.count('数据日')} 处"
+    # W184：顶栏「数据日 MM-DD」短标签是首页唯一一处数据日，弹窗数据日行已删除。
+    assert home.count("数据日") == 1, (
+        f"首页「数据日」应恰好 1 处（只剩顶栏 chip），实际 {home.count('数据日')} 处"
+    )
+    chip_count = home.count('id="dataChip"')
+    assert chip_count == 1, (
+        f"首页数据日短标签 #dataChip 应有且仅有 1 个，实际 {chip_count} 个"
+    )
+    assert 'class="modal__dateline"' not in home, (
+        "首页弹窗已删除数据日行，不应再出现 class=\"modal__dateline\""
     )
     main = re.search(r'<main class="page" id="main">(.*?)</main>', home, re.DOTALL)
     assert main is not None, "首页缺少正文容器"

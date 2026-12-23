@@ -243,33 +243,25 @@ def _rail(current: str) -> str:
 def _run_dialog(as_of: str = "") -> str:
     """渲染「更新数据」弹窗的静态骨架（无数据、无内联脚本）。
 
-    功能：需求单 2026-12-21 §一.3 的两段进度落在这份骨架上——
-          ① 第一部分「总体进度」：第 x / 8 阶段 + 总体进度条（百分比）；
-          ② 第二部分「当前步骤进度」：当前步骤名 + 步骤内进度条 +
-             「已完成 x / 总数」文字；
-          ③ 八个阶段以人话描述列出（文案见 /static/run-panel.js 的 STAGES）；
+    功能：W184 口径——弹窗只留进度条与必要提示，不再放说明段、数据日行与
+          阶段明细行（#stepList 为空容器并带 hidden，脚本不再建行）。
+          ① 检查态 #runChecking：转圈 + 一句「正在检查今天的数据是否已更新…」；
+          ② 已更新态 #runDone：一行「已完成 <日期> 的数据更新」+「确认」按钮；
+          ③ 运行态：总体进度 #progressWrap（第 x / 8 阶段 + 百分比）与
+             当前步骤进度 #stepProgressWrap 两根进度条；
           ④ 失败只显示一句人话原因，不暴露堆栈与文件名；
           ⑤ 运行中或启动中关闭要二次确认，并另有「终止并回滚」按钮。
-          W137b 追加两个一次性状态：点按钮后先出「正在检查…」（#runChecking），
-         服务端回 completed=true 时切「已完成 … 的数据更新」（#runDone），
-         后者只留一个关闭按钮，不渲染阶段列表与后端 reason 原文。
           进度与状态全部由 /static/run-panel.js 从 /api/run-status 填，
           这里只写结构与中性文案，不含任何示例数字。
     参数：
-        as_of: 数据日；W139b 口径要求它在整页只出现这一次（首页正文不再写）。
+        as_of: 数据日；W184 起弹窗不再显示数据日行，保留参数仅为兼容 _shell 调用。
     返回：
         `<dialog>` 的 HTML 片段。
     异常：无。
     副作用：无（纯函数）。
     """
-    as_of_line = (
-        f'    <p class="modal__dateline"><span class="num">数据日 {esc(as_of)}</span></p>\n'
-        if as_of
-        else ""
-    )
     return (
-        '<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle" '
-        'aria-describedby="runDlgDesc">\n'
+        '<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle">\n'
         '  <div class="modal__head">\n'
         '    <h2 class="modal__title" id="runDlgTitle">更新数据 · '
         '<span id="dlgStateLabel">未运行</span></h2>\n'
@@ -277,10 +269,6 @@ def _run_dialog(as_of: str = "") -> str:
         'data-close-dialog>×</button>\n'
         "  </div>\n"
         '  <div class="modal__body">\n'
-        '    <p class="modal__dek" id="runDlgDesc">点按钮后先检查今天的数据有没有'
-        "更新过：没更新就开始跑，已经更新过就直接告诉你结果。更新进行中关闭弹窗"
-        "需要确认：继续运行则更新不中断，终止并回滚则回到点击之前的状态。</p>\n"
-        f"{as_of_line}"
         '    <div class="run-loading" id="runChecking" role="status" hidden>\n'
         '      <span class="run-loading__spin" aria-hidden="true"></span>\n'
         "      <span>正在检查今天的数据是否已更新…</span>\n"
@@ -288,6 +276,9 @@ def _run_dialog(as_of: str = "") -> str:
         '    <div class="run-notice" id="runDone" role="status" hidden>\n'
         '      <div class="run-notice__title" id="runDoneText"></div>\n'
         "    </div>\n"
+        # W184：已更新态给一个明确的「确认」按钮，用户点了才关弹窗（不自动关）
+        '    <button type="button" class="btn btn--primary" '
+        'id="confirmUpdated" hidden>确认</button>\n'
         '    <div class="run-notice" id="runNotice" role="status" hidden>\n'
         '      <div class="run-notice__title" id="runNoticeTitle"></div>\n'
         '      <div class="run-notice__body" id="runNoticeBody"></div>\n'
@@ -316,13 +307,10 @@ def _run_dialog(as_of: str = "") -> str:
         '        <span id="stepProgressCount">已完成 0 / 1</span>\n'
         "      </div>\n"
         "    </div>\n"
-        '    <div id="runLoading" class="run-loading" role="status" hidden>\n'
-        '      <span class="run-loading__spin" aria-hidden="true"></span>\n'
-        "      <span>正在读取复盘进度…</span>\n"
-        "    </div>\n"
         # 状态变化播报（视觉隐藏）：只为读屏软件，不重复朗读阶段列表
         '    <span class="sr-only" id="runAnnounce" role="status" aria-live="polite"></span>\n'
-        '    <div class="steps" id="stepList" role="list"></div>\n'
+        # W184：阶段明细行不再渲染；空容器保留并 hidden，避免旧样式/旧断言误解析
+        '    <div class="steps" id="stepList" role="list" hidden></div>\n'
         '    <div class="run-error" id="runError" role="alert" hidden>\n'
         '      <div class="run-error__title" id="runErrorTitle"></div>\n'
         '      <p class="run-error__body" id="runErrorText"></p>\n'
@@ -342,7 +330,7 @@ def _run_dialog(as_of: str = "") -> str:
         '  <div class="modal__foot">\n'
         '    <button type="button" class="btn btn--danger" id="abortBtn" hidden>'
         "终止并回滚</button>\n"
-        '    <button type="button" class="btn btn--primary" id="launchInDlg">'
+        '    <button type="button" class="btn btn--primary" id="launchInDlg" hidden>'
         "开始更新</button>\n"
         '    <button type="button" class="btn btn--ghost" data-close-dialog>'
         "关闭</button>\n"

@@ -141,12 +141,9 @@ def test_abort_409_reports_no_rollback_instead_of_pretending_running() -> None:
     assert after["noticeHidden"] is False, "提示必须可见"
     assert after["stateLabel"] == "未运行", "收到 409 后状态文案应回「未运行」，不得仍显示进行中"
     assert after["errorHidden"] is True, "这不是失败态，不应弹错误区"
-    # W168 P3：409 后步骤列表立即清掉「进行中」残留，不等 1600ms 自动关弹窗
-    assert "进行中" not in "".join(row["text"] for row in after["rows"]), (
-        f"409 后步骤列表不得残留进行中，实际 {after['rows']!r}"
-    )
-    assert "待开始" in "".join(row["text"] for row in after["rows"]), (
-        "409 后步骤列表应回初始待开始态"
+    # W184：阶段明细行已不再渲染（DOM 里也不建行），409 后 naturally 没有残留
+    assert after["rows"] == [], (
+        f"W184 口径下弹窗不再渲染阶段明细行，409 后应为空，实际 {after['rows']!r}"
     )
     assert after["abortBtnHidden"] is True, "409 后终止按钮应隐藏"
     assert after["progressWrapHidden"] is True, "409 后总进度条应收起"
@@ -169,8 +166,8 @@ def test_abort_409_subprocess_already_exited_uses_accurate_copy() -> None:
     assert after["stateLabel"] == "未运行", "收到 409 后状态文案应回「未运行」"
     assert after["errorHidden"] is True, "这不是失败态，不应弹错误区"
     assert after["noticeHidden"] is False, "提示必须可见"
-    assert "进行中" not in "".join(row["text"] for row in after["rows"]), (
-        f"409 后步骤列表不得残留进行中，实际 {after['rows']!r}"
+    assert after["rows"] == [], (
+        f"W184 口径下弹窗不再渲染阶段明细行，409 后应为空，实际 {after['rows']!r}"
     )
     assert after["abortBtnHidden"] is True, "409 后终止按钮应隐藏"
     assert out["afterTimer"]["dialogOpen"] is False, "提示展示后应关闭弹窗"
@@ -187,3 +184,66 @@ def test_run_panel_js_syntax_is_valid() -> None:
         timeout=60,
     )
     assert proc.returncode == 0, f"run-panel.js 语法错误：\n{proc.stderr}"
+
+
+def test_w184_updated_day_prompts_and_closes_only_on_confirm() -> None:
+    """W184：点更新 → 检查态（无进度条/无阶段行）→ 已更新提示 + 确认按钮，点确认才关。"""
+    out = _run("F")
+    checking = out["checking"]
+    assert checking["dialogOpen"] is True, "点击首页按钮后弹窗应立即打开"
+    assert checking["checkingHidden"] is False, "首先进入检查态（转圈 + 一句检查提示）"
+    assert checking["progressWrapHidden"] is True, "检查态不显示总体进度条"
+    assert checking["stepProgressWrapHidden"] is True, "检查态不显示步骤进度条"
+    assert checking["runDoneHidden"] is True, "检查态不显示已更新提示"
+    assert checking["confirmHidden"] is True, "检查态不显示确认按钮"
+    assert checking["launchInDlgHidden"] is True, "检查态不显示底部「开始更新」按钮"
+    assert checking["abortBtnHidden"] is True, "检查态不显示终止按钮"
+    assert checking["rows"] == [], "检查态不得渲染任何阶段明细行"
+
+    done = out["completed"]
+    assert done["dialogOpen"] is True, "已更新态不自动关弹窗"
+    assert done["runDoneHidden"] is False, "已更新态须显示一行提示"
+    assert done["doneText"] == "已完成 2026-12-23 的数据更新", (
+        f"已更新文案须逐字为「已完成 <日期> 的数据更新」，实际 {done['doneText']!r}"
+    )
+    assert done["confirmHidden"] is False, "已更新态须显示「确认」按钮"
+    assert done["checkingHidden"] is True, "已更新态收起检查态"
+    assert done["progressWrapHidden"] is True, "已更新态不得显示进度条"
+    assert done["stepProgressWrapHidden"] is True, "已更新态不得显示步骤进度条"
+    assert done["rows"] == [], "已更新态不得渲染阶段明细行"
+    assert done["launchInDlgHidden"] is True, "已更新态不显示底部「开始更新」"
+    assert done["abortBtnHidden"] is True, "已更新态不显示终止按钮"
+    assert done["closedCount"] == 0, "已更新态弹出提示后不得自动关闭"
+    assert done["reloadCount"] == 0, "已更新态不得触发整页刷新"
+
+    after = out["afterConfirm"]
+    assert after["dialogOpen"] is False, "点「确认」后应关闭弹窗"
+    assert after["closedCount"] == 1, "点「确认」应只关闭一次"
+    assert after["reloadCount"] == 0, "点确认关闭后不应自动刷新整页（页面数字保持）"
+
+
+def test_w184_not_updated_shows_only_progress_bars_without_stage_rows() -> None:
+    """W184：未更新 → 进入运行态，只显示两根进度条；阶段明细行 DOM 里一个都不建。"""
+    out = _run("G")
+    checking = out["checking"]
+    assert checking["checkingHidden"] is False, "点击后先进入检查态"
+    assert checking["progressWrapHidden"] is True, "检查态不显示进度条"
+    assert checking["launchInDlgHidden"] is True, "检查态不显示底部「开始更新」"
+    assert checking["rows"] == [], "检查态无阶段明细行"
+
+    running = out["running"]
+    assert running["dialogOpen"] is True, "运行态弹窗保持打开"
+    assert running["checkingHidden"] is True, "运行态收起检查态"
+    assert running["progressWrapHidden"] is False, "运行态显示总体进度条"
+    assert running["stepProgressWrapHidden"] is False, "运行态显示当前步骤进度条"
+    assert running["progressText"] == "第 3 / 8 阶段", (
+        f"总体进度按已完成阶段折算：实际 {running['progressText']!r}"
+    )
+    assert running["overallPct"] == "38%", f"总体百分比应为 38%，实际 {running['overallPct']!r}"
+    assert running["stepName"] == "数据门禁", "步骤进度条取 RUNNING 阶段的名称"
+    assert running["stepCount"] == "已完成 3 / 10", "步骤内计数取真实 progress.done/total"
+    assert running["rows"] == [], "运行态不得在 DOM 里渲染任何阶段明细行"
+    assert running["abortBtnHidden"] is False, "运行态保留终止按钮"
+    assert running["launchInDlgHidden"] is True, "运行态不显示底部「开始更新」"
+    assert running["confirmHidden"] is True, "运行态不显示「确认」按钮"
+    assert running["stateLabel"] == "进行中", "运行态状态短字保留「进行中」"

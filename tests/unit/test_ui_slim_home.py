@@ -304,10 +304,11 @@ def test_home_keeps_only_holdings(running_server: tuple[str, int]) -> None:
 def test_data_day_chip_lives_in_topbar_not_body(
     running_server: tuple[str, int],
 ) -> None:
-    """W149：数据日短标签是顶栏骨架的一部分，正文里一处都不许出现。
+    """W149+W184：数据日短标签只因在顶栏骨架，正文与弹窗里一处都不许出现。
 
-    判据分三层：①顶栏有 `#dataChip` 且写着「数据日 MM-DD」；
-    ②整页「数据日」恰好 2 处（顶栏 chip + 弹窗日期行）；③正文零命中。
+    判据分四层：①顶栏有 `#dataChip` 且写着「数据日 MM-DD」且仅 1 个；
+    ②整页「数据日」恰好 1 处（只剩顶栏 chip）；③正文零命中；
+    ④弹窗数据日行（.modal__dateline）已按经理 21:14 裁定删除，整页不得再出现。
     """
     _host, port = running_server
     text = _home_html(port)
@@ -316,13 +317,15 @@ def test_data_day_chip_lives_in_topbar_not_body(
         r'<span class="chip" id="dataChip">数据日 ([0-9]{2}-[0-9]{2})</span>', text
     )
     assert chip is not None, "顶栏缺数据日短标签（#dataChip）"
-    assert text.count("数据日") == 2, (
-        f"「数据日」应只在顶栏 chip 与弹窗日期行各 1 处，实际 {text.count('数据日')} 处"
+    chip_count = text.count('id="dataChip"')
+    assert chip_count == 1, f"顶栏数据日短标签 #dataChip 应有且仅有 1 个，实际 {chip_count} 个"
+    assert text.count("数据日") == 1, (
+        f"「数据日」应只在顶栏 chip 出现 1 处，实际 {text.count('数据日')} 处"
     )
     assert "数据日" not in _main_body(text), "「数据日」不应出现在正文"
-    dock = re.search(r'<p class="modal__dateline">(.*?)</p>', text, re.DOTALL)
-    assert dock is not None, "弹窗里缺少数据日那一行（.modal__dateline）"
-    assert "数据日" in dock.group(1), f"弹窗内数据日行内容异常：{dock.group(1)}"
+    assert "modal__dateline" not in text, (
+        "弹窗数据日行（.modal__dateline）已删除，整页不应再出现（W184，经理 21:14 裁定）"
+    )
 
 
 def test_dialog_completed_state_shows_one_line_and_close_only(
