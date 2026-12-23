@@ -10,15 +10,15 @@
 **所有命令**：默认从 `data/stockgroup.db` 读写，`--db <path>` 可覆盖；`--json` 输出机器可读。
 
 **章程约定**：
-- 命令章节统一 `## 命令 <序号>. <命令名>`，序号 **1~17 连续、不跳号**（2026-12-14 W232 新增命令 14 `switches`；2026-12-15 W237 新增命令 15 `settle-orders`；2026-12-15 W242 补命令 16 `settle-buys`、命令 17 `k1` 专章）。
-- **章节序号 = 已注册子命令数（2026-12-15 W242 补两章后差异清零）**：本文有专章 **17** 条，实测 `python -m stockgroup -h | grep -c "^    [a-z]"` = **17**（W242 实跑；子命令 `init/account/ingest/collect/ingest-hub/check/trader/settle-buys/screen/report/run/caliber-diff/bench/k1/ui/switches/settle-orders`，与命令 1~17 一一对应，但两队顺序不同：`collect` 注册在 `ingest` 之后、命令 12 在命令 11 之后；`settle-buys` 注册在 `trader` 之后、命令 16 在命令 15 之后；`k1` 注册在 `bench` 之后、命令 17 在命令 16 之后）。`settle-buys`、`k1` 已于 **2026-12-15 W242 补专章**（见命令 16 / 17 状态注记）；`ui`、`switches`、`settle-orders` 已分别于 2026-12-15 W238/W239 注册并实现（见命令 13 / 14 / 15 状态注记）。不得据此推断「有章节即已实现」。
+- 命令章节统一 `## 命令 <序号>. <命令名>`，序号 **1~18 连续、不跳号**（2026-12-14 W232 新增命令 14 `switches`；2026-12-15 W237 新增命令 15 `settle-orders`；2026-12-15 W242 补命令 16 `settle-buys`、命令 17 `k1` 专章；2026-12-24 W195 新增命令 18 `build-hub` 专章）。
+- **章节序号 = 已注册子命令数（2026-12-24 W195 补命令 18 后差异清零）**：本文有专章 **18** 条，实测 `python -m stockgroup -h | grep -c "^    [a-z]"` = **18**（2026-12-24 开发经理实跑；子命令在 W242 的 17 条基础上新增 `build-hub`，见命令 18）。`settle-buys`、`k1` 已于 **2026-12-15 W242 补专章**（见命令 16 / 17 状态注记）；`ui`、`switches`、`settle-orders` 已分别于 2026-12-15 W238/W239 注册并实现（见命令 13 / 14 / 15 状态注记）；`build-hub` 已于 2026-12-24 W191 注册并实现一期 W1 三类，见命令 18 状态注记。不得据此推断「有章节即已实现」。
 - 非命令章节集中在文末，统一 `## 附录 A/B/C/D`。
 - 各命令末尾的「**退出码**」一行只列该命令可能返回的码；码的含义与触发条件见 **附录 B**。
 - 日期一律按**位置参数**传，两种书写格式的归一化规则见 **附录 A**。
 - `--json` 的通用形态、字段类型约定与各命令字段表见 **附录 D**。
 - 门禁明细 `gates_<YYYYMMDD>.json` 的结构与 UI 只读读取器（`stockgroup/ui/sources.py`）的字段契约，权威定义见 `specs/001-stockgroup-pipeline/data-model.md` §8（权威 data-model 在 `specs/001-stockgroup-pipeline/data-model.md`，非 `contracts/` 下）。
 
-**命令清单（本文 17 章 = 实测已注册 17 个子命令，差异已清零，见上条）**：`init`（命令 1）、`account init`（命令 2）、`ingest`（命令 3）、`ingest-hub`（命令 4）、`check`（命令 5）、`trader`（命令 6）、`screen`（命令 7）、`report`（命令 8）、`run`（命令 9）、`caliber-diff`（命令 10）、`bench`（命令 11）、`collect`（命令 12）、`ui`（命令 13，**2026-12-15 W238 已注册**，见该节状态注记）、`switches`（命令 14，**2026-12-15 W238 已实现**，见该节状态注记）、`settle-orders`（命令 15，**2026-12-15 W239 已实现**，见该节状态注记）、`settle-buys`（命令 16，**2026-12-15 W242 补专章**，实现早于本章，见该节状态注记）、`k1`（命令 17，**2026-12-15 W242 补专章**，实现早于本章，见该节状态注记）。
+**命令清单（本文 18 章 = 实测已注册 18 个子命令，差异已清零，见上条）**：`init`（命令 1）、`account init`（命令 2）、`ingest`（命令 3）、`ingest-hub`（命令 4）、`check`（命令 5）、`trader`（命令 6）、`screen`（命令 7）、`report`（命令 8）、`run`（命令 9）、`caliber-diff`（命令 10）、`bench`（命令 11）、`collect`（命令 12）、`ui`（命令 13，**2026-12-15 W238 已注册**，见该节状态注记）、`switches`（命令 14，**2026-12-15 W238 已实现**，见该节状态注记）、`settle-orders`（命令 15，**2026-12-15 W239 已实现**，见该节状态注记）、`settle-buys`（命令 16，**2026-12-15 W242 补专章**，实现早于本章，见该节状态注记）、`k1`（命令 17，**2026-12-15 W242 补专章**，实现早于本章，见该节状态注记）、`build-hub`（命令 18，**2026-12-24 W195 补专章，W191 已注册并实现一期 W1**，见该节状态注记）。
 
 > **已补（2026-12-15 W242）**：原先登记的「已注册但本文尚无专章的两条」`settle-buys`、`k1` 已分别补为**命令 16**（§16）与**命令 17**（§17）；缺口清零，`-h` 实测 17 条子命令与本文 17 章一一对应。当时登记（2026-12-14 实跑 `-h` 列出、grep 全文零命中）的两条帮助原文「`settle-buys` 把买入成交计划落库（写 trade/holding/ratchet/stopcount 与现金）」「`k1` 跑关卡 1 的八条数据入库判据（K1-1~K1-8）」保留为追溯记录。原先「参数、输出、退出码、幂等口径均未在本文定义」的状态已由 §16/§17 解除；章节安全阀说明见 §16/§17 状态注记。
 
@@ -1343,7 +1343,7 @@ python -m stockgroup switches [--json]
 ```
 ingest   program  module       # 序1 采集入库
 collect  program  module       # 序2 真采集
-hub      legacy   dead-key     # 序3 派生层
+hub      legacy   module       # 序3 派生层
 gate     program  module       # 序4 门禁
 screen   legacy   artifact     # 序5 选股
 trader   legacy   artifact     # 序6 交易员
@@ -1371,7 +1371,7 @@ run      legacy   module       # 序9 编排
   "switches": {
     "ingest":  {"source": "program", "kind": "module"},
     "collect": {"source": "program", "kind": "module"},
-    "hub":     {"source": "legacy",  "kind": "dead-key"},
+    "hub":     {"source": "legacy",  "kind": "module"},
     "gate":    {"source": "program", "kind": "module"},
     "screen":  {"source": "legacy",  "kind": "artifact"},
     "trader":  {"source": "legacy",  "kind": "artifact"},
@@ -1398,7 +1398,9 @@ run      legacy   module       # 序9 编排
 |---|---|---|---|
 | `module` | 真开关：换的是「程序做 / 旧做法不做」 | `ingest`、`collect`、`gate`、`ledger`、`report`、`run` | 走另一条真实代码路径，行为不同、可断言（ADR §5.2） |
 | `artifact` | **产物切换**：换的是「读程序产物 / 读 Bot 产物」，**不是模块回退** | `screen`、`trader` | 读 `legacy` 指定目录的 Bot 产物，程序不重算 |
-| `dead-key` | **死键**：不存在可回退路径，切它**不改变任何行为** | `hub` | 无变化（`hub` 两路读同一份 `data_hub`） |
+| `dead-key` | **死键**：不存在可回退路径，切它**不改变任何行为** | 现无（`hub` 已于 2026-12-24 按设计 D-03 由 `dead-key` 改 `module`，见下） | 无变化 |
+
+**`hub` 的归属变更（2026-12-24，设计 `docs/架构/派生层生产设计_20261223.md` D-03）**：`hub` 由死键改为**真开关 `module`**，`source_of("hub")` 生效——`hub=program` 读 `DATA_HUB_BUILT_DIR`（`data/hub`），`hub=legacy` 读 `DATA_HUB_DIR`（BOT `data_hub`），两路经唯一裁决点 `config.hub_root()` 取根。**接线落地在 W4**；W4 落地前 `config.SWITCH_KINDS["hub"]` 仍是 `dead-key`，本节按目标契约写，实现方须在 W4 同步改 `config.py` 与 `tests/unit/test_switches.py:69`。
 
 **`ingest` 的归属已裁定（开发经理 2026-12-14，W234）：按真开关处理，第三列 `ingest = module`。** 原 ADR §一.4 与 §四序 1 判「死键」，与 §5.1 样例、§5.2 双侧断言自相矛盾；裁定取后者——`program` 源目录 = `COLLECT_OUT_DIR`、`legacy` 源目录 = `TRADE_DATA_DIR`，两条都是真实可走路径，§5.2 断言表照此。ADR §一.4 / §四序 1 / §5.1 已同步改。**残留事实（不影响裁定）**：`ingest` 的 `legacy` 侧与 `collect` 的 `legacy` 侧同指 `TRADE_DATA_DIR`，但 `collect` legacy 额外要求「不抓数」，两条键行为仍可区分。
 
@@ -1515,13 +1517,13 @@ ADR 文件正文未改（非本人创建，遵守 C-01），以本节与定稿�
 
 ### 14.10 逐模块唯一接线点（重写 ADR §3.3 的契约版）
 
-**总原则**：每个键**只在一处**读 `config.source_of("<键>")`（下表「唯一裁决点」列）；其余代码只消费裁决结果（路径/分支/异常），不得再读 `source_of`。`hub` 是死键：**不读 `source_of("hub")`**，`switch_report` 仍报 `dead-key`。
+**总原则**：每个键**只在一处**读 `config.source_of("<键>")`（下表「唯一裁决点」列）；其余代码只消费裁决结果（路径/分支/异常），不得再读 `source_of`。~~`hub` 是死键：**不读 `source_of("hub")`**，`switch_report` 仍报 `dead-key`。~~ → **2026-12-24 更新**：`hub` 改为真开关，唯一裁决点 `config.hub_root()`（内部读 `source_of("hub")`），见下表。
 
 | 键 | 唯一裁决点（全仓唯一读 `source_of` 处） | `program` 侧行为 | `legacy` 侧行为 |
 |---|---|---|---|
 | `ingest` | `cli/commands.py:175 cmd_ingest`，读点 `:217 source_root` | `source_root = config.COLLECT_OUT_DIR`，store 调用必须包 `with _source_root(source_root):`（`csvio.dataset_dir` 读 `config.TRADE_DATA_DIR`，只改局部变量无效） | `source_root = config.TRADE_DATA_DIR`（现状） |
 | `collect` | `cli/commands.py:1117 _collect_impl`，分支在 `:1142` 取 `out_dir` 之前 | 现状：`:1157 fetch.collect_all(out_dir)` → `:1177 with _source_root(out_dir): store.ingest_since(...)` | 不调 `fetch.collect_all`、不写 `COLLECT_OUT_DIR`；`with _source_root(config.TRADE_DATA_DIR): store.ingest_all(conn)`；`--out` 不生效 |
-| `hub` | **无**（死键） | `commands.py:361` / `:522` 恒 `config.DATA_HUB_DIR` | 同 `program` |
+| `hub` | 新增 `config.hub_root()`（唯一读 `source_of("hub")`；消费点 `commands.py:409/:589/:751-752`、`ingest_hub.py:2189`、`port_impl.py:258`、`report_run.py:442`、`ui/sources.py:510`） | `hub_root() = config.DATA_HUB_BUILT_DIR`（`data/hub`）；缺目录由各消费点现有 `DataMissingError` 报出，不回落 legacy | `hub_root() = config.DATA_HUB_DIR`（BOT `data_hub`，现状） |
 | `gate` | 新增 `data/check.py:gate_enabled()`（紧邻 `:1299 run_check` 之前；唯一读 `source_of("gate")`）。调用点：`commands.py:492 cmd_check`（`:526` 调 `run_check` 前）、`pipeline/runner.py:548 _stage_check`（`:577` 调 `cmd_check` 前）、`:1126 _stage_gates`、`:1239 _stage_gates_recheck`（经 `:1297 _call_gates`） | 现状：四处照跑 `run_check` / `run_gates` | 四处全跳过、阶段记 OK；`_stage_check` 不调 `cmd_check`；`_stage_gates` / `_stage_gates_recheck` 不调 `run_gates` |
 | `screen` | `cli/commands.py:644 cmd_screen`，分支在 `:650` 打开库之前 | 现状：`:694` 端口 → `screener.tier.screen`（`:123`）→ `self_check` → 写 `screen_<d>.json` + `全量明细_<d>.csv` | 读 legacy `tiered_<d>.json` → 适配器转同形 → 写同名一对产物；**不调** `screener.tier.screen`；缺件退 3、不可适配退 2；不回落 |
 | `trader` | `cli/trader_run.py:736 build_payload`（首行读 `source_of("trader")`） | 现状程序算法；消费方 `trader_run.py:99/:274`、`runner.py:937`、`report_run.py:311` 不改 | 读 legacy 三份 md → 同形 payload 并附 `"legacy_artifact": true`；缺件退 3、不可适配退 2；不回落 |
@@ -1564,7 +1566,7 @@ PYTHONPATH=./vendor "$PY" -m pytest tests/integration/test_switch_wiring.py -q
 | A-04 | ingest=program | `store.ingest_all` 调用期间 `config.TRADE_DATA_DIR` 指向 fixture `COLLECT_OUT_DIR`（`_source_root` 生效）且行数来自该 fixture |
 | A-05 | ingest=legacy | `store.ingest_all` 调用期间 `config.TRADE_DATA_DIR` 指向 fixture legacy 目录；退出 0 |
 | A-06 | ingest=program 缺数据 | fixture `COLLECT_OUT_DIR` 无 K 线 CSV 而 legacy 目录有 → 退出 3（`data_missing`），`store.ingest_*` 0 次（不回落 legacy） |
-| A-07 | hub（死键） | `grep -rn 'source_of("hub")' stockgroup --include=*.py` → 0 行；`switches` 输出 hub 第三列恒 `dead-key`；两取值下 `cmd_ingest_hub` 源目录恒 `config.DATA_HUB_DIR` |
+| A-07 | hub（2026-12-24 改真开关） | `grep -rn 'source_of("hub")' stockgroup --include=*.py` → 只允许 `config.py` 的 `hub_root()` 一处；`switches` 输出 hub 第三列恒 `module`；`hub=program` 时 `cmd_ingest_hub` 源目录为 `config.DATA_HUB_BUILT_DIR`、`hub=legacy` 为 `config.DATA_HUB_DIR` |
 | A-08 | gate=program | `cmd_check` 调 `check.run_check` 1 次；按可控 `CheckResult` 桩退 0 或 2 |
 | A-09 | gate=legacy | `cmd_check` 退 0、`check.run_check` 0 次；stdout 文本含 `gate=legacy`；`--json` 为 `{"ok": true, "exit_code": 0, "as_of": "...", "skipped": true, "skip_reason": "gate=legacy"}`；缺 `DATA_HUB_DIR` 也退 0 |
 | A-10 | gate=legacy 在 run | `_stage_check` 不调 `cmd_check`；`_stage_gates` / `_stage_gates_recheck` 不调 `run_gates`；两阶段状态 OK、message 含 `gate=legacy` |
@@ -2007,6 +2009,93 @@ cp data/stockgroup.db $E/copy.db
 
 ---
 
+## 命令 18. `build-hub` — 自产派生层（**2026-12-24 W195 补专章；W191 已注册并实现一期 W1 三类**）
+
+> **当前实现状态（2026-12-24 开发经理实测，HEAD `dff14cc`）**：
+> - 已注册 `build-hub`（`python -m stockgroup -h | grep -c "^    [a-z]"` 实测 **18**），命令文本 `自产派生层数据（build-hub 自产）`。
+> - 一期目前只实现了 **W1 的三类**：`universe`、`tradable_pool`、`price_index`；`--only` 只接受这三键（其余 W2/W3 键报「不在 W1 实现范围」退 1）。W2（snapshot/snapshot_etf/valuation/pct_local/moneyflow）、W3（f10/indicators/lhb/block）、W4（hub 开关接线）落地后本注记随实现更新。
+> - 本节按 `docs/架构/派生层生产设计_20261223.md` §1.2 逐字落地；与设计冲突时以设计为准并回头改本节。`--workers` 只收下并校验为正，W1 三类串行，不并发。
+> - 实现：`stockgroup/data/hubbuild/{build,writer,meta,derived,reports}.py` 与 `sources/{universe_a,price_index_a}.py`（W1，后端开发工程师）。
+
+### 18.1 命令形式
+
+```
+python -m stockgroup build-hub <YYYYMMDD> [--out DIR] [--src DIR] [--only a,b] [--skip a,b] [--workers N] [--json]
+```
+
+| 参数 | 必填 | 含义 |
+|---|---|---|
+| `<YYYYMMDD>` | 是 | 目标交易日；也接受 `YYYY-MM-DD`（附录 A）；非法 → 退 1 |
+| `--out DIR` | 否 | 输出根；缺省 `config.DATA_HUB_BUILT_DIR`（`data/hub`）；命中 `D:\AI文档\BOT` 或其子目录 / 落在 `--src` 之内 → 退 1，消息含被拒路径 |
+| `--src DIR` | 否 | 行情层输入根（`universe.csv`、`daily/`、`etf/`、`index/`、`quotes_latest.csv`、`meta.json` 所在目录）；缺省 `config.COLLECT_OUT_DIR`（`data/collect`）；必须是 `<src>/meta.json` 的 `as_of` == 目标日，不符 → 退 3，消息含两份日期；命中 BOT 只读区 → 退 1；**只读不写** |
+| `--only a,b` / `--skip a,b` | 否 | 逗号分隔数据集键；键必须在 `contracts.CSV_COLUMNS` 内且在本期实现范围（当前 W1 三键）；未知键、范围外键、同键同时出现 → 退 1 |
+| `--workers N` | 否 | 并发数，缺省 16；≤0 → 退 1；W1 串行，不并发 |
+| `--json` | 否 | stdout 单行 JSON；见 §18.4 |
+
+### 18.2 输出（文本模式）
+
+```
+[build-hub] universe rows=4606 elapsed=12ms
+[build-hub] tradable_pool rows=4422 elapsed=3ms
+[build-hub] price_index rows=4606 elapsed=18ms
+[build-hub] SUMMARY datasets=3 rows_total=13634 gaps=0 elapsed=3.27s out=<dir>
+```
+
+- 每个数据集一行 `[build-hub] <key> rows=<n> elapsed=<ms>ms`，按规范序输出（`--only` 过滤后保持固定序）。
+- 末行 `[build-hub] SUMMARY datasets=<k> rows_total=<n> gaps=<g> elapsed=<s> out=<dir>`。
+
+### 18.3 退出码（附录 B 的子集）
+
+| 码 | 触发 |
+|---:|---|
+| `0` | 本次请求的全部数据集落盘成功 |
+| `1` | 用法/参数/守卫错误：日期非法、`--out`/`--src` 指 BOT 只读区或 `--out` 落在 `--src` 内、`--only`/`--skip` 未知键或范围外键或同键、`--workers` ≤0 |
+| `2` | 有数据集取数失败或校验不通过（缺列、行数对不上），已在 stdout 指明键 |
+| `3` | 上游输入缺失：`<src>` 目录不存在、`<src>/meta.json` 不存在、或 `--src` 的 `meta.json` `as_of` 与目标日不等（消息含两份日期） |
+
+### 18.4 `--json` 形态
+
+单行 JSON，`json.loads()` 可直接解析：
+
+```json
+{"ok": true, "exit_code": 0, "as_of": "2026-12-22", "datasets": [{"key": "universe", "rows": 4606, "elapsed_ms": 12, "gaps": 0}], "gaps_total": 0, "out": "data/_w1"}
+```
+
+| 字段 | 类型 | 含义 |
+|---|---|---|
+| `ok` | bool | 成功为 `true` |
+| `exit_code` | int | 退出码（0/1/2/3），与进程码一致 |
+| `as_of` | string | `YYYY-MM-DD`（带横线）|
+| `datasets` | array | 每项 `{key, rows, elapsed_ms, gaps}` |
+| `gaps_total` | int | 本次 gaps 合计条数 |
+| `out` | string | 输出根字符串路径 |
+
+### 18.5 幂等与副作用
+
+- **幂等**：同日同 `--src` 连跑两次，所有 `<数据集>_<d>.csv` 与 `_latest.csv` 的 md5 逐个相同；`gaps_<d>.json` md5 相同；`bom_manifest.json` 第二次起内容不变；meta 除 `generated_at` 与耗时类字段外相同（排序固定 code 升序或源序）。
+- **副作用**：只写 `--out` 指向的目录；不写 `data/outputs`、`data/collect`、`D:\AI文档\BOT`；`--src` 只读；`--out` 与 `--src` 外的文件一律不动。
+- **不做的事**：一期不改 `check.py` 十项断言、不改 `ingest_hub.py` 灌库逻辑、不改 `contracts.py` 既有列元组（仅新增三组，见 `dff14cc`）。
+
+### 18.6 验收（W1 已实跑；W2~W4 落地后补）
+
+```bash
+PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+# 1) 历史日指定 --src：退 0，三行 + SUMMARY，rows 4606/4422/4606
+PYTHONPATH="vendor;." "$PY" -m stockgroup build-hub 20261222 --src data/tmp/w167/collect --out data/_w1 --only universe,tradable_pool,price_index
+# 2) 当日直跑（data/collect meta.json as_of=2026-12-23）：退 0
+PYTHONPATH="vendor;." "$PY" -m stockgroup build-hub 20261223 --out data/_w1_1223 --only universe,tradable_pool,price_index
+# 3) 不给 --src（默认 data/collect as_of=2026-12-23 ≠ 20261222）：退 3，消息含两份日期
+PYTHONPATH="vendor;." "$PY" -m stockgroup build-hub 20261222 --out data/_x --only universe,tradable_pool,price_index; echo $?
+# 4) --src 指 BOT 只读区：退 1，消息含被拒路径
+PYTHONPATH="vendor;." "$PY" -m stockgroup build-hub 20261222 --src "D:/AI文档/BOT/groups/股票投资组/data_hub" --out data/_x --only universe; echo $?
+```
+
+W1 实跑结果（2026-12-24 开发经理复核，回执 `docs/开发/_回执_20261224_W2_后端开发工程师.md` 不提交）：条 1 退 0、rows 4606/4422/4606、`gaps=0`；条 2 退 0；条 3 退 3；条 4 退 1。`tests/unit/test_hubbuild_w1.py` 13 passed；`tests/unit/test_check.py` 25 passed；`tests/unit/test_field_comments.py` + `test_contract_surface.py` + `test_hubbuild_w1.py` + `test_check.py` 76 passed（2026-12-24 复跑）。
+
+> 命令 18 的 W2~W4 验收（snapshot/snapshot_etf/valuation/pct_local/moneyflow、f10/indicators/lhb/block 行数 4606/5/4606/4606/4606 与 4606/4606/77/123、compare 12 类、hub 开关接线）按设计 §5.2 与 §6 执行，待各段落地后在本节补实测数字。
+
+---
+
 ## 附录 A 日期参数统一规则（全命令适用）
 
 **必须同时接受两种格式并在入口归一化**：
@@ -2026,7 +2115,7 @@ cp data/stockgroup.db $E/copy.db
 | `0` | 成功 | 全部门禁通过 |
 | `1` | 用法错误 | 参数非法、日期格式错、未知子命令 |
 | `2` | **门禁失败** | 任一断言不过（mismatch≠0、FAIL≠0、四式不平、漏斗不闭合、md5 不等） |
-| `3` | 数据缺失 | 所需数据集不存在或 as_of 落后 |
+| `3` | 数据缺失 | 所需数据集不存在或 as_of 落后；**2026-12-24 补**：上游输入根缺失或 `--src` 的 `meta.json` `as_of` ≠ 目标日（`build-hub`，见命令 18 §18.3） |
 
 **`2` 与 `3` 必须可区分**：`2` 是「数据在但不对」，`3` 是「数据没到」。混用会让流水线无法判断该重跑抓数还是该报警。
 
@@ -2043,7 +2132,7 @@ cp data/stockgroup.db $E/copy.db
 - `trader` 默认不写库（只读复盘），是否可接受？还是要求复盘即入库？（Q-14）
 - `run` 的 25 分钟上限是否需要更严（现 collector 实测 514s 已占 8.6 分钟）？（Q-15）
 - ~~`ingest` 需要 `--all` 全量历史灌入与 `ingest-hub` 子命令吗？~~ → **已定**：用户 2026-12-05 拍板「历史数据全量迁移」，两个入口均采纳，见命令 3 与命令 4。
-- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令（命令 3、命令 4），理由是两层数据结构与门禁不同（行情 vs 11 类数据集），合并会重演 12-03 两层混写。该决策作出时尚只有 9 条命令，加上后来补入的 `init` 与 `account init`、2026-12-06 补入的 `collect`、2026-12-11 补入的 `ui`、2026-12-14 补入的 `switches`、2026-12-15 补入的 `settle-orders`/`settle-buys`/`k1` 后**当前契约共 17 章**（见文首命令清单）。（Q-26）
+- **`ingest-hub` 与 `ingest` 是否该合并成一个 `ingest --layer bar|hub|all`**：现方案分成两条命令（命令 3、命令 4），理由是两层数据结构与门禁不同（行情 vs 11 类数据集），合并会重演 12-03 两层混写。该决策作出时尚只有 9 条命令，加上后来补入的 `init` 与 `account init`、2026-12-06 补入的 `collect`、2026-12-11 补入的 `ui`、2026-12-14 补入的 `switches`、2026-12-15 补入的 `settle-orders`/`settle-buys`/`k1`、2026-12-24 补入的 `build-hub` 后**当前契约共 18 章**（见文首命令清单）。（Q-26）
 - **文本模式要不要也加退出码 `4`（未预期异常）**：附录 D 已把 `internal_error` / `4` 定义为**仅 `--json` 下**的兜底；文本模式保持现有行为（未捕获异常冒泡打栈）。两条路各有利弊——统一加 `4` 可让 shell 侧也区分「程序崩了」与「数据不对」，但会改现有 `main()` 行为、影响已写的 4 条退出码断言。（Q-34）
 
 ---
@@ -2422,7 +2511,7 @@ cp data/stockgroup.db $E/copy.db
 
 | 编号 | 判据 | 复核命令 |
 |---|---|---|
-| J-01 | **17** 条命令的签名块都在（2026-12-15 W242 补命令 16 `settle-buys`、17 `k1` 后实测 `grep -c "^python -m stockgroup "` = `17`） | `grep -c "^python -m stockgroup " contracts/cli-contracts.md` = `17` |
+| J-01 | **18** 条命令的签名块都在（2026-12-15 W242 补命令 16 `settle-buys`、17 `k1`；2026-12-24 开发经理补命令 18 `build-hub` 后实测 `grep -c "^python -m stockgroup "` = `18`） | `grep -c "^python -m stockgroup " contracts/cli-contracts.md` = `18` |
 | J-02 | 每条命令都能解析 JSON | `python -m stockgroup <cmd> ... --json \| python -c "import json,sys;d=json.load(sys.stdin);assert 'ok' in d"` |
 | J-03 | 失败形态字段齐 | `python -m stockgroup collect 2026-12-09 --workers 1 --json` → `ok=false`、`code="usage_error"`、`exit_code=1`，且 stdout 只有一行 |
 | J-04 | 退出码与 `exit_code` 相等 | `python -m stockgroup ingest 2026-99-99 --json; echo $?`，与 JSON 的 `exit_code` 比对 |
@@ -2433,7 +2522,7 @@ cp data/stockgroup.db $E/copy.db
 
 | 编号 | 实测 | 结论 |
 |---|---|---|
-| J-01 | `grep -c "^python -m stockgroup "` = **17**（2026-12-15 W242 补命令 16 `settle-buys`、17 `k1` 后重测；此前 12-15 W237 为 15、12-14 W232 为 14、12-11 为 13） | **PASS** |
+| J-01 | `grep -c "^python -m stockgroup "` = **18**（2026-12-24 开发经理补命令 18 `build-hub` 后重测；2026-12-15 W242 补命令 16 `settle-buys`、17 `k1` 后为 17；此前 12-15 W237 为 15、12-14 W232 为 14、12-11 为 13） | **PASS** |
 | J-02 | `init`（50 B）/`account init`（86 B）/`ingest`（110 B）三命令 `--json` 输出均为纯文本、`json.loads` 全失败；`collect`（538 B 一行、22 键）与 `trader`（356 B 一行）可解析 | **部分通过（2/5 已实现命令）**；三条空壳未实现 |
 | J-03 | `collect 2026-12-09 --workers 1 --json` → `exit=1`、stdout **109 B 一行** `{"ok": false, "code": "usage_error", "message": "collect 的 --workers 只能是 2~32，收到 1", "exit_code": 1}`、stderr 0 B | **PASS** |
 | J-04 | `ingest 2026-99-99 --json` → `exit=1`、stdout **0 B**（无 JSON 可比 `exit_code`） | **FAIL**：J-04 的前提是「有 JSON」，`ingest` 尚无 JSON，`--json` 预扫亦未实现（见 D.3 末注与 §D.7.3 第 2 项）。**该判据在 `--json` 落地前无法执行，不算实现方违规** |
