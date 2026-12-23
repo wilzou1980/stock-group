@@ -4,7 +4,8 @@
     把 `data-model.md` §3.1 / §3.3 与 `spec.md` FR-119~FR-121 里「写死的规矩」
     变成可 import 的常量与函数，避免各模块各抄一份列名、各算一遍涨跌停价：
 
-    ①`CSV_COLUMNS` —— 13 个数据集的**真实列名与列数**（2026-12-04 实测表头）。
+    ①`CSV_COLUMNS` —— 15 个数据集的**真实列名与列数**（2026-12-04 实测表头；
+      2026-12-24 补 snapshot_etf / lhb / block 三组，依据 BOT data_hub 12-22 份实测）。
       列数契约「只增不减」（原 `check_daily.py` 的 5.14 条），少一列即 FAIL。
     ②`META_REQUIRED_FIELDS` —— `meta.json` 五个必填字段，缺一即 FAIL。
     ③`limit_prices()` —— 涨跌停价的唯一实现。必须 `Decimal` + `ROUND_HALF_UP`，
@@ -165,6 +166,58 @@ SNAPSHOT_COLUMNS: tuple[str, ...] = (
     "is_suspended",
 )
 
+# ETF 收盘快照当日份，18 列；= SNAPSHOT_COLUMNS 16 列 + pct_chg + as_of（Q-12 拍板）
+# 实测依据：BOT data_hub/收盘快照/snapshot_etf_20261222.csv 表头 18 列（2026-12-24 开发经理核对）
+SNAPSHOT_ETF_COLUMNS: tuple[str, ...] = (
+    "code",
+    "name",
+    "last",
+    "prev_close",
+    "open",
+    "high",
+    "low",
+    "vol",
+    "amount",
+    "turnover_rate",
+    "vol_ratio",
+    "amplitude",
+    "float_mv",
+    "total_mv",
+    "pb",
+    "is_suspended",
+    "pct_chg",
+    "as_of",
+)
+
+# 龙虎榜当日份，10 列；实测 BOT data_hub/事件/lhb_20261222.csv 表头 10 列（设计 §3.1 写 14 列，以实测为准）
+LHB_COLUMNS: tuple[str, ...] = (
+    "code",
+    "name",
+    "date",
+    "reason",
+    "buy_amt",
+    "sell_amt",
+    "net_amt",
+    "deal_amt",
+    "change_pct",
+    "turnover_rate",
+)
+
+# 大宗交易当日份，11 列；实测 BOT data_hub/事件/block_20261222.csv 表头 11 列（设计 §3.1 写 15 列，以实测为准）
+BLOCK_COLUMNS: tuple[str, ...] = (
+    "code",
+    "name",
+    "date",
+    "price",
+    "vol",
+    "amount",
+    "premium_pct",
+    "buyer",
+    "seller",
+    "close",
+    "change_pct",
+)
+
 # 资金流当日份，21 列；四窗口各带 status，Wind 与东财两套 20/60 日并列
 MONEYFLOW_COLUMNS: tuple[str, ...] = (
     "code",
@@ -301,6 +354,7 @@ CSV_COLUMNS: dict[str, tuple[str, ...]] = {
     "universe_daily": UNIVERSE_DAILY_COLUMNS,
     "tradable_pool": TRADABLE_POOL_COLUMNS,
     "snapshot": SNAPSHOT_COLUMNS,
+    "snapshot_etf": SNAPSHOT_ETF_COLUMNS,
     "moneyflow": MONEYFLOW_COLUMNS,
     "valuation": VALUATION_COLUMNS,
     "pct_local": PCT_LOCAL_COLUMNS,
@@ -308,6 +362,8 @@ CSV_COLUMNS: dict[str, tuple[str, ...]] = {
     "indicators": INDICATORS_COLUMNS,
     "f10": F10_COLUMNS,
     "price_index": PRICE_INDEX_COLUMNS,
+    "lhb": LHB_COLUMNS,
+    "block": BLOCK_COLUMNS,
 }
 
 # ===== 可选数据集 =====
