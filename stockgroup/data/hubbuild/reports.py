@@ -36,6 +36,11 @@ DATASET_LOCATIONS: dict[str, tuple[str, str]] = {
     "universe": ("标的池", "universe"),
     "tradable_pool": ("标的池", "可交易池"),
     "price_index": ("行情索引", "price_index"),
+    "snapshot": ("收盘快照", "snapshot"),
+    "snapshot_etf": ("收盘快照", "snapshot_etf"),
+    "valuation": ("估值", "valuation"),
+    "pct_local": ("估值", "pct_local"),
+    "moneyflow": ("资金流", "moneyflow"),
 }
 
 # 不按数值比较的列（代码是定长标识，按原字符串逐字比）

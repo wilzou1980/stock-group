@@ -1,0 +1,717 @@
+"""`moneyflow` 数据集：腾讯当日/5 日 + 东财 20/60 日 + Wind 六列交叉校验。
+
+功能：
+    复刻 BOT `build_moneyflow_async.py`（12-22 口径，2026-11-28 定的同源规则）：
+    - `main_net / main_net_5d / d1_tx / d5_tx` **一律腾讯**排行（`zljlr`、
+      `zllr_d5 - zllc_d5`，单位万元）；腾讯没这只（长期停牌不在排行榜）就留空，
+      绝不用东财值顶上；
+    - `main_net_20d / main_net_60d / days_20d / days_60d` **一律东财**
+      `fflow/kline`，逐日主力净额（元）累加后 ÷1e4 成万元；窗口不足按可得根数
+      累加；`days_XXd` = 窗口内净额为正的天数；
+    - `main_net_20d_pct / main_net_60d_pct` = 净额 / 同窗口成交额 ×100（百分数），
+      分母取同花顺日线第 7 列（元）；分母取不到只让 pct 留空，不连累净额列；
+    - `wind_*` 六列：Wind `近20/60日主力净流入额`（元 → 万元，2 位）、`占比`
+      （原值，不乘 100）、`天数`；四值为 0 且天数为 0 的整行视为占位 0 → 六列留空；
+    - `flow_last_date`：东财有该只时用其最后一根日线日期，否则退行情索引
+      `last_day`，再退目标日；
+    - 状态位：空 → `missing`；0 且当日停牌 → `real`；0 且未停牌 →
+      `zero_unverified`；其余 `real`。
+
+    源不可达时**不伪造**：本轮实测东财 fflow 与同花顺日线均被挡（远端直接断连 /
+    403），20/60 日六列与 pct 留空并逐项登记缺口；整源先探 20 只，全失败即跳过
+    剩余代码，避免 4,600 次无效请求。
+
+参数：无（模块只定义函数）。
+返回：无。
+异常：`DataMissingError`（`universe.csv` 缺失）、`ContractError`（列契约不符）。
+副作用：发起大量 HTTPS 请求；读 Wind 凭据文件（只读）；不写任何文件。
+
+依据：`docs/架构/派生层生产设计_20261223.md` §3.1 行 9、§3.4；BOT
+      `build_moneyflow_async.py` + `_tmp/wind_flow_1204.py` + `_tmp/apply_wind_flow_1204.py`。
+"""
+
+from __future__ import annotations
+
+import json
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from decimal import ROUND_HALF_UP, Decimal
+from typing import TYPE_CHECKING, Any
+
+from stockgroup.data import contracts, csvio
+from stockgroup.data.hubbuild.sources import universe_a
+from stockgroup.data.hubbuild.sources.net_a import get_json, get_text
+from stockgroup.data.hubbuild.sources.numtext import decimal_text, int_text, to_decimal
+
+if TYPE_CHECKING:
+    from datetime import date
+    from pathlib import Path
+
+# 本模块产出的列契约（21 列）
+MONEYFLOW_OUT_COLUMNS: tuple[str, ...] = contracts.MONEYFLOW_COLUMNS
+
+# 本数据集来源说明（写进 meta.source）
+MONEYFLOW_SOURCE: str = (
+    "main_net/main_net_5d/d1_tx/d5_tx=腾讯排行；20/60 日净额与天数=东财 fflow/kline "
+    "逐日累加；pct 分母=同花顺日线成交额；wind_ 六列=Wind MCP"
+)
+
+# 本数据集口径注记（写进 meta.note）
+MONEYFLOW_NOTE: str = (
+    "单位万元；main_net 四列同源腾讯、东财不渗入；窗口不足按可得根数累加；"
+    "pct 为百分数（净额/成交额*100）；0 值按停牌与否区分 real/zero_unverified"
+)
+
+# 腾讯排行榜：200 只/页，翻到空页或到 total 为止
+TX_RANK_URL: str = (
+    "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
+    "?board_code=aStock&sort_type=price&direct=down&offset=%d&count=200"
+)
+
+# 腾讯排行榜必须带 Referer
+TX_HEADERS: dict[str, str] = {"Referer": "https://gu.qq.com/"}
+
+# 东财 fflow：kline 版（daykline 路径已被东财按路径拦截），lmt 硬上限 120 根
+EM_FFLOW_URL: str = (
+    "https://push2his.eastmoney.com/api/qt/stock/fflow/kline/get?lmt=120&klt=101"
+    "&secid=%s&fields1=f1,f2,f3,f7"
+    "&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65"
+)
+
+# 东财接口必须带 Referer
+EM_HEADERS: dict[str, str] = {"Referer": "https://quote.eastmoney.com/"}
+
+# 同花顺日线存档：一次返回全部历史，第 7 列是成交额（元）
+THS_URL: str = "https://d.10jqka.com.cn/v6/line/hs_%s/01/last.js"
+
+# 同花顺必须带 Referer，且正文是 gb18030
+THS_HEADERS: dict[str, str] = {"Referer": "https://stockpage.10jqka.com.cn/"}
+
+# Wind 六列取数口径（顺序即返回列序，末列由接口自动追加 Wind 代码）
+WIND_IDX: str = (
+    "中文简称,近20日主力净流入额,近20日主力净流入占比,近20日主力净流入天数,"
+    "近60日主力净流入额,近60日主力净流入占比,近60日主力净流入天数"
+)
+
+# Wind 六列在 CSV 里的列名（与 WIND_IDX 去掉「中文简称」后一一对应）
+WIND_COLUMNS: tuple[str, ...] = (
+    "wind_main_net_20d",
+    "wind_main_net_20d_pct",
+    "wind_days_20d",
+    "wind_main_net_60d",
+    "wind_main_net_60d_pct",
+    "wind_days_60d",
+)
+
+# Wind 单批只数（BOT 同款 50）
+WIND_BATCH: int = 50
+
+# Wind 单批尝试次数
+WIND_ATTEMPTS: int = 2
+
+# 东财/同花顺逐只取数的并发数（BOT 32；这里 8，够快且不触发限流）
+FETCH_WORKERS: int = 8
+
+# 整源探测的样本数：全失败即判定该源不可达，跳过剩余代码
+PROBE_SAMPLE: int = 20
+
+# 万元换算（东财/同花顺给元，Wind 也给元）
+WAN: Decimal = Decimal(10000)
+
+# 净额 2 位、pct 4 位（BOT 同）
+NET_DECIMALS: int = 2
+PCT_DECIMALS: int = 4
+
+# 窗口长度与对应列名
+WINDOWS: tuple[tuple[int, str], ...] = ((20, "main_net_20d"), (60, "main_net_60d"))
+
+# 收盘快照与行情索引的子目录/前缀
+SNAPSHOT_SUBDIR: str = "收盘快照"
+SNAPSHOT_PREFIX: str = "snapshot"
+INDEX_SUBDIR: str = "行情索引"
+INDEX_PREFIX: str = "price_index"
+
+
+def _secid(code: str) -> str:
+    """拼东财 secid：沪市（6/9 开头）为 `1.`，其余为 `0.`。
+
+    参数：
+        code: 6 位代码。
+
+    返回：
+        `1.600519` 形态的字符串。
+
+    异常：无。
+
+    副作用：无。
+    """
+    return ("1." if code[0] in "69" else "0.") + code
+
+
+def fetch_tx_rank() -> dict[str, dict[str, str]]:
+    """翻页取腾讯排行榜全池，返回代码→原始条目。
+
+    功能：`offset` 步进 200，直到空页或到达 `total`；条目 `code` 形如
+        `sh600519`，取末 6 位为键。最多翻 60 页（12,000 只）防死循环。
+
+    参数：无。
+
+    返回：
+        `{code: 条目的键值字典}`；接口不可用时为空字典。
+
+    异常：无（异常折算成空字典，由调用方登记缺口）。
+
+    副作用：发起若干次 HTTPS 请求。
+    """
+    got: dict[str, dict[str, str]] = {}
+    offset = 0
+    total = 0
+    for _page in range(60):
+        try:
+            payload = get_json(TX_RANK_URL % offset, TX_HEADERS, timeout=20)
+        except (OSError, ValueError, TypeError):
+            break
+        data = payload.get("data") or {}
+        if not total:
+            total = int(data.get("total") or 0)
+        items = data.get("rank_list") or []
+        for item in items:
+            code = str(item.get("code") or "")[-6:]
+            if code:
+                got[code] = item
+        offset += 200
+        if not items or (total and offset >= total):
+            break
+    return got
+
+
+def fetch_em_flow(code: str) -> list[tuple[str, Decimal]] | None:
+    """取单只东财逐日主力净额（元），升序。
+
+    参数：
+        code: 6 位代码。
+
+    返回：
+        `[(YYYY-MM-DD, 净额元 Decimal)]`；无数据返回 None。
+
+    异常：
+        `OSError`: 网络全失败。
+        `ValueError`: 返回体非法或数值不可解析。
+
+    副作用：发起一次 HTTPS 请求。
+    """
+    payload = get_json(EM_FFLOW_URL % _secid(code), EM_HEADERS)
+    data = payload.get("data") or {}
+    lines = data.get("klines") or []
+    flow: list[tuple[str, Decimal]] = []
+    for line in lines:
+        parts = str(line).split(",")
+        if len(parts) < 2:
+            continue
+        value = to_decimal(parts[1])
+        if value is not None:
+            flow.append((parts[0], value))
+    return flow or None
+
+
+def fetch_ths_amount(code: str) -> dict[str, Decimal]:
+    """取单只同花顺日线成交额（元），键为日期。
+
+    功能：正文是 JSONP（`quotebridge_v6_line_hs_000001_01_last(...)`），
+        取首个 `(` 与末个 `)` 之间的 JSON；`data` 以 `;` 分记录、`,` 分字段，
+        第 7 列（下标 6）是成交额。
+
+    参数：
+        code: 6 位代码。
+
+    返回：
+        `{YYYY-MM-DD: 成交额元}`；无有效记录返回空字典。
+
+    异常：
+        `OSError`: 网络全失败。
+        `ValueError`: 不是 JSONP 或内层不是合法 JSON。
+        `TypeError`: 内层不是对象。
+
+    副作用：发起一次 HTTPS 请求。
+    """
+    raw = get_text(THS_URL % code, THS_HEADERS, "gb18030", timeout=20)
+    start = raw.index("(") + 1
+    end = raw.rindex(")")
+    payload = json.loads(raw[start:end])
+    if not isinstance(payload, dict):
+        raise TypeError("JSONP 内层不是对象")
+    amounts: dict[str, Decimal] = {}
+    for record in str(payload.get("data") or "").split(";"):
+        parts = record.split(",")
+        if len(parts) < 7:
+            continue
+        stamp = parts[0].strip()
+        if len(stamp) != 8 or not stamp.isdigit():
+            continue
+        value = to_decimal(parts[6])
+        if value is not None:
+            amounts[f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:]}"] = value
+    return amounts
+
+
+def probe_source(
+    codes: list[str],
+    fetch_one: object,
+    label: str,
+) -> tuple[bool, int]:
+    """串行探样，判断某个逐只数据源本轮是否可用。
+
+    功能：只取前 `PROBE_SAMPLE` 只；成功一只即判可用并停止探测。全部失败判不可
+        用，由调用方整源跳过并登记缺口（避免 4,600 次必然失败的请求）。
+
+    参数：
+        codes: 全池代码。
+        fetch_one: 单只取数函数 `(code) -> 任意值`，无数据时抛异常。
+        label: 源名称（仅用于返回，不写日志）。
+
+    返回：
+        `(可用?, 探测只数)`。
+
+    异常：无（单只异常全部吞掉计入失败）。
+
+    副作用：发起至多 `PROBE_SAMPLE` 次 HTTPS 请求。
+    """
+    del label
+    sample = codes[:PROBE_SAMPLE]
+    for code in sample:
+        try:
+            fetch_one(code)  # type: ignore[operator]
+        except (OSError, ValueError, TypeError, KeyError):
+            continue
+        return True, len(sample)
+    return False, len(sample)
+
+
+def fetch_many(
+    codes: list[str],
+    fetch_one: object,
+) -> tuple[dict[str, object], list[tuple[str, str]]]:
+    """并发取逐只数据，返回成功结果与失败明细。
+
+    参数：
+        codes: 待取代码。
+        fetch_one: 单只取数函数 `(code) -> 结果`。
+
+    返回：
+        `(results, failures)`；failures 元素为 `(code, "ExcType: msg"[:120])`。
+
+    异常：无（单只异常计入 failures）。
+
+    副作用：发起 `len(codes)` 次 HTTPS 请求。
+    """
+    results: dict[str, object] = {}
+    failures: list[tuple[str, str]] = []
+    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+        futures: dict[Future[Any], str] = {
+            pool.submit(fetch_one, code): code for code in codes  # type: ignore[arg-type]
+        }
+        for future in as_completed(futures):
+            code = futures[future]
+            try:
+                results[code] = future.result()
+            except (OSError, ValueError, TypeError, KeyError) as err:
+                failures.append((code, f"{type(err).__name__}: {err}"[:120]))
+    return results, failures
+
+
+def window_columns(
+    flow: list[tuple[str, Decimal]],
+    amounts: dict[str, Decimal],
+) -> dict[str, str]:
+    """按 20/60 根窗口累加净额、算 pct 与为正天数。
+
+    功能：`net=Σ净额/1e4`（先量化 2 位），`pct=net/Σ成交额×100`（4 位，分母>0
+        才算），`days=窗口内净额为正的天数`。窗口不足时按可得根数累加。
+
+    参数：
+        flow: 升序的逐日 `(日期, 净额元)`。
+        amounts: `{日期: 成交额元}`，可为空。
+
+    返回：
+        以 20/60 日为键的字段字典；无数据时为空字典。
+
+    异常：无。
+
+    副作用：无。
+    """
+    out: dict[str, str] = {}
+    for length, key in WINDOWS:
+        window = flow[-length:]
+        if not window:
+            continue
+        total = sum((value for _day, value in window), Decimal(0)) / WAN
+        net = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        out[key] = decimal_text(net, NET_DECIMALS)
+        denominator = sum(
+            (amounts.get(day, Decimal(0)) for day, _value in window), Decimal(0)
+        ) / WAN
+        if denominator > 0:
+            percent = (net / denominator * 100).quantize(
+                Decimal("0.0001"), rounding=ROUND_HALF_UP
+            )
+            out[f"{key}_pct"] = decimal_text(percent, PCT_DECIMALS)
+        out[f"days_{length}d"] = str(sum(1 for _day, value in window if value > 0))
+    return out
+
+
+def fetch_wind_flow(codes: list[str]) -> tuple[dict[str, list[str]], list[str]]:
+    """Wind 六列：50 只/批，单批两次机会。
+
+    参数：
+        codes: 6 位代码。
+
+    返回：
+        `({wind代码: [中文简称, e20, p20, d20, e60, p60, d60]}, 失败批号说明)`。
+
+    异常：无（凭据不可用或整批失败折算成失败批说明）。
+
+    副作用：发起若干次 HTTPS 请求；读取 Wind 凭据文件（只读）。
+    """
+    from stockgroup.data import wind as wind_mod
+
+    try:
+        url, token = wind_mod._load_credentials()
+        client = wind_mod._McpClient(url, token)
+    except (RuntimeError, OSError):
+        return {}, ["credentials/handshake 失败，Wind 六列整列留空"]
+    got: dict[str, list[str]] = {}
+    failures: list[str] = []
+    wind_codes = [wind_mod._wind_code(code) for code in codes]
+    for start in range(0, len(wind_codes), WIND_BATCH):
+        chunk = wind_codes[start : start + WIND_BATCH]
+        batch_no = start // WIND_BATCH + 1
+        rows: list[list[object]] | None = None
+        for _attempt in range(WIND_ATTEMPTS):
+            try:
+                text = client.call_tool(
+                    "get_stock_price_indicators",
+                    {"windcode": ",".join(chunk), "indexes": WIND_IDX},
+                )
+                payload = json.loads(text)
+                if payload.get("error"):
+                    continue
+                rows = list((payload.get("data") or {}).get("rows") or [])
+                break
+            except (RuntimeError, ValueError, OSError):
+                continue
+        if not rows:
+            failures.append(f"batch {batch_no} 失败（{len(chunk)} 只）")
+            continue
+        for row in rows:
+            if not row:
+                continue
+            got[str(row[-1])] = ["" if v is None else str(v) for v in row[:7]]
+    return got, failures
+
+
+def wind_six(values: list[str] | None) -> tuple[dict[str, str], str]:
+    """把 Wind 七元组转成六个落盘文本，并区分「空」与「占位 0」。
+
+    功能：净额元 → 万元（2 位）、占比用原值、天数取整；四值全空判空行；净额与
+        天数全为 0 判占位 0（Wind 对无数据代码回 0，不能当成真实 0 落盘）。
+
+    参数：
+        values: `[中文简称, e20, p20, d20, e60, p60, d60]` 或 None。
+
+    返回：
+        `(六列文本字典, 标记)`，标记为 `ok` / `blank` / `placeholder_zero`。
+
+    异常：无。
+
+    副作用：无。
+    """
+    blank = {name: "" for name in WIND_COLUMNS}
+    if not values:
+        return blank, "blank"
+    net20, pct20, day20 = values[1], values[2], values[3]
+    net60, pct60, day60 = values[4], values[5], values[6]
+    numbers = [to_decimal(v) for v in (net20, pct20, day20, net60, pct60, day60)]
+    if all(value is None for value in numbers):
+        return blank, "blank"
+    zero = Decimal(0)
+    if (
+        (numbers[0] or zero) == zero
+        and (numbers[3] or zero) == zero
+        and (numbers[2] or zero) == zero
+        and (numbers[5] or zero) == zero
+    ):
+        return blank, "placeholder_zero"
+    net20_value = to_decimal(net20)
+    net60_value = to_decimal(net60)
+    return (
+        {
+            "wind_main_net_20d": decimal_text(net20_value / WAN, NET_DECIMALS)
+            if net20_value is not None
+            else "",
+            "wind_main_net_20d_pct": decimal_text(pct20, 6),
+            "wind_days_20d": int_text(day20),
+            "wind_main_net_60d": decimal_text(net60_value / WAN, NET_DECIMALS)
+            if net60_value is not None
+            else "",
+            "wind_main_net_60d_pct": decimal_text(pct60, 6),
+            "wind_days_60d": int_text(day60),
+        },
+        "ok",
+    )
+
+
+def status_of(value: str, suspended: str) -> str:
+    """按值空否与停牌标记给状态位。
+
+    功能：空 → `missing`；`0` 且停牌 → `real`；`0` 且未停牌 → `zero_unverified`；
+        其余 → `real`。注意 0 是有效值，不能用真假判空。
+
+    参数：
+        value: 落盘文本（可能为空串）。
+        suspended: 快照 `is_suspended`，`"1"` 表示停牌。
+
+    返回：
+        `MONEYFLOW_STATUS_VALUES` 之一。
+
+    异常：无。
+
+    副作用：无。
+    """
+    number = to_decimal(value)
+    if number is None:
+        return "missing"
+    if number == 0:
+        return "real" if suspended == "1" else "zero_unverified"
+    return "real"
+
+
+def _load_suspension(hub_root: Path | None, day: date) -> dict[str, str]:
+    """读当日收盘快照的停牌标记，返回代码→is_suspended。
+
+    参数：
+        hub_root: 派生层输出根（可能为 None）。
+        day: 目标交易日。
+
+    返回：
+        `{code: "0"/"1"}`；快照不存在时为空字典（状态位退化为无停牌信息）。
+
+    异常：无（列契约不符也只当缺失，不阻断资金流）。
+
+    副作用：只读一次 CSV。
+    """
+    if hub_root is None:
+        return {}
+    path = hub_root / SNAPSHOT_SUBDIR / f"{SNAPSHOT_PREFIX}_{day.strftime('%Y%m%d')}.csv"
+    if not path.is_file():
+        return {}
+    try:
+        rows = csvio.read_csv(path, contracts.SNAPSHOT_COLUMNS)
+    except Exception:  # noqa: BLE001 - 快照损坏不该拖垮资金流
+        return {}
+    return {row["code"]: row.get("is_suspended", "") for row in rows}
+
+
+def _load_last_days(hub_root: Path | None, day: date) -> dict[str, str]:
+    """读行情索引的 last_day，返回代码→最后交易日。
+
+    参数：
+        hub_root: 派生层输出根（可能为 None）。
+        day: 目标交易日。
+
+    返回：
+        `{code: YYYY-MM-DD}`；索引不存在时为空字典。
+
+    异常：无。
+
+    副作用：只读一次 CSV。
+    """
+    if hub_root is None:
+        return {}
+    path = hub_root / INDEX_SUBDIR / f"{INDEX_PREFIX}_{day.strftime('%Y%m%d')}.csv"
+    if not path.is_file():
+        return {}
+    rows = csvio.read_csv(path, contracts.PRICE_INDEX_COLUMNS)
+    return {row["code"]: (row.get("last_day") or "").strip() for row in rows}
+
+
+def _tencent_pair(rank_row: dict[str, str]) -> tuple[str, str]:
+    """从腾讯排行条目取当日与 5 日主力净额文本。
+
+    参数：
+        rank_row: 排行榜条目。
+
+    返回：
+        `(main_net文本, main_net_5d文本)`；缺字段为空串。
+
+    异常：无。
+
+    副作用：无。
+    """
+    today = decimal_text(to_decimal(rank_row.get("zljlr")), NET_DECIMALS)
+    inflow = to_decimal(rank_row.get("zllr_d5"))
+    outflow = to_decimal(rank_row.get("zllc_d5"))
+    five = ""
+    if inflow is not None and outflow is not None:
+        five = decimal_text(inflow - outflow, NET_DECIMALS)
+    return today, five
+
+
+def load_moneyflow(
+    src_root: Path,
+    day: date,
+    hub_root: Path | None = None,
+) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
+    """构建 moneyflow 当日份（21 列）。
+
+    功能：腾讯定 1/5 日四列，东财定 20/60 日六列，Wind 出六列校验；两者都先探样
+        再全量取，源不可达就整源留空并登记缺口；状态位结合当日停牌标记。
+
+    参数：
+        src_root: 行情层输入根。
+        day: 目标交易日。
+        hub_root: 派生层输出根（读快照停牌与行情索引 last_day）。
+
+    返回：
+        `(rows, checks, gaps)`。
+
+    异常：
+        `DataMissingError`: universe.csv 缺失。
+        `ContractError`: 上游列契约不符。
+
+    副作用：发起大量 HTTPS 请求；读 Wind 凭据文件；不写文件。
+    """
+    uni_rows, _u_checks, _u_gaps = universe_a.load_universe(src_root)
+    codes = [row["code"] for row in uni_rows]
+    names = {row["code"]: row["name"] for row in uni_rows}
+    gaps: list[dict[str, str]] = []
+
+    rank = fetch_tx_rank()
+    if not rank:
+        gaps.append(
+            {
+                "code": f"ALL({len(codes)})",
+                "field": "main_net/main_net_5d/d1_tx/d5_tx",
+                "error": "腾讯排行榜不可用，1 日与 5 日四列整列为空（不用东财顶）",
+            }
+        )
+
+    flows: dict[str, list[tuple[str, Decimal]]] = {}
+    em_ok, em_probed = probe_source(codes, fetch_em_flow, "em")
+    em_failures: list[tuple[str, str]] = []
+    if em_ok:
+        raw, em_failures = fetch_many(codes, fetch_em_flow)
+        flows = {code: value for code, value in raw.items() if value}  # type: ignore[misc]
+    else:
+        gaps.append(
+            {
+                "code": f"ALL({len(codes)})",
+                "field": "main_net_20d/main_net_60d/days_20d/days_60d",
+                "error": (
+                    f"东财 fflow 整源不可达（探样 {em_probed} 只全失败：远端直接断连），"
+                    "20/60 日净额与天数整列为空；不拿其他源顶"
+                ),
+            }
+        )
+
+    amounts: dict[str, dict[str, Decimal]] = {}
+    ths_ok = False
+    if flows:
+        ths_ok, ths_probed = probe_source(list(flows), fetch_ths_amount, "ths")
+        if ths_ok:
+            raw_amounts, ths_failures = fetch_many(list(flows), fetch_ths_amount)
+            amounts = {
+                code: value for code, value in raw_amounts.items() if value  # type: ignore[misc]
+            }
+            if ths_failures:
+                gaps.append(
+                    {
+                        "code": f"ALL({len(ths_failures)})",
+                        "field": "main_net_20d_pct/main_net_60d_pct",
+                        "error": f"同花顺成交额取不到 {len(ths_failures)} 只，pct 留空（净额列不受影响）",
+                    }
+                )
+        else:
+            gaps.append(
+                {
+                    "code": f"ALL({len(flows)})",
+                    "field": "main_net_20d_pct/main_net_60d_pct",
+                    "error": (
+                        f"同花顺日线 403（探样 {ths_probed} 只全失败），pct 分母取不到，两列留空"
+                    ),
+                }
+            )
+
+    wind_raw, wind_failures = fetch_wind_flow(codes)
+    suspension = _load_suspension(hub_root, day)
+    last_days = _load_last_days(hub_root, day)
+
+    rows: list[dict[str, str]] = []
+    placeholder_zero = 0
+    wind_blank = 0
+    for code in codes:
+        rank_row = rank.get(code) or {}
+        today, five = _tencent_pair(rank_row)
+        flow = flows.get(code) or []
+        fields = window_columns(flow, amounts.get(code) or {})
+        wind_values, mark = wind_six(
+            wind_raw.get(code + (".SH" if code[0] in "56" else ".SZ"))
+        )
+        placeholder_zero += 1 if mark == "placeholder_zero" else 0
+        wind_blank += 1 if mark == "blank" else 0
+        flow_last = flow[-1][0] if flow else (last_days.get(code) or day.isoformat())
+        row: dict[str, str] = {name: "" for name in MONEYFLOW_OUT_COLUMNS}
+        row.update(
+            {
+                "code": code,
+                "name": names.get(code, ""),
+                "flow_last_date": flow_last,
+                "main_net": today,
+                "main_net_5d": five,
+                "d1_tx": today,
+                "d5_tx": five,
+            }
+        )
+        row.update(fields)
+        row.update(wind_values)
+        suspended = suspension.get(code, "")
+        row["main_net_status"] = status_of(row["main_net"], suspended)
+        row["main_net_5d_status"] = status_of(row["main_net_5d"], suspended)
+        rows.append(row)
+
+    if wind_failures:
+        gaps.append(
+            {
+                "code": f"ALL({len(codes)})",
+                "field": "wind_main_net_20d/wind_main_net_60d",
+                "error": f"Wind 六列取数部分失败：{'; '.join(wind_failures[:10])}",
+            }
+        )
+    if placeholder_zero:
+        gaps.append(
+            {
+                "code": f"{placeholder_zero}",
+                "field": "wind_main_net_20d/wind_main_net_60d",
+                "error": "Wind 四值全 0 且天数为 0，判占位 0，六列留空（不当真实 0）",
+            }
+        )
+
+    checks: dict[str, object] = {
+        "rows": len(rows),
+        "tx_rank_got": len(rank),
+        "em_available": em_ok,
+        "em_probed": em_probed,
+        "em_fetched": len(flows),
+        "em_failed": len(em_failures),
+        "ths_available": ths_ok,
+        "ths_amount_got": len(amounts),
+        "main_net_nonnull": sum(1 for row in rows if row["main_net"] != ""),
+        "main_net_20d_nonnull": sum(1 for row in rows if row["main_net_20d"] != ""),
+        "main_net_20d_pct_nonnull": sum(1 for row in rows if row["main_net_20d_pct"] != ""),
+        "wind_nonnull": sum(1 for row in rows if row["wind_main_net_20d"] != ""),
+        "wind_blank": wind_blank,
+        "wind_placeholder_zero": placeholder_zero,
+        "suspended_known": len(suspension),
+        "flow_last_date_source": "东财日线末根 → 行情索引 last_day → 目标日",
+        "status_rule": "空=missing；0 且停牌=real；0 且未停牌=zero_unverified；其余 real",
+        "unit": "万元（pct 为百分数）",
+    }
+    return rows, checks, gaps

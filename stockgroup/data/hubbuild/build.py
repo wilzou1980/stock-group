@@ -7,7 +7,8 @@
       `--src` 之内（退 1），`--only`/`--skip` 键集校验，`--workers` 必须为正；
     - 上游校验：`--src` 目录、`meta.json` 必须存在且 `as_of` 等于目标日，否则
       抛 `DataMissingError`（退出码 3），消息含两份日期；
-    - 调度：W1 只提供 `universe`、`tradable_pool`、`price_index` 三个数据集；
+    - 调度：W1 提供 `universe`、`tradable_pool`、`price_index`，W2 追加
+      `snapshot`、`snapshot_etf`、`valuation`、`pct_local`、`moneyflow`；
       `tradable_pool` 复用同一份 `universe` 加载结果，不重复读源；
     - 落盘：逐数据集调 `hubbuild.writer.write_dataset`，末尾写当日 `gaps` 文件；
     - 输出：文本模式每数据集一行 + SUMMARY 末行，`--json` 单行机器可读 JSON。
@@ -35,7 +36,15 @@ from stockgroup import config
 from stockgroup.data import contracts
 from stockgroup.data.hubbuild import derived, writer
 from stockgroup.data.hubbuild import meta as hubmeta
-from stockgroup.data.hubbuild.sources import price_index_a, universe_a
+from stockgroup.data.hubbuild.sources import (
+    etf_a,
+    moneyflow_a,
+    pct_local_a,
+    price_index_a,
+    snapshot_a,
+    universe_a,
+    valuation_a,
+)
 from stockgroup.errors import DataMissingError, UsageError
 
 if TYPE_CHECKING:
@@ -46,6 +55,24 @@ DEFAULT_WORKERS: int = 16
 
 # W1 实现的数据集键，顺序即默认执行顺序（也是 --only 过滤后的规范序）
 W1_DATASETS: tuple[str, ...] = ("universe", "tradable_pool", "price_index")
+
+# W2 追加的数据集键；snapshot/snapshot_etf 必须排在 valuation/moneyflow 之前，
+# 后两者要读当日快照（停牌标记、pb）与行情索引（last_day）
+W2_DATASETS: tuple[str, ...] = (
+    "snapshot",
+    "snapshot_etf",
+    "valuation",
+    "pct_local",
+    "moneyflow",
+)
+
+# 全部已实现的数据集键（--only/--skip 的合法取用范围，顺序即规范序）
+DATASETS: tuple[str, ...] = W1_DATASETS + W2_DATASETS
+
+# 不带 `--only` 时的缺省集合：仍只有 W1 三个。W2 五个全部依赖外网（腾讯/东财/
+# 同花顺/Wind），默认就跑会让「一次构建」变成几分钟的网络任务，也会撞 W1 既有
+# 端到端用例（断言默认只出三行）。W3 此前不改，等 W3 接完整流水线时再决定。
+DEFAULT_DATASETS: tuple[str, ...] = W1_DATASETS
 
 # 可交易池子目录下使用的文件前缀（BOT 同日份实测为中文名）
 TRADABLE_POOL_PREFIX: str = "可交易池"
@@ -58,6 +85,15 @@ UNIVERSE_SUBDIR: str = "标的池"
 
 # price_index 在输出根下的子目录
 PRICE_INDEX_SUBDIR: str = "行情索引"
+
+# snapshot / snapshot_etf 在输出根下的子目录（BOT 同日份实测名）
+SNAPSHOT_SUBDIR: str = "收盘快照"
+
+# valuation / pct_local 在输出根下的子目录
+VALUATION_SUBDIR: str = "估值"
+
+# moneyflow 在输出根下的子目录
+MONEYFLOW_SUBDIR: str = "资金流"
 
 # 文本摘要里 elapsed 秒数的显示精度
 ELAPSED_DECIMALS: int = 3
@@ -81,7 +117,7 @@ class _DatasetSpec:
     note: str  # 写进 meta.note 的口径注记
 
 
-# 数据集键 → 落盘规格（W1 只登记三个；W2/W3 再扩表）
+# 数据集键 → 落盘规格（W1 三个 + W2 五个；W3 再扩表）
 DATASET_SPECS: dict[str, _DatasetSpec] = {
     "universe": _DatasetSpec(
         prefix="universe",
@@ -104,6 +140,41 @@ DATASET_SPECS: dict[str, _DatasetSpec] = {
         source=price_index_a.PRICE_INDEX_SOURCE,
         note=price_index_a.PRICE_INDEX_NOTE,
     ),
+    "snapshot": _DatasetSpec(
+        prefix="snapshot",
+        subdir=SNAPSHOT_SUBDIR,
+        columns=snapshot_a.SNAPSHOT_OUT_COLUMNS,
+        source=snapshot_a.SNAPSHOT_SOURCE,
+        note=snapshot_a.SNAPSHOT_NOTE,
+    ),
+    "snapshot_etf": _DatasetSpec(
+        prefix="snapshot_etf",
+        subdir=SNAPSHOT_SUBDIR,
+        columns=etf_a.SNAPSHOT_ETF_OUT_COLUMNS,
+        source=etf_a.SNAPSHOT_ETF_SOURCE,
+        note=etf_a.SNAPSHOT_ETF_NOTE,
+    ),
+    "valuation": _DatasetSpec(
+        prefix="valuation",
+        subdir=VALUATION_SUBDIR,
+        columns=valuation_a.VALUATION_OUT_COLUMNS,
+        source=valuation_a.VALUATION_SOURCE,
+        note=valuation_a.VALUATION_NOTE,
+    ),
+    "pct_local": _DatasetSpec(
+        prefix="pct_local",
+        subdir=VALUATION_SUBDIR,
+        columns=pct_local_a.PCT_LOCAL_OUT_COLUMNS,
+        source=pct_local_a.PCT_LOCAL_SOURCE,
+        note=pct_local_a.PCT_LOCAL_NOTE,
+    ),
+    "moneyflow": _DatasetSpec(
+        prefix="moneyflow",
+        subdir=MONEYFLOW_SUBDIR,
+        columns=moneyflow_a.MONEYFLOW_OUT_COLUMNS,
+        source=moneyflow_a.MONEYFLOW_SOURCE,
+        note=moneyflow_a.MONEYFLOW_NOTE,
+    ),
 }
 
 
@@ -118,7 +189,7 @@ class BuildResult:
     副作用：无。
     """
 
-    key: str  # 数据集键（universe/tradable_pool/price_index）
+    key: str  # 数据集键（见 DATASETS）
     rows: int  # 落盘数据行数（不含表头）
     elapsed_ms: int  # 本数据集耗时（毫秒）
     gaps: int  # 本数据集缺口条数
@@ -198,14 +269,15 @@ def _parse_keys(text: str | None, option: str) -> list[str]:
     """解析并校验 `--only`/`--skip` 的逗号分隔数据集键。
 
     功能：空串或空元素报用法错误；键必须在 `contracts.CSV_COLUMNS` 之内
-        （否则是未知键），且属于 W1 已实现的三个数据集（否则报 W1 未实现）。
+        （否则是未知键），且属于 `DATASETS` 已实现的八个数据集（W1 三个 + W2 五个，
+        否则报未实现）。
     参数：
         text: 命令行原始值；None 表示未给。
         option: 选项名（`--only` 或 `--skip`）。
     返回：
         校验通过的数据集键列表（保持输入顺序）。
     异常：
-        `UsageError`: 空取值、未知键或 W1 未实现键。
+        `UsageError`: 空取值、未知键或尚未实现的键。
     副作用：无。
     """
     if text is None:
@@ -217,11 +289,11 @@ def _parse_keys(text: str | None, option: str) -> list[str]:
             raise UsageError(f"{option} 的取值含空数据集键：{text!r}")
         if key not in contracts.CSV_COLUMNS:
             raise UsageError(
-                f"{option} 含未知数据集键：{key}；可用键：{','.join(W1_DATASETS)}"
+                f"{option} 含未知数据集键：{key}；可用键：{','.join(DATASETS)}"
             )
-        if key not in W1_DATASETS:
+        if key not in DATASETS:
             raise UsageError(
-                f"{option} 的数据集键 {key} 不在 W1 实现范围；W1 可用键：{','.join(W1_DATASETS)}"
+                f"{option} 的数据集键 {key} 不在已实现范围；可用键：{','.join(DATASETS)}"
             )
         keys.append(key)
     return keys
@@ -230,13 +302,14 @@ def _parse_keys(text: str | None, option: str) -> list[str]:
 def _select_datasets(only: str | None, skip: str | None) -> list[str]:
     """按 `--only`/`--skip` 选出本次要跑的数据集（规范序）。
 
-    功能：同键同时出现在两边即退 1；只给 `--only` 时取其集合，否则取全部
-        W1 数据集；再剔除 `--skip`；结果为空也报用法错误。
+    功能：同键同时出现在两边即退 1；只给 `--only` 时取其集合（可取 `DATASETS`
+        全部八个键），否则取 `DEFAULT_DATASETS`（W1 三个）；再剔除 `--skip`；
+        结果为空也报用法错误。
     参数：
         only: `--only` 原始值或 None。
         skip: `--skip` 原始值或 None。
     返回：
-        按 `W1_DATASETS` 固定顺序排列的数据集键列表。
+        按 `DATASETS` 固定顺序排列的数据集键列表。
     异常：
         `UsageError`: 同键冲突、或过滤后没有可执行数据集。
     副作用：无。
@@ -246,7 +319,7 @@ def _select_datasets(only: str | None, skip: str | None) -> list[str]:
     overlap = sorted(only_keys & skip_keys)
     if overlap:
         raise UsageError(f"--only 与 --skip 同时指定了数据集键：{','.join(overlap)}")
-    selected = [key for key in W1_DATASETS if not only_keys or key in only_keys]
+    selected = [key for key in DATASETS if key in (only_keys or DEFAULT_DATASETS)]
     selected = [key for key in selected if key not in skip_keys]
     if not selected:
         raise UsageError("--only/--skip 过滤后没有可执行的数据集")
@@ -318,7 +391,7 @@ def _write_dataset(
 ) -> None:
     """把某数据集交给 writer 落盘（查表取前缀、子目录、列契约与口径串）。
 
-    功能：`writer.write_dataset` 的唯一调用点，保证三个数据集落盘口径一致。
+    功能：`writer.write_dataset` 的唯一调用点，保证各数据集落盘口径一致。
     参数：
         out_dir: 派生层输出根。
         day: 目标交易日。
@@ -347,6 +420,48 @@ def _write_dataset(
     )
 
 
+def _load_dataset(
+    key: str,
+    src_dir: Path,
+    out_dir: Path,
+    day: date,
+) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
+    """按数据集键调对应源模块的加载函数，统一成 `(src, out, day)` 三参入口。
+
+    功能：`universe`/`tradable_pool` 在 `build` 内有复用逻辑，不走这里；其余六个
+        数据集各调自己的加载器。`valuation` 与 `moneyflow` 需要读当日已落盘的
+        快照/行情索引，所以多传 `out_dir`（同一次构建里快照排在它们之前）。
+
+    参数：
+        key: 数据集键（必须在 `DATASETS` 内且不是 universe/tradable_pool）。
+        src_dir: 行情层输入根。
+        out_dir: 派生层输出根。
+        day: 目标交易日。
+
+    返回：
+        `(rows, checks, gaps)`。
+
+    异常：
+        `UsageError`: 键没有加载实现（编程错误，正常路径不会命中）。
+        `DataMissingError`/`ContractError`: 由各加载器抛出。
+
+    副作用：发起 HTTPS 请求、只读上游 CSV；不写文件。
+    """
+    if key == "price_index":
+        return price_index_a.load_price_index(src_dir, day)
+    if key == "snapshot":
+        return snapshot_a.load_snapshot(src_dir, day)
+    if key == "snapshot_etf":
+        return etf_a.load_snapshot_etf(day)
+    if key == "valuation":
+        return valuation_a.load_valuation(src_dir, day, out_dir)
+    if key == "pct_local":
+        return pct_local_a.load_pct_local(src_dir, day)
+    if key == "moneyflow":
+        return moneyflow_a.load_moneyflow(src_dir, day, out_dir)
+    raise UsageError(f"数据集键 {key} 没有加载实现")
+
+
 def build(
     day: date,
     out_root: Path | None = None,
@@ -358,7 +473,8 @@ def build(
     """执行一次 build-hub：守卫 → 校验上游 → 逐数据集算并落盘 → 写 gaps。
 
     功能：
-        按 `W1_DATASETS` 的固定顺序串行处理 `--only/--skip` 选中的数据集；
+        按 `DATASETS` 的固定顺序串行处理 `--only/--skip` 选中的数据集（未给
+        `--only` 时只跑 `DEFAULT_DATASETS` 三个，W2 五个须显式点名）；
         `tradable_pool` 复用同一份 universe 加载结果（只读一次源）。`universe`
         的缺口归 universe 数据集；未选 universe 时归 tradable_pool，避免同一
         缺口在共享 gaps 文件里重复计数。所有守卫与上游校验在创建输出目录之前
@@ -370,7 +486,7 @@ def build(
         src_root: 行情层输入根；None 取 `config.COLLECT_OUT_DIR`。
         only: `--only` 原始值或 None。
         skip: `--skip` 原始值或 None。
-        workers: 并发数；None 取 `DEFAULT_WORKERS`，≤0 报用法错误（W1 串行）。
+        workers: 并发数；None 取 `DEFAULT_WORKERS`，≤0 报用法错误（数据集间串行）。
 
     返回：
         按执行顺序排列的 `BuildResult` 列表。
@@ -412,7 +528,7 @@ def build(
             checks = pool_checks
             gaps = [] if "universe" in selected else list(universe_cache[2])
         else:
-            rows, checks, gaps = price_index_a.load_price_index(src_dir, day)
+            rows, checks, gaps = _load_dataset(key, src_dir, out_dir, day)
         elapsed_s = round(time.perf_counter() - started, ELAPSED_DECIMALS)
         elapsed_ms = round(elapsed_s * 1000)
         checks_with_time = dict(checks)
