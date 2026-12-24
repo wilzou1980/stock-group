@@ -27,7 +27,6 @@ import shutil
 import uuid
 from collections.abc import Iterator
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -35,6 +34,7 @@ import pytest
 from stockgroup.data import contracts
 from stockgroup.data.hubbuild.sources import (
     etf_a,
+    fin_a,
     moneyflow_a,
     pct_local_a,
     snapshot_a,
@@ -351,3 +351,352 @@ def test_moneyflow_status_of() -> None:
     assert moneyflow_a.status_of("0", "1") == "real"
     assert moneyflow_a.status_of("0", "0") == "zero_unverified"
     assert moneyflow_a.status_of("-12102.07", "0") == "real"
+
+
+# ---------------------------------------------------------------------------
+# W2 返工（#W206）补测：valuation F10 兜底 + moneyflow 缓存回放五路径
+# ---------------------------------------------------------------------------
+
+
+def _write_valuation_fixture(case_dir: Path, *, with_indicators: bool) -> Path:
+    """写 universe / quotes_latest / 快照；按需预置 indicators 文件。"""
+    src = case_dir / "collect"
+    hub = case_dir / "hub"
+    _write_csv(
+        src / "universe.csv",
+        contracts.UNIVERSE_COLUMNS,
+        [
+            ("000001", "平安银行", "SZ", "主板", "0"),
+            ("600519", "贵州茅台", "SH", "主板", "0"),
+        ],
+    )
+    _write_csv(
+        src / "quotes_latest.csv",
+        contracts.QUOTES_LATEST_COLUMNS,
+        [
+            ("000001", "平安银行", "11", "11", "11", "11", "11", "100", "0"),
+            ("600519", "贵州茅台", "1600", "1600", "1600", "1600", "1600", "100", "0"),
+        ],
+    )
+    snap_header = contracts.SNAPSHOT_COLUMNS
+    snap_rows = []
+    for code, last, pb, mv in (
+        ("000001", "11.15", "0.55", "100.0000"),
+        ("600519", "1500", "8.00", "2000.0000"),
+    ):
+        row = dict.fromkeys(snap_header, "")
+        row.update({"code": code, "name": code, "last": last, "pb": pb, "total_mv": mv})
+        snap_rows.append(tuple(row[c] for c in snap_header))
+    _write_csv(hub / "收盘快照" / f"snapshot_{COMPACT}.csv", snap_header, snap_rows)
+    if with_indicators:
+        ind_header = contracts.INDICATORS_COLUMNS
+        data = {
+            "000001": {"eps_ttm": "2.50", "rev_ttm": "100.00", "pe_ttm": "4.4600"},
+            "600519": {"eps_ttm": "50.00", "rev_ttm": "200.00", "pe_ttm": "30.0000"},
+        }
+        rows = []
+        for code, vals in data.items():
+            row = dict.fromkeys(ind_header, "")
+            row.update({"code": code, "name": code, **vals})
+            rows.append(tuple(row[c] for c in ind_header))
+        _write_csv(
+            hub / "财务" / "indicators" / f"indicators_{COMPACT}.csv",
+            ind_header,
+            rows,
+        )
+    return hub
+
+
+def _write_moneyflow_fixture(case_dir: Path) -> tuple[Path, Path]:
+    """写 universe/quotes_latest，返回 (src, hub)。"""
+    src = case_dir / "collect"
+    hub = case_dir / "hub"
+    _write_csv(
+        src / "universe.csv",
+        contracts.UNIVERSE_COLUMNS,
+        [
+            ("000001", "平安银行", "SZ", "主板", "0"),
+            ("600519", "贵州茅台", "SH", "主板", "0"),
+        ],
+    )
+    _write_csv(
+        src / "quotes_latest.csv",
+        contracts.QUOTES_LATEST_COLUMNS,
+        [
+            ("000001", "平安银行", "11", "11", "11", "11", "11", "100", "0"),
+            ("600519", "贵州茅台", "1600", "1600", "1600", "1600", "1600", "100", "0"),
+        ],
+    )
+    return src, hub
+
+
+def _write_replay_csv(
+    hub: Path,
+    stamp: str,
+    rows: list[dict[str, str]],
+) -> Path:
+    """按 MONEYFLOW_OUT_COLUMNS 写一份带日期的回放缓存 CSV。"""
+    header = list(moneyflow_a.MONEYFLOW_OUT_COLUMNS)
+    table = [tuple(row.get(col, "") for col in header) for row in rows]
+    path = hub / moneyflow_a.MONEYFLOW_SUBDIR / f"{moneyflow_a.MONEYFLOW_PREFIX}_{stamp}.csv"
+    _write_csv(path, header, table)
+    return path
+
+
+def _patch_moneyflow_deps(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    em_ok: bool,
+    rank: dict[str, dict[str, str]] | None = None,
+    hub: Path | None = None,
+) -> list[str]:
+    """替身掉全部网络取数；返回调用过的函数名列表（用于反证实时不读缓存）。"""
+    calls: list[str] = []
+    if hub is not None:
+        monkeypatch.setattr(
+            moneyflow_a,
+            "_replay_dirs",
+            lambda hub_root: [hub / moneyflow_a.MONEYFLOW_SUBDIR],
+        )
+    monkeypatch.setattr(
+        moneyflow_a, "fetch_tx_rank", lambda: (calls.append("rank"), rank or {})[1]
+    )
+
+    def _probe(codes: list[str], fetcher: object, label: str) -> tuple[bool, int]:
+        calls.append(f"probe:{label}")
+        return (em_ok if label == "em" else False), 20
+
+    monkeypatch.setattr(moneyflow_a, "probe_source", _probe)
+    monkeypatch.setattr(
+        moneyflow_a,
+        "fetch_many",
+        lambda codes, fetcher: (calls.append("fetch_many"), ({}, []))[1],
+    )
+    monkeypatch.setattr(
+        moneyflow_a, "fetch_wind_flow", lambda codes: (calls.append("wind"), ({}, []))[1]
+    )
+    return calls
+
+
+def test_valuation_f10_fallback_when_indicators_missing(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """缺 indicators 四候选时走 fin_a 兜底，记 indicators_source='f10' 并带出兜底缺口。"""
+    hub = _write_valuation_fixture(case_dir, with_indicators=False)
+    seen: list[list[str]] = []
+
+    def _fake_metrics(
+        codes: list[str],
+        snapshot_map: dict[str, dict[str, str]],
+        day: date,
+    ) -> tuple[dict[str, dict[str, str]], list[dict[str, str]]]:
+        seen.append(codes)
+        return (
+            {
+                "000001": {"eps_ttm": "2", "rev_ttm": "50", "pe_ttm": "5.575"},
+                "600519": {"eps_ttm": "-0.0", "rev_ttm": "200", "pe_ttm": ""},
+            },
+            [{"code": "ALL(2)", "field": "EPSJB", "error": "F10 兜底缺口样本"}],
+        )
+
+    monkeypatch.setattr(valuation_a.fin_a, "fetch_valuation_metrics", _fake_metrics)
+    rows, checks, gaps = valuation_a.load_valuation(case_dir / "collect", DAY, hub)
+    assert seen == [["000001", "600519"]], "四候选全缺时必须调用 fin_a 兜底"
+    assert checks["indicators_source"] == "f10"
+    assert checks["pe_ttm_nonnull"] == 1
+    assert checks["ps_ttm_nonnull"] == 2
+    by_code = {row["code"]: row for row in rows}
+    assert by_code["000001"]["pe_ttm"] == "5.575"
+    assert by_code["000001"]["ps_ttm"] == "2"  # 100 / 50
+    assert by_code["600519"]["pe_ttm"] == ""  # eps<=0 裁定：留空，不写 1e17 除零产物
+    assert by_code["600519"]["ps_ttm"] == "10"  # 2000 / 200
+    assert any(gap["error"] == "F10 兜底缺口样本" for gap in gaps), "兜底缺口必须并入 gaps"
+    assert any(gap["field"] == "pe_pct/pb_pct/ps_pct/dv_ratio" for gap in gaps)
+
+
+def test_valuation_file_path_does_not_call_f10(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """有 indicators 文件时走 file 且不联网调 fin_a。"""
+    hub = _write_valuation_fixture(case_dir, with_indicators=True)
+
+    def _forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("有 indicators 文件时禁止调用 fin_a")
+
+    monkeypatch.setattr(valuation_a.fin_a, "fetch_valuation_metrics", _forbidden)
+    rows, checks, gaps = valuation_a.load_valuation(case_dir / "collect", DAY, hub)
+    assert checks["indicators_source"] == "file"
+    assert checks["indicators_path"].endswith(f"indicators_{COMPACT}.csv")
+    assert checks["pe_ttm_nonnull"] == 2
+    assert checks["ps_ttm_nonnull"] == 2
+    assert {row["code"]: row["pe_ttm"] for row in rows} == {
+        "000001": "4.46",
+        "600519": "30",
+    }
+    assert all(gap["error"] != "F10 兜底缺口样本" for gap in gaps)
+
+
+def test_fin_a_eps_nonpositive_leaves_pe_blank() -> None:
+    """裁定口径：eps_ttm<=0 时 pe_ttm 置空，不采用 BOT 1e17 除零产物。"""
+    series = [
+        {"REPORT_DATE": "2026-03-31", "EPSJB": "-0.6000", "TOTALOPERATEREVE": "100000000"},
+        {"REPORT_DATE": "2025-12-31", "EPSJB": "1.0000", "TOTALOPERATEREVE": "1000000000"},
+        {"REPORT_DATE": "2025-03-31", "EPSJB": "0.5000", "TOTALOPERATEREVE": "500000000"},
+    ]
+    metrics = fin_a._derive_metrics(series, {"last": "12.06"})
+    assert metrics["eps_ttm"] == "-0.1"
+    assert metrics["pe_ttm"] == ""
+    zero = fin_a._derive_metrics(
+        [dict(series[0], EPSJB="-0.5000")] + series[1:], {"last": "12.06"}
+    )
+    assert zero["eps_ttm"] == "0"
+    assert zero["pe_ttm"] == ""
+    zero = fin_a._derive_metrics(
+        [dict(series[0], EPSJB="0.0000")] + series[1:], {"last": "12.06"}
+    )
+    assert zero["eps_ttm"] == "0.5"
+    assert zero["pe_ttm"] == "24.12"
+    assert fin_a._derive_metrics(
+        [dict(series[0], EPSJB="0.0000"), dict(series[1], EPSJB="0.0000")]
+        + [dict(series[2], EPSJB="0.0000")],
+        {"last": "12.06"},
+    )["pe_ttm"] == ""
+
+
+def test_moneyflow_fallback_replay_uses_cache_and_flow_last_date(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """probe False + 有缓存 → fallback_used、来源日期、六列原样、flow_last_date 取缓存行。"""
+    src, hub = _write_moneyflow_fixture(case_dir)
+    _write_replay_csv(
+        hub,
+        "20261219",
+        [
+            {
+                "code": "000001",
+                "flow_last_date": "2026-12-19",
+                "main_net_20d": "-7245.69",
+                "main_net_20d_pct": "-7.2457",
+                "days_20d": "12",
+                "main_net_60d": "-12345.67",
+                "main_net_60d_pct": "-12.3457",
+                "days_60d": "34",
+            },
+            {"code": "600519", "flow_last_date": "2026-12-19"},
+        ],
+    )
+    _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
+    rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["fallback_used"] is True
+    assert checks["fallback_source_date"] == "20261219"
+    assert checks["fallback_file"].endswith("moneyflow_20261219.csv")
+    assert checks["flow_last_date_source"].startswith("缓存回放行原值")
+    for key in (
+        "main_net_20d_nonnull",
+        "main_net_20d_pct_nonnull",
+        "main_net_60d_nonnull",
+        "main_net_60d_pct_nonnull",
+    ):
+        assert checks[key] == 1
+    by_code = {row["code"]: row for row in rows}
+    assert by_code["000001"]["flow_last_date"] == "2026-12-19"
+    assert by_code["000001"]["main_net_20d"] == "-7245.69"
+    assert by_code["000001"]["main_net_20d_pct"] == "-7.2457"
+    assert by_code["000001"]["days_20d"] == "12"
+    assert by_code["000001"]["main_net_60d"] == "-12345.67"
+    assert by_code["000001"]["main_net_60d_pct"] == "-12.3457"
+    assert by_code["000001"]["days_60d"] == "34"
+    assert all(by_code["600519"][col] == "" for col in moneyflow_a.REPLAY_SIX_COLUMNS)
+    assert any("改回放 2026-12-19" in gap["error"] for gap in gaps)
+
+
+def test_moneyflow_fallback_without_cache_leaves_six_columns_blank(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """probe False + 无缓存 → fallback_used=False、六列留空并写 gaps。"""
+    src, hub = _write_moneyflow_fixture(case_dir)
+    _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
+    rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["fallback_used"] is False
+    assert checks["fallback_source_date"] == ""
+    assert checks["fallback_file"] == ""
+    assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
+    assert any("六列留空" in gap["error"] for gap in gaps)
+
+
+def test_moneyflow_realtime_does_not_read_cache(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """probe True → 实时分支走 window_columns、fallback_used=False、不读缓存。"""
+    src, hub = _write_moneyflow_fixture(case_dir)
+    _write_replay_csv(
+        hub,
+        "20261219",
+        [{"code": "000001", "main_net_20d": "SHOULD_NOT_BE_READ"}],
+    )
+    calls = _patch_moneyflow_deps(monkeypatch, em_ok=True, hub=hub)
+    called_read: list[str] = []
+    monkeypatch.setattr(
+        moneyflow_a,
+        "_read_replay_file",
+        lambda path: (called_read.append(str(path)), None)[1],
+    )
+    monkeypatch.setattr(
+        moneyflow_a,
+        "window_columns",
+        lambda flow, amounts: {
+            "main_net_20d": "111",
+            "main_net_20d_pct": "1.11",
+            "days_20d": "7",
+            "main_net_60d": "222",
+            "main_net_60d_pct": "2.22",
+            "days_60d": "30",
+        },
+    )
+    rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert "probe:em" in calls and "probe:ths" in calls
+    assert called_read == [], "实时分支不得触碰回放文件"
+    assert checks["fallback_used"] is False
+    assert checks["fallback_source_date"] == ""
+    assert checks["flow_last_date_source"].startswith("东财日线末根")
+    assert {row["code"]: row["main_net_20d"] for row in rows} == {
+        "000001": "111",
+        "600519": "111",
+    }
+
+
+def test_moneyflow_replay_rejects_future_cache(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """缓存文件日期晚于目标日不得被选中（只读更早的一份）。"""
+    src, hub = _write_moneyflow_fixture(case_dir)
+    _write_replay_csv(
+        hub, "20261223", [{"code": "000001", "main_net_20d": "FUTURE"}]
+    )
+    _write_replay_csv(
+        hub, "20261219", [{"code": "000001", "main_net_20d": "PAST"}]
+    )
+    _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
+    rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["fallback_source_date"] == "20261219"
+    assert checks["fallback_file"].endswith("moneyflow_20261219.csv")
+    assert {row["code"]: row["main_net_20d"] for row in rows}["000001"] == "PAST"
+
+
+def test_moneyflow_replay_skips_all_blank_cache(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """六列全空的缓存判不可用，继续看更旧的一份。"""
+    src, hub = _write_moneyflow_fixture(case_dir)
+    blank_row = {"code": "000001", "main_net_20d": "", "days_60d": ""}
+    _write_replay_csv(hub, "20261221", [blank_row])
+    _write_replay_csv(
+        hub,
+        "20261218",
+        [{"code": "000001", "main_net_20d": "OLDER_OK"}],
+    )
+    _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
+    rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["fallback_source_date"] == "20261218"
+    assert checks["fallback_file"].endswith("moneyflow_20261218.csv")
+    assert {row["code"]: row["main_net_20d"] for row in rows}["000001"] == "OLDER_OK"
