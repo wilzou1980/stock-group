@@ -347,6 +347,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | `2026-12-05` | `valuation_table_set` | `three_tables_validated` | 估值三套表全纳入契约校验，整列为空强制进 gaps | 拍板记录 Q-09 |
 | `2026-12-05` | `migration_segment_policy` | `segments_ABC_sparse_tail` | 全量迁按 A/B/C/C− 四段口径，截面统计强制 `trade_date >= '2024-04-17'` | 拍板记录 Q-25 |
 
+**2026-12-25 另增一行**（由 `017_新增快照口径行.sql` 落库；旧行 `2026-12-04 wind_first_5cols_tencent_rest` 保留不动，改口径一律新增行）：
+
+| `effective_date` | `item` | `value` | `reason` | 来源 |
+|---|---|---|---|---|
+| `2026-12-25` | `snapshot_price_cols` | `archive_first_8cols_wind5_fallback` | 快照八列（`name`+`last/prev_close/open/high/low/vol/amplitude`）自 2026-12-25 起改由当日归档优先，缺归档时 Wind 五价首发、逐字段退腾讯 | W4-b 归档优先落地；`contracts/hubbuild_snapshot.md`（2026-12-25 新建）；迁移 `017` |
+
 **`caliber-diff` 的判定规则（三条硬约束，禁止只写不判）**：
 1. 两日的 `item` 集合不同，或同名 `item` 的 `value` 不同 → 该 `item` 标 `NOT COMPARABLE`，退出码 **2**。
 2. **2026-12-05 的 60 日时间止损变更**：`effective_date` 早于它的历史按当时口径判、晚于它的按新口径判，**跨变更日不做比较，不得据此判 FAIL**（这是开发经理明确划的边界，不许扩大解释成「历史数据要按新口径重算」）。
@@ -367,7 +373,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 
 ### 2.8 迁移脚本清单
 
-规范 3.1-5 要求「迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号」。本方案**十六个**文件（`001`~`016`），序号从 001 起连排。其中 `001`~`006` 是行情层与账户层，`007`~`014` 是派生层（`data_hub` 入库，W139 于 2026-12-10 定稿，详见 §2.9），`015`~`016` 是资金曲线（账户层扩展，W121 建表、W279 重建为规范八列）：
+规范 3.1-5 要求「迁移脚本名 `<序号>_<中文短名>.sql`，序号连续不跳号」。本方案**十七个**文件（`001`~`017`），序号从 001 起连排。其中 `001`~`006` 是行情层与账户层，`007`~`014` 是派生层（`data_hub` 入库，W139 于 2026-12-10 定稿，详见 §2.9），`015`~`016` 是资金曲线（账户层扩展，W121 建表、W279 重建为规范八列），`017` 是口径账扩展（2026-12-25 新增一行快照取数口径，见 §2.7）：
 
 **⚠️ 路径前缀必须看清**：迁移脚本在**包内** `stockgroup/data/migrations/`，不是仓库根的 `data/migrations/`。仓库根的 `data/` 是运行期产物目录（`stockgroup.db`、`outputs/`），**不进 git**；包内 `stockgroup/data/` 是源码目录，**进 git**。两者同名不同物，`tools/check_sql.py` 默认扫包内路径、同时兼容根路径以免放错漏检。
 
@@ -389,6 +395,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uk_caliber_effective_date_item ON caliber(effe
 | 014 | `stockgroup/data/migrations/014_建缺口表.sql` | `ingest_gap` + 2 条索引 + 2 条 `CHECK`（三值 `missing_reason`，§2.9.8） | 是（写缺口按 `uk_ingest_gap_as_of_dataset` 覆盖，不累加） |
 | 015 | `stockgroup/data/migrations/015_建资金曲线表.sql` | `equity_curve`（三账户逐日净值快照，五列：`account_id`/`trade_date`/`cash_cents`/`market_value_cents`/`total_asset_cents`）+ 复合主键 `pk_equity_curve (account_id, trade_date)` + `fk_equity_curve_account` | 是（`CREATE TABLE IF NOT EXISTS`；同账户同日写快照按主键 UPSERT **覆盖**，不累加） |
 | 016 | `stockgroup/data/migrations/016_重建资金曲线表.sql` | **重建** `equity_curve` 为八列：新增 `id INTEGER PRIMARY KEY`、`created_at`、`updated_at`（规范 1.6 必备三件套，`docs/规范/代码编写规范_20261204.md:104`/`:123`/`:132`），账户+交易日唯一性改由 `uk_equity_curve_account_trade_date UNIQUE (account_id, trade_date)` 承担，保留 `fk_equity_curve_account`；旧表五列 `INSERT … SELECT` 搬迁 → `DROP` → `RENAME`，末尾另有一条 `CREATE TABLE IF NOT EXISTS equity_curve`（no-op，仅供 `cli/schema.py` 静态解析取八列期望值） | **否**（不可重跑，依赖 `db.apply_migrations` 的 `schema_version` 登记跳过，G-05 `docs/规范/团队协作规范_20261207.md:220`。**已于 2026-12-20 10:34（`schema_version.applied_at` 记 `2026-12-20 02:34:11` UTC）在真库执行**，随提交 `ffcdf5c` 合入；2026-12-20 10:50 实测 `schema_version=16`、用户表 34 张、`equity_curve` 八列且 **0 行**，`account 3 / trade 25 / holding 5 / ratchet 5 / stopcount 15 / bar 2,908,096` 行数均未变） |
+| 017 | `stockgroup/data/migrations/017_新增快照口径行.sql` | `caliber` 新增一行（`INSERT OR IGNORE`）：`('2026-12-25','snapshot_price_cols','archive_first_8cols_wind5_fallback')`，`affected_count=4606`；旧行 `2026-12-04 wind_first_5cols_tencent_rest` 不动（改口径一律新增行，见 §2.7） | 是（`INSERT OR IGNORE` 靠 `uk_caliber_effective_date_item` 去重） |
 
 > **006 尚未创建**（截至 2026-12-07 21:09 实测，`ls stockgroup/data/migrations/` 只有 `001`~`005`）。本行是**契约先行登记**，后端开发工程师实现时按以下三点对齐 §2.3：列名 `close_reason`、类型 `TEXT`、CHECK 措辞 `close_reason IS NULL OR close_reason IN ('主动止损','吊灯离场','ST强制','退市强制','逻辑失效')`。**注意书写形态**：`006` 只能用**列级内联 CHECK**（`ALTER TABLE trade ADD COLUMN close_reason TEXT CHECK (...)`），不能照抄 §2.3 `CREATE TABLE` 里的 `CONSTRAINT ck_trade_close_reason CHECK (...)` 表级命名约束——后者在 `ALTER` 里是语法错误（实测 `near ",": syntax error`）。**允许的差异只有「约束有没有名字」，列名/类型/5 项字面量必须完全一致。** **4 项 vs 5 项待用户确认，见 §2.3。**
 

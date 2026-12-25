@@ -2,8 +2,8 @@
 
 功能：
     按 BOT `build_baseline.py`（12-22 口径）复刻当日收盘快照：
-    - 当日归档优先（2026-12-25 起）：`<src>/quotes_latest.csv` 存在时，九列
-      （name/last/prev_close/open/high/low/vol/amplitude）优先取该归档——它是
+    - 当日归档优先（2026-12-25 起）：`<src>/quotes_latest.csv` 存在时，八列
+      （name + last/prev_close/open/high/low/vol/amplitude）优先取该归档——它是
       collect 在当日落盘的行情档，与 kline 同源；归档缺列/缺代码才回源实时；
     - 腾讯 `qt.gtimg.cn` 一次取全 16 列（name/last/prev_close/open/high/low/
       vol(手×100)/amount/float_mv/total_mv/pb/turnover_rate/vol_ratio/amplitude）；
@@ -42,7 +42,7 @@ SNAPSHOT_OUT_COLUMNS: tuple[str, ...] = contracts.SNAPSHOT_COLUMNS
 
 # 本数据集来源说明（写进 meta.source）
 SNAPSHOT_SOURCE: str = (
-    "当日归档行情优先（<src>/quotes_latest.csv 九列，缺则回源）；"
+    "当日归档行情优先（<src>/quotes_latest.csv 八列，缺则回源）；"
     "回源时 Wind MCP 首发（白名单 5 列纯价格 last/prev_close/open/high/low）；"
     "腾讯 qt.gtimg.cn 兜底并保留 vol/amount/total_mv/amplitude/turnover_rate/"
     "vol_ratio/float_mv/pb/name 原值，整行除五列价格外同源（2026-12-04 起）"
@@ -77,7 +77,9 @@ _TX_INDEX: dict[str, int] = {
 # Wind 首发白名单五列（与 wind.fetch_wind_quotes 的 WIND_COLS 同源）
 WIND_FIRST_COLS: tuple[str, ...] = ("last", "prev_close", "open", "high", "low")
 
-# 当日归档优先列（quotes_latest.csv 里的八列；其余六列归档本来就没有）
+# 当日归档优先列：归档八列 = name + 本元组七列（name 在 _load_archive_quotes 里
+# 与价格列同批取，故不列进本元组）；其余六列（amount/float_mv/total_mv/pb/
+# turnover_rate/vol_ratio）归档本来就没有，恒取腾讯
 ARCHIVE_FIRST_COLS: tuple[str, ...] = (
     "last",
     "prev_close",
@@ -396,7 +398,7 @@ def _pct_diff_exceeds(left: str, right: str, limit: Decimal) -> bool:
 
 
 def _load_archive_quotes(src_root: Path) -> dict[str, dict[str, str]]:
-    """读 `<src>/quotes_latest.csv` 当日归档行情（九列）；文件不存在返回空表。
+    """读 `<src>/quotes_latest.csv` 当日归档行情（八列）；文件不存在返回空表。
 
     功能：归档是 collect 在当日落盘的行情档（与 kline 同源），历史日回放用它
         才能与 `price_index` 对齐；文件缺失视为「无归档」，调用方回源实时。
@@ -406,10 +408,10 @@ def _load_archive_quotes(src_root: Path) -> dict[str, dict[str, str]]:
         src_root: 行情层输入根目录。
 
     返回：
-        `{code: 九列行字典}`；文件不存在时为空字典。
+        `{code: 八列行字典}`；文件不存在时为空字典。
 
     异常：
-        `ContractError`: 文件在但表头与九列契约不符（不静默跳过，口径失真更难查）。
+        `ContractError`: 文件在但表头与归档八列契约不符（不静默跳过，口径失真更难查）。
 
     副作用：只读 `<src>/quotes_latest.csv`。
     """
