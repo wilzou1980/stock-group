@@ -84,6 +84,8 @@
 
 **⚠️ `data_hub/财务/` 有三层子目录**（`indicators/ statements/ derived/`），需求 §2.1 只列了一层。契约按真实层级写。
 
+**⚠️ `收盘快照/snapshot_<d>.csv` 的取数口径是两级（2026-12-25 起）**：`build-hub` 自产该表时先取 `--src` 的当日归档 `quotes_latest.csv`（八列：`name`+七列数值），归档缺该代码才回源「Wind 五列首发 + 腾讯兜底」。列契约（16 列）与行数不受影响，取数口径、`vol` 手→股换算、`meta.checks` 的 `archive_used`/`archive_missing`/`archive_conflict` 三字段见 [`hubbuild_snapshot.md`](hubbuild_snapshot.md)。
+
 **⚠️ F2 需要的 `deduct_q` / `deduct_qoq` 不在 `indicators` 里，在 `财务/derived/derived_<期>.csv`**（2026-12-07 W52 实测）：
 
 - 需求文档 `docs/需求/股票投资组程序化_需求文档_v1.md:283` 的 F2 判据是 `deduct_q_Q3 > 0 and deduct_qoq is not None and deduct_qoq > 0`，`spec.md:248`（FR-104）照抄。
@@ -106,10 +108,11 @@
 两者量级差 0.57~5.48 倍、方向可能相反（000001 东财 −36,713.8 万 vs Wind +108,509.88 万；12-03 池内符号相反 2,058 只 / 49.57%）。
 **契约**：两套列各自独立，**不许相加、不许互相填充、不许跨列拼一个「综合20日」**。降级三态 `m1_mode` 见 §3.4。
 
-**陷阱 3：快照是列级混源**
+**陷阱 3：采集侧快照是列级混源（`trade_data/`，不是 `data_hub/`）**
 `trade_data/meta.json` 原文：`"source": "daily=腾讯前复权(qfq)；snapshot=Wind首发+腾讯兜底"`，`wind_got 4602 / tencent_fallback 4`。
 即：**同一行里价格（last/open/high/low/close）来自 Wind，其余列（amount/turnover_rate/vol_ratio/float_mv/total_mv）来自腾讯**。
 **契约**：meta 必须记录混源批次与 `wind_got`/`tencent_fallback` 计数；跨批次（如 12-03 全腾讯 vs 12-04 Wind 首发）**不许直接比换手率与量能指标**，只可比价格。
+> 本条只约束**采集层** `data/collect/quotes_latest.csv`（及 `trade_data/` 同形文件）。派生层 `data_hub/收盘快照/snapshot_<d>.csv` 自 2026-12-25 起改为「当日归档优先」，其口径见 [`hubbuild_snapshot.md`](hubbuild_snapshot.md)；两者同名不同物，引用须标层。
 
 ### 3.4 `meta.json` 必备字段
 

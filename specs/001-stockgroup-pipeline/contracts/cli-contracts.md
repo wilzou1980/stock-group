@@ -2011,9 +2011,9 @@ cp data/stockgroup.db $E/copy.db
 
 ## 命令 18. `build-hub` — 自产派生层（**2026-12-24 W195 补专章；W191 已注册并实现一期 W1 三类**）
 
-> **当前实现状态（2026-12-24 开发经理实测，HEAD `dff14cc`）**：
+> **当前实现状态（2026-12-25 W224 订正；原注记为 2026-12-24 开发经理实测 HEAD `dff14cc`）**：
 > - 已注册 `build-hub`（`python -m stockgroup -h | grep -c "^    [a-z]"` 实测 **18**），命令文本 `自产派生层数据（build-hub 自产）`。
-> - 一期目前只实现了 **W1 的三类**：`universe`、`tradable_pool`、`price_index`；`--only` 只接受这三键（其余 W2/W3 键报「不在 W1 实现范围」退 1）。W2（snapshot/snapshot_etf/valuation/pct_local/moneyflow）、W3（f10/indicators/lhb/block）、W4（hub 开关接线）落地后本注记随实现更新。
+> - ~~一期目前只实现了 **W1 的三类**~~ → **W1~W4 已全部落地**（HEAD `f4acff3`）：`DATASETS` 十二键齐（`stockgroup/data/hubbuild/build.py:60-81`，W1 三键 + W2 五键 + W3 四键），`--only` 可取全部十二键；不带 `--only` 时缺省集合仍是 W1 三键（`build.py:86 DEFAULT_DATASETS`，W2/W3 全部依赖外网，默认跑会变成长网络任务）。2026-12-25 实跑 `--only snapshot` 退 0、4606 行。
 > - 本节按 `docs/架构/派生层生产设计_20261223.md` §1.2 逐字落地；与设计冲突时以设计为准并回头改本节。`--workers` 只收下并校验为正，W1 三类串行，不并发。
 > - 实现：`stockgroup/data/hubbuild/{build,writer,meta,derived,reports}.py` 与 `sources/{universe_a,price_index_a}.py`（W1，后端开发工程师）。
 
@@ -2076,7 +2076,16 @@ python -m stockgroup build-hub <YYYYMMDD> [--out DIR] [--src DIR] [--only a,b] [
 - **副作用**：只写 `--out` 指向的目录；不写 `data/outputs`、`data/collect`、`D:\AI文档\BOT`；`--src` 只读；`--out` 与 `--src` 外的文件一律不动。
 - **不做的事**：一期不改 `check.py` 十项断言、不改 `ingest_hub.py` 灌库逻辑、不改 `contracts.py` 既有列元组（仅新增三组，见 `dff14cc`）。
 
-### 18.6 验收（W1 已实跑；W2~W4 落地后补）
+### 18.6 数据集级口径（`snapshot` 两级取数，2026-12-25 W224 补）
+
+`snapshot` 的自产口径自 W4-b（`af7473f`）起由「Wind 首发 5 列 + 腾讯回源」改为**两级**，完整契约见 [`hubbuild_snapshot.md`](hubbuild_snapshot.md)（本节的摘要与之冲突时以该文件为准）：
+
+1. **一级 `--src` 当日归档**：`<src>/quotes_latest.csv` 存在且含该 `code` 时，`name/last/prev_close/open/high/low/vol/amplitude` **八列**取归档（`vol` 单位手 → 写入 ×100 换成股）；表头不符 `QUOTES_LATEST_COLUMNS` 抛 `ContractError`，不静默跳过。
+2. **二级回源**：无归档文件或归档缺该代码时，按原口径 Wind 五列纯价格首发、逐列退腾讯。
+3. **meta.checks 三字段**：`archive_used`（归档供价只数）、`archive_missing`（归档无该代码只数）、`archive_conflict`（归档与实时 `last` 相对差 > 0.5 百分点只数，只计不阻断）；不变式 `archive_used + archive_missing = 当日快照行数`（12-25 实测 `4606 + 0 = 4606`）。
+4. **历史回放**：回放历史日必须给指向含当日 `quotes_latest.csv` 的 `--src`，否则快照为实时行情、不得与该日 `price_index` 互证。
+
+### 18.7 验收（W1 已实跑；W2~W4 落地后补）
 
 ```bash
 PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
