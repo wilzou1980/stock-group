@@ -27,6 +27,7 @@ import shutil
 import uuid
 from collections.abc import Iterator
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -91,7 +92,7 @@ def test_snapshot_column_set_matches_contract() -> None:
 def test_snapshot_parse_and_wind_first_merge(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """腾讯解析 + Wind 五价首发、缺值逐字段退腾讯；停牌与缺口按实登记。"""
+    """腾讯解析 + 当日归档八列优先、缺归档时 Wind 五价首发与逐字段退腾讯；停牌按实登记。"""
     src = case_dir / "collect"
     src.mkdir(parents=True, exist_ok=True)
     if True:
@@ -174,15 +175,103 @@ def test_snapshot_parse_and_wind_first_merge(
 
         assert [row["code"] for row in rows] == ["000001", "000002"]
         assert all(tuple(row.keys()) == contracts.SNAPSHOT_COLUMNS for row in rows)
-        assert rows[0]["last"] == "12.01"  # Wind 首发
-        assert rows[0]["vol"] == "10000"  # 腾讯保留列
-        assert rows[1]["last"] == "8.99"  # Wind
-        assert rows[1]["open"] == "8.95"  # 逐字段退腾讯
+        assert Decimal(rows[0]["last"]) == Decimal("11.90")  # W4-b 当日归档优先（归档 11.90，Wind 12.01）
+        assert rows[0]["vol"] == "10000"  # 归档 vol=100 手 × 100 得股
+        assert rows[1]["last"] == "8.99"  # 归档
+        assert rows[1]["open"] == "8.95"  # 归档
         assert rows[1]["is_suspended"] == "1"  # last=0 或 vol=0
         assert rows[0]["is_suspended"] == "0"
-        assert checks["wind_got"] == 1
-        assert checks["tencent_fallback"] == 1
+        assert checks["archive_used"] == 2
+        assert checks["archive_missing"] == 0
+        assert checks["tencent_fallback"] == 0
         assert gaps == []
+
+
+def test_snapshot_wind_first_when_no_archive(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无 quotes_latest.csv 时仍 Wind 五价首发、缺值逐字段退腾讯（W4-b 回源分支）。"""
+    src = case_dir / "collect"
+    src.mkdir(parents=True, exist_ok=True)
+    _write_csv(
+        src / "universe.csv",
+        contracts.UNIVERSE_COLUMNS,
+        [
+            ("000001", "平安银行", "SZ", "主板", "0"),
+            ("000002", "万  科Ａ", "SZ", "主板", "0"),
+        ],
+    )
+    tx_text = "\n".join(
+        [
+            _tx_line(
+                {
+                    "code": "000001",
+                    "name": "平安银行",
+                    "last": "11.90",
+                    "prev_close": "11.80",
+                    "open": "11.85",
+                    "high": "12.00",
+                    "low": "11.70",
+                    "vol": "100",
+                    "amount": "120000.5",
+                    "turnover_rate": "1.23",
+                    "vol_ratio": "1.10",
+                    "amplitude": "2.54",
+                    "float_mv": "1000.0",
+                    "total_mv": "2000.0",
+                    "pb": "0.55",
+                }
+            ),
+            _tx_line(
+                {
+                    "code": "000002",
+                    "name": "万  科Ａ",
+                    "last": "0",
+                    "prev_close": "8.90",
+                    "open": "8.95",
+                    "high": "9.10",
+                    "low": "8.80",
+                    "vol": "0",
+                    "amount": "0",
+                    "turnover_rate": "0",
+                    "vol_ratio": "0",
+                    "amplitude": "0",
+                    "float_mv": "500.0",
+                    "total_mv": "900.0",
+                    "pb": "0.40",
+                }
+            ),
+        ]
+    )
+    parsed: dict[str, dict[str, str]] = {}
+    snapshot_a._parse_tx_lines(tx_text, parsed)
+    monkeypatch.setattr(snapshot_a, "fetch_tencent_full", lambda codes: parsed)
+    wind = {
+        "000001": {
+            "last": "12.01",
+            "prev_close": "11.81",
+            "open": "11.86",
+            "high": "12.02",
+            "low": "11.71",
+        },
+        "000002": {"last": "8.99"},
+    }
+    monkeypatch.setattr(snapshot_a, "fetch_snapshot_wind", lambda codes: wind)
+    rows, checks, gaps = snapshot_a.load_snapshot(src, DAY)
+
+    assert [row["code"] for row in rows] == ["000001", "000002"]
+    assert all(tuple(row.keys()) == contracts.SNAPSHOT_COLUMNS for row in rows)
+    assert rows[0]["last"] == "12.01"  # 无归档 → Wind 首发
+    assert rows[0]["vol"] == "10000"  # 腾讯保留列
+    assert rows[1]["last"] == "8.99"  # Wind
+    assert rows[1]["open"] == "8.95"  # 逐字段退腾讯
+    assert rows[1]["is_suspended"] == "1"
+    assert rows[0]["is_suspended"] == "0"
+    assert checks["archive_used"] == 0
+    assert checks["archive_missing"] == 2
+    assert checks["wind_got"] == 0  # 000002 仅 last 由 Wind 供给，非五列齐全
+    assert checks["tencent_fallback"] == 2  # 000002 的 open/high/low 退腾讯
+    assert gaps == []
 
 
 def test_etf_load_emits_18_columns_and_five_codes(
