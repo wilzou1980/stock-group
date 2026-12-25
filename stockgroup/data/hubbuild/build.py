@@ -48,7 +48,7 @@ from stockgroup.data.hubbuild.sources import (
     universe_a,
     valuation_a,
 )
-from stockgroup.errors import DataMissingError, UsageError
+from stockgroup.errors import ContractError, DataMissingError, UsageError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -429,6 +429,141 @@ def _unique_gaps(gaps: Sequence[dict[str, str]]) -> list[dict[str, str]]:
     return unique
 
 
+def _read_gaps_payload(path: Path) -> list[dict[str, str]]:
+    """读当日 `gaps_<d>.json` 里已有的缺口记录（对象形与裸数组都认）。
+
+    功能：供子集构建做并集用——`--only` 只跑部分数据集时，既不能把别的数据集的
+        缺口登记抹掉，也不能因为文件缺失就报错，故文件不存在按空列表处理；
+        文件在但内容坏了要显式失败，不静默清零。
+
+    参数：
+        path: `gaps_<YYYYMMDD>.json` 路径。
+
+    返回：
+        已有的缺口记录列表（每项浅拷贝；只保留 `code`/`field`/`error` 三键）。
+
+    异常：
+        `ContractError`: 文件在但 JSON 坏了，或根既不是对象也没有 `gaps` 数组。
+
+    副作用：只读 `path`。
+    """
+    if not path.is_file():
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ContractError(f"当日 gaps 文件读不出或 JSON 非法：{path}（{exc}）") from exc
+    items = raw.get("gaps") if isinstance(raw, dict) else raw
+    if not isinstance(items, list):
+        raise ContractError(
+            f"当日 gaps 文件根既不是对象形也没有 gaps 数组：{path}"
+        )
+    existing: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ContractError(f"当日 gaps 文件的缺口项不是对象：{path} → {item!r}")
+        existing.append(
+            {
+                "code": str(item.get("code", "")),
+                "field": str(item.get("field", "")),
+                "error": str(item.get("error", "")),
+            }
+        )
+    return existing
+
+
+def _merge_with_existing_gaps(
+    path: Path,
+    fresh_gaps: Sequence[dict[str, str]],
+) -> list[dict[str, str]]:
+    """把本次缺口与当日既有缺口按 (code, field, error) 并集合并。
+
+    功能：子集构建（`--only` 少于全部键）时保住本次未涉及数据集的缺口登记，
+        同一缺口不重复计数；顺序为「既有在前、本次补充在后」，保证同输入同输出。
+
+    参数：
+        path: 当日 `gaps_<YYYYMMDD>.json` 路径（不存在视为空）。
+        fresh_gaps: 本次构建产生的缺口（已去重）。
+
+    返回：
+        合并去重后的缺口列表。
+
+    异常：
+        `ContractError`: 既有文件损坏（由 `_read_gaps_payload` 抛出）。
+
+    副作用：只读 `path`。
+    """
+    return _unique_gaps([*_read_gaps_payload(path), *fresh_gaps])
+
+
+def _gaps_are_all_datasets(selected: Sequence[str]) -> bool:
+    """判断本次选择是否覆盖全部数据集键（全量构建才允许覆盖 gaps 账本）。
+
+    功能：设计 §4.6② 要求全量构建对 `gaps_<d>.json` 幂等覆盖；`--only` 子集或
+        不带 `--only`（缺省三键）都属子集，只能并集追加，不能清掉别的数据集。
+
+    参数：
+        selected: 本次实际执行的数据集键列表。
+
+    返回：
+        True 表示选中了 `DATASETS` 全部键。
+
+    异常：无。
+
+    副作用：无。
+    """
+    return set(selected) >= set(DATASETS)
+
+
+def read_gaps_count(path: Path) -> int:
+    """读当日 gaps 文件的缺口条数；文件不存在返回 0。
+
+    功能：供 `run_build` 汇报 `gaps=` 用——子集构建后账本可能是并集结果，
+        直接加总本次各数据集条数会少报，必须以文件现值为准。
+
+    参数：
+        path: `gaps_<YYYYMMDD>.json` 路径。
+
+    返回：
+        文件里的缺口条数。
+
+    异常：
+        `ContractError`: 文件损坏（由 `_read_gaps_payload` 抛出）。
+
+    副作用：只读 `path`。
+    """
+    return len(_read_gaps_payload(path))
+
+
+def _finalize_gaps(
+    path: Path,
+    selected: Sequence[str],
+    fresh_gaps: Sequence[dict[str, str]],
+) -> list[dict[str, str]]:
+    """决定当日 gaps 账本的最终内容：全量覆盖、子集并集。
+
+    功能：把「是否覆盖」这一判断收在一处——覆盖 `DATASETS` 全部键时以本次结果
+        为准（§4.6② 幂等），否则与当日既有账本按三元组并集，保住本次未涉及
+        数据集的缺口登记。
+
+    参数：
+        path: 当日 `gaps_<YYYYMMDD>.json` 路径（子集时读取）。
+        selected: 本次实际执行的数据集键列表。
+        fresh_gaps: 本次构建产生的缺口（已去重）。
+
+    返回：
+        待写入账本的缺口列表。
+
+    异常：
+        `ContractError`: 子集模式下既有文件损坏（由 `_read_gaps_payload` 抛出）。
+
+    副作用：子集模式下只读 `path`。
+    """
+    if _gaps_are_all_datasets(selected):
+        return [dict(item) for item in fresh_gaps]
+    return _merge_with_existing_gaps(path, fresh_gaps)
+
+
 def _write_dataset(
     out_dir: Path,
     day: date,
@@ -598,7 +733,9 @@ def build(
 
     unique_gaps = _unique_gaps(all_gaps)
     gaps_path = out_dir / f"gaps_{day.strftime('%Y%m%d')}.json"
-    hubmeta.write_json(gaps_path, hubmeta.gaps_payload(day, unique_gaps))
+    # 全量键覆盖（§4.6② 幂等）；子集只做并集，别把其他数据集的缺口登记抹掉
+    final_gaps = _finalize_gaps(gaps_path, selected, unique_gaps)
+    hubmeta.write_json(gaps_path, hubmeta.gaps_payload(day, final_gaps))
     return results
 
 
@@ -633,7 +770,8 @@ def run_build(args: argparse.Namespace) -> int:
     )
     elapsed_s = round(time.perf_counter() - started, ELAPSED_DECIMALS)
     out_dir = Path(args.out) if args.out else config.DATA_HUB_BUILT_DIR
-    gaps_total = sum(item.gaps for item in results)
+    # 账本可能是并集结果，`gaps=` 以文件现值为准（子集构建时本次条数会少于文件）
+    gaps_total = read_gaps_count(out_dir / f"gaps_{day.strftime('%Y%m%d')}.json")
     if json_requested:
         payload: dict[str, object] = {
             "ok": True,
