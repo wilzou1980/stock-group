@@ -80,13 +80,22 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         outputs=tmp_path / "outputs",
         collect=tmp_path / "collect",
         hub=tmp_path / "data_hub",
+        built_hub=tmp_path / "built_hub",
         trade=tmp_path / "trade_data",
         bot=tmp_path / "bot",
         tmp=tmp_path / "tmp",
         switches=tmp_path / "switches.json",
         db=tmp_path / "stockgroup.db",
     )
-    for directory in (paths.outputs, paths.collect, paths.hub, paths.trade, paths.bot, paths.tmp):
+    for directory in (
+        paths.outputs,
+        paths.collect,
+        paths.hub,
+        paths.built_hub,
+        paths.trade,
+        paths.bot,
+        paths.tmp,
+    ):
         directory.mkdir(parents=True, exist_ok=True)
     # K 线三级子目录是源目录的固定结构（_source_root 会校验），两个源都建齐
     for root in (paths.collect, paths.trade):
@@ -95,6 +104,7 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(config, "OUTPUTS_DIR", paths.outputs)
     monkeypatch.setattr(config, "COLLECT_OUT_DIR", paths.collect)
     monkeypatch.setattr(config, "DATA_HUB_DIR", paths.hub)
+    monkeypatch.setattr(config, "DATA_HUB_BUILT_DIR", paths.built_hub)
     monkeypatch.setattr(config, "TRADE_DATA_DIR", paths.trade)
     monkeypatch.setattr(config, "BOT_ROOT", paths.bot)
     monkeypatch.setattr(config, "BOT_READONLY_ROOT", paths.bot)
@@ -346,48 +356,68 @@ def test_a06_ingest_program_missing_data_no_fallback(
     assert calls == []
 
 
-# ---------------------------- hub 死键（A-07） ----------------------------
+# ---------------------------- hub 键（A-07） ----------------------------
 
 
-def test_a07_hub_dead_key(
+def test_a07_hub_module_switch(
     sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A-07：hub 无 source_of 裁决点、kind 恒 dead-key，cmd_ingest_hub 源目录恒定。"""
+    """A-07：hub 是 module 键，裁决点只有 config.hub_root()，源目录随开关走且不回落。
+
+    功能：
+        ①`source_of("hub")` 只允许出现在 `config.py`——别处再写一处就是第二个
+        真相源，两处取值必然漂移；②`switches --json` 的 hub 恒报 kind=module；
+        ③legacy 删 BOT 目录退 3 并报 BOT 路径，program 删自产目录退 3 并报
+        `data/hub` 路径，两种取值互不回落。
+    """
     hits: list[str] = []
     for path in (PROJECT_ROOT / "stockgroup").rglob("*.py"):
         if 'source_of("hub")' in path.read_text(encoding="utf-8"):
             hits.append(str(path))
-    assert hits == []
+    assert hits == [str(PROJECT_ROOT / "stockgroup" / "config.py")]
 
-    for hub_value in ("legacy", "program"):
-        _write_switches(sandbox, hub=hub_value)
-        code = cli_main(["switches", "--json"])
-        out = capsys.readouterr()
-        payload = _json_line(out.out)
-        assert code == 0
-        assert payload["switches"]["hub"]["kind"] == "dead-key"
-        assert payload["switches"]["hub"]["source"] == hub_value
+    _write_switches(sandbox, hub="legacy")
+    code = cli_main(["switches", "--json"])
+    payload = _json_line(capsys.readouterr().out)
+    assert code == 0
+    assert payload["switches"]["hub"] == {"source": "legacy", "kind": "module"}
 
-        # 两种取值下 cmd_ingest_hub 都只认 DATA_HUB_DIR：删掉目录即退 3，报的路径相同
-        shutil.rmtree(sandbox.hub)
-        code2 = cli_main(
-            [
-                "ingest-hub",
-                "--from",
-                AS_OF_COMPACT,
-                "--to",
-                AS_OF_COMPACT,
-                "--hub-db",
-                str(sandbox.db),
-                "--json",
-            ]
-        )
-        out2 = capsys.readouterr()
-        payload2 = _json_line(out2.out)
-        _assert_failure_json(payload2, 3, "data_missing", str(sandbox.hub))
-        assert code2 == 3
-        monkeypatch.setattr(config, "DATA_HUB_DIR", sandbox.hub)
-        sandbox.hub.mkdir(parents=True, exist_ok=True)
+    # legacy：源目录是 BOT 只读区，删掉即退 3 且报该路径
+    shutil.rmtree(sandbox.hub)
+    code_legacy = cli_main(
+        [
+            "ingest-hub",
+            "--from",
+            AS_OF_COMPACT,
+            "--to",
+            AS_OF_COMPACT,
+            "--hub-db",
+            str(sandbox.db),
+            "--json",
+        ]
+    )
+    payload_legacy = _json_line(capsys.readouterr().out)
+    _assert_failure_json(payload_legacy, 3, "data_missing", str(sandbox.hub))
+    assert code_legacy == 3
+
+    # program：源目录换成自产 data/hub，BOT 目录不存在也不回落
+    _write_switches(sandbox, hub="program")
+    shutil.rmtree(sandbox.built_hub)
+    code_program = cli_main(
+        [
+            "ingest-hub",
+            "--from",
+            AS_OF_COMPACT,
+            "--to",
+            AS_OF_COMPACT,
+            "--hub-db",
+            str(sandbox.db),
+            "--json",
+        ]
+    )
+    payload_program = _json_line(capsys.readouterr().out)
+    _assert_failure_json(payload_program, 3, "data_missing", str(sandbox.built_hub))
+    assert code_program == 3
 
 
 # ---------------------------- gate 键（A-08~A-10） ----------------------------

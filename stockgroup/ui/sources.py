@@ -507,7 +507,8 @@ def read_gaps_files() -> dict[str, Any]:
     说明：gaps_*.json 由数据整理员写入 data_hub/（不是 trade_data/）。
           2026-12-11 实测 data_hub/ 下 35 份，trade_data/ 下 0 份。
     """
-    hub = config.DATA_HUB_DIR
+    # 派生层根按 hub 开关裁决：program 读自产 data/hub，legacy 读 BOT 只读区
+    hub = config.hub_root()
     if not hub.is_dir():
         return {"ok": False, "dates": [], "dir": str(hub), "error": "data_hub 目录不存在"}
     try:

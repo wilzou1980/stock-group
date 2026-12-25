@@ -2,6 +2,9 @@
 
 功能：
     按 BOT `build_baseline.py`（12-22 口径）复刻当日收盘快照：
+    - 当日归档优先（2026-12-25 起）：`<src>/quotes_latest.csv` 存在时，九列
+      （name/last/prev_close/open/high/low/vol/amplitude）优先取该归档——它是
+      collect 在当日落盘的行情档，与 kline 同源；归档缺列/缺代码才回源实时；
     - 腾讯 `qt.gtimg.cn` 一次取全 16 列（name/last/prev_close/open/high/low/
       vol(手×100)/amount/float_mv/total_mv/pb/turnover_rate/vol_ratio/amplitude）；
     - Wind 首发白名单五列纯价格（last/prev_close/open/high/low），Wind 某只某列
@@ -38,7 +41,8 @@ SNAPSHOT_OUT_COLUMNS: tuple[str, ...] = contracts.SNAPSHOT_COLUMNS
 
 # 本数据集来源说明（写进 meta.source）
 SNAPSHOT_SOURCE: str = (
-    "Wind MCP 首发（白名单 5 列纯价格 last/prev_close/open/high/low）；"
+    "当日归档行情优先（<src>/quotes_latest.csv 九列，缺则回源）；"
+    "回源时 Wind MCP 首发（白名单 5 列纯价格 last/prev_close/open/high/low）；"
     "腾讯 qt.gtimg.cn 兜底并保留 vol/amount/total_mv/amplitude/turnover_rate/"
     "vol_ratio/float_mv/pb/name 原值，整行除五列价格外同源（2026-12-04 起）"
 )
@@ -71,6 +75,20 @@ _TX_INDEX: dict[str, int] = {
 
 # Wind 首发白名单五列（与 wind.fetch_wind_quotes 的 WIND_COLS 同源）
 WIND_FIRST_COLS: tuple[str, ...] = ("last", "prev_close", "open", "high", "low")
+
+# 当日归档优先列（quotes_latest.csv 里的八列；其余六列归档本来就没有）
+ARCHIVE_FIRST_COLS: tuple[str, ...] = (
+    "last",
+    "prev_close",
+    "open",
+    "high",
+    "low",
+    "vol",
+    "amplitude",
+)
+
+# 归档价与实时价差阈值（百分点）：超过即记冲突明细，供核查「归档是否当日档」
+ARCHIVE_CONFLICT_PCT: Decimal = Decimal("0.5")
 
 # 腾讯保留列（除五列价格外的其余列恒取腾讯）
 TENCENT_KEEP_COLS: tuple[str, ...] = (
@@ -348,6 +366,70 @@ def _is_suspended(last: str, vol: str) -> str:
         return "1"
 
 
+def _pct_diff_exceeds(left: str, right: str, limit: Decimal) -> bool:
+    """判两个价格文本的相对差是否超过阈值（百分点）。
+
+    功能：`|left-right| / right * 100 > limit`；任一侧解析失败或 right 为 0
+        视为「不可比」，返回 False（不把解析失败误报成冲突）。
+
+    参数：
+        left: 待比价格文本（归档侧）。
+        right: 基准价格文本（实时侧）。
+        limit: 阈值，百分点（如 `Decimal("0.5")`）。
+
+    返回：
+        是否超阈值。
+
+    异常：无（`InvalidOperation`/`ValueError` 已捕获）。
+
+    副作用：无。
+    """
+    try:
+        left_value = Decimal(str(left))
+        right_value = Decimal(str(right))
+    except (InvalidOperation, ValueError):
+        return False
+    if right_value == 0 or not left_value.is_finite() or not right_value.is_finite():
+        return False
+    return abs(left_value - right_value) / abs(right_value) * 100 > limit
+
+
+def _load_archive_quotes(src_root: Path) -> dict[str, dict[str, str]]:
+    """读 `<src>/quotes_latest.csv` 当日归档行情（九列）；文件不存在返回空表。
+
+    功能：归档是 collect 在当日落盘的行情档（与 kline 同源），历史日回放用它
+        才能与 `price_index` 对齐；文件缺失视为「无归档」，调用方回源实时。
+        数值列统一过 `_fnum`，`name` 保持原文本。
+
+    参数：
+        src_root: 行情层输入根目录。
+
+    返回：
+        `{code: 九列行字典}`；文件不存在时为空字典。
+
+    异常：
+        `ContractError`: 文件在但表头与九列契约不符（不静默跳过，口径失真更难查）。
+
+    副作用：只读 `<src>/quotes_latest.csv`。
+    """
+    path = src_root / "quotes_latest.csv"
+    if not path.is_file():
+        return {}
+    rows = csvio.read_csv(path, contracts.QUOTES_LATEST_COLUMNS)
+    archive: dict[str, dict[str, str]] = {}
+    for row in rows:
+        code = row.get("code", "").strip()
+        if not code:
+            continue
+        record = {"name": row.get("name", "")}
+        for column in contracts.QUOTES_LATEST_COLUMNS:
+            if column in ("code", "name"):
+                continue
+            record[column] = _fnum(row.get(column, ""))
+        archive[code] = record
+    return archive
+
+
 def load_snapshot(
     src_root: Path,
     day: date,
@@ -355,7 +437,8 @@ def load_snapshot(
     """从 `--src` 的 universe 取代码并构建 snapshot 当日份。
 
     功能：读 `<src>/universe.csv` 拿代码集合；腾讯全 16 列 + Wind 五列首发；
-        逐列合并（Wind 价格为空退腾讯）、判停牌、写缺口与 checks。
+        `<src>/quotes_latest.csv` 存在时八列优先取当日归档；逐列合并（归档与
+        Wind 都缺才退腾讯）、判停牌、记归档冲突明细、写缺口与 checks。
 
     参数：
         src_root: 行情层输入根目录。
@@ -379,35 +462,66 @@ def load_snapshot(
     codes = sorted(row["code"] for row in universe_rows)
     names = {row["code"]: row["name"] for row in universe_rows}
 
+    archive = _load_archive_quotes(src_root)
+
     tencent = fetch_tencent_full(codes)
     wind_quotes = fetch_snapshot_wind(codes)
 
     rows: list[dict[str, str]] = []
     gaps: list[dict[str, str]] = []
-    wind_got = 0
+    wind_got = 0  # 五列价格整只都由 Wind 供上的只数（归档未覆盖时才可能计入）
+    archive_used = 0  # 末价由当日归档供上的只数
+    archive_missing: list[str] = []  # 归档里没有的代码
+    archive_conflicts: list[dict[str, str]] = []  # 归档价与实时价差超阈值的代码
     tencent_fallback: list[dict[str, object]] = []
     missing: list[str] = []
     for code in codes:
         local = tencent.get(code) or {}
         remote = wind_quotes.get(code) or {}
+        archived = archive.get(code) or {}
         record: dict[str, str] = {
             "code": code,
-            "name": local.get("name") or names.get(code, ""),
+            "name": archived.get("name") or local.get("name") or names.get(code, ""),
         }
         fallback_cols: list[str] = []
         for column in SNAPSHOT_OUT_COLUMNS[2:-1]:
-            if column in WIND_FIRST_COLS:
+            value = (
+                _fnum(archived.get(column, ""))
+                if column in ARCHIVE_FIRST_COLS
+                else ""
+            )
+            if value == "" and column in WIND_FIRST_COLS:
                 value = _wind_value(remote.get(column, ""))
-                if value == "":
-                    value = _fnum(local.get(column, ""))
+            if value == "":
+                value = _fnum(local.get(column, ""))
+                if column in WIND_FIRST_COLS or column in ARCHIVE_FIRST_COLS:
                     fallback_cols.append(column)
-                record[column] = value
-            else:
-                record[column] = _fnum(local.get(column, ""))
+            record[column] = value
+        archive_last = _fnum(archived.get("last", ""))
+        if archive_last:
+            archive_used += 1
+            live_last = _wind_value(remote.get("last", "")) or _fnum(
+                local.get("last", "")
+            )
+            if live_last and _pct_diff_exceeds(
+                archive_last, live_last, ARCHIVE_CONFLICT_PCT
+            ):
+                archive_conflicts.append(
+                    {
+                        "code": code,
+                        "archive_last": archive_last,
+                        "live_last": live_last,
+                    }
+                )
+        else:
+            archive_missing.append(code)
+            wind_complete = all(
+                _wind_value(remote.get(column, "")) for column in WIND_FIRST_COLS
+            )
+            if wind_complete and not fallback_cols:
+                wind_got += 1
         if fallback_cols:
             tencent_fallback.append({"code": code, "cols": fallback_cols})
-        else:
-            wind_got += 1
         record["is_suspended"] = _is_suspended(
             record.get("last", ""), record.get("vol", "")
         )
@@ -426,10 +540,17 @@ def load_snapshot(
     checks: dict[str, object] = {
         "wind_first_cols": list(WIND_FIRST_COLS),
         "tencent_keep_cols": list(TENCENT_KEEP_COLS),
+        "archive_file": "quotes_latest.csv" if archive else "",
+        "archive_rows": len(archive),
+        "archive_used": archive_used,
+        "archive_missing": len(archive_missing),
+        "archive_conflict": len(archive_conflicts),
+        "archive_conflict_detail": archive_conflicts[:100],
+        "archive_conflict_pct": str(ARCHIVE_CONFLICT_PCT),
         "wind_got": wind_got,
         "tencent_fallback": len(tencent_fallback),
         "tencent_fallback_detail": tencent_fallback[:100],
-        "fallback_reason": "Wind 整码未返回或白名单字段为空，逐字段退腾讯",
+        "fallback_reason": "当日归档与 Wind 均缺该列，或整码未返回，逐字段退腾讯",
         "requested": len(codes),
         "returned": len(rows),
         "missing": len(missing),

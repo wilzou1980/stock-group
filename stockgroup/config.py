@@ -62,11 +62,11 @@ BOT_READONLY_ROOT: Path = BOT_ROOT / "groups" / "股票投资组"
 # 行情层目录：日 K 原始 CSV（daily/ etf/ index/ 三个子目录 + universe.csv + meta.json）
 TRADE_DATA_DIR: Path = BOT_READONLY_ROOT / "trade_data"
 
-# 派生层目录：10 类数据集各有自己日期份与 meta
+# 派生层目录（legacy 源）：10 类数据集各有自己日期份与 meta，位于只读区
 DATA_HUB_DIR: Path = BOT_READONLY_ROOT / "data_hub"
 
 # build-hub 默认输出根（越塔自产的派生层，与 BOT 的 DATA_HUB_DIR 分开）；
-# 由 hub=program 时经 hub_root() 读取，W1 阶段开关未接线（SWITCH_KINDS["hub"] 仍是 dead-key）
+# hub=program 时经 hub_root() 读本目录，hub=legacy 时仍读上面的 DATA_HUB_DIR
 DATA_HUB_BUILT_DIR: Path = DATA_DIR / "hub"
 
 # 程序自采数据的落盘根目录。
@@ -332,7 +332,7 @@ SWITCH_MODULES: tuple[str, ...] = (
 SWITCH_KINDS: dict[str, str] = {
     "ingest": "module",
     "collect": "module",
-    "hub": "dead-key",
+    "hub": "module",
     "gate": "module",
     "screen": "artifact",
     "trader": "artifact",
@@ -494,8 +494,9 @@ def hub_root() -> Path:
     功能：
         按设计 §2.2：读开关 `hub` 的生效来源——`program` 返回自产的
         `DATA_HUB_BUILT_DIR`（`data/hub`），`legacy` 返回只读的 `DATA_HUB_DIR`
-        （BOT 的 `data_hub`）。W1 阶段 `SWITCH_KINDS["hub"]` 仍是 `dead-key`、
-        没有任何消费点调本函数，故不影响既有测试；开关改为 `module` 并接线留 W4。
+        （BOT 的 `data_hub`）。`SWITCH_KINDS["hub"]` 自 W4 起是 `module`，
+        check / screen / ingest-hub / report / UI 读派生层都只经本函数裁决，
+        消费点不得再直接引用上面两个常量。
 
         取值只可能是两个合法值之一（`source_of` 已校验并抛 `ContractError`），
         因此不设「非 program/legacy 回落」分支——那是不可达的死代码，留着反而
@@ -512,9 +513,6 @@ def hub_root() -> Path:
 
     副作用：只读 switches.json。
     """
-    # 模块名先落到局部变量再传：test_switch_wiring 的 A-07 扫描要求
-    # 源码里不得出现对 hub 的字面量 source_of 调用（W1 阶段开关仍是死键）
-    module_name = "hub"
-    if source_of(module_name) == "program":
+    if source_of("hub") == "program":
         return DATA_HUB_BUILT_DIR
     return DATA_HUB_DIR

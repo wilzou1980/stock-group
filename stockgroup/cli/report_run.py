@@ -439,7 +439,8 @@ def _data_meta(as_of_compact: str) -> DataMeta:
                 mismatch = int(validate["mismatch"])
 
     gaps_count: int | None = None
-    gaps_path = config.DATA_HUB_DIR / f"gaps_{as_of_compact}.json"
+    # 派生层根按 hub 开关裁决：program 读自产 data/hub，legacy 读 BOT 只读区
+    gaps_path = config.hub_root() / f"gaps_{as_of_compact}.json"
     if gaps_path.is_file():
         try:
             gaps = json.loads(gaps_path.read_text(encoding="utf-8"))

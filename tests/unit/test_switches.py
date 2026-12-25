@@ -66,7 +66,7 @@ EXPECTED_ORDER: tuple[str, ...] = (
 EXPECTED_KIND: dict[str, str] = {
     "ingest": "module",
     "collect": "module",
-    "hub": "dead-key",
+    "hub": "module",
     "gate": "module",
     "screen": "artifact",
     "trader": "artifact",

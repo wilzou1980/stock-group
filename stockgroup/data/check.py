@@ -1335,8 +1335,9 @@ def run_check(as_of: date, hub_root: Path | None = None) -> CheckResult:
 
     参数：
         as_of: 校验日（已由 CLI 入口归一化的 `date`）。
-        hub_root: 派生层根目录；None 时取 `config.DATA_HUB_DIR`（外部只读区）。
-            测试要指向临时夹具目录，故留这个口子。
+        hub_root: 派生层根目录；None 时取 `config.hub_root()`（按 hub 开关
+            裁决 legacy=只读区 / program=data/hub）。测试要指向临时夹具目录，
+            故留这个口子。
 
     返回：
         校验结果；`is_ok` 即契约的验收结论。
@@ -1347,7 +1348,7 @@ def run_check(as_of: date, hub_root: Path | None = None) -> CheckResult:
     副作用：
         只读磁盘，不写任何文件。
     """
-    root = config.DATA_HUB_DIR if hub_root is None else hub_root
+    root = config.hub_root() if hub_root is None else hub_root
     result = CheckResult(as_of=as_of)
 
     dataset_rows: dict[str, list[dict[str, str]] | None] = {}  # 数据集标签 → 当日份行

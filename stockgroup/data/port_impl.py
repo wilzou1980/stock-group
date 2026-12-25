@@ -221,7 +221,7 @@ class HubDataPort:
 
     参数：
         db_path: 行情库路径；None 时用 `config.DB_PATH`。
-        hub_dir: data_hub 根目录；None 时用 `config.DATA_HUB_DIR`。
+        hub_dir: 派生层根目录；None 时用 `config.hub_root()`（按 hub 开关裁决）。
 
     返回：无。
 
@@ -244,7 +244,7 @@ class HubDataPort:
 
         参数：
             db_path: 行情库路径；None 时用 `config.DB_PATH`。
-            hub_dir: data_hub 根目录；None 时用 `config.DATA_HUB_DIR`。
+            hub_dir: 派生层根目录；None 时用 `config.hub_root()`（按 hub 开关裁决）。
 
         返回：无。
 
@@ -255,7 +255,7 @@ class HubDataPort:
         副作用：打开 SQLite 连接（可能生成 `-wal`/`-shm` 旁文件）。
         """
         self._db_path = Path(db_path) if db_path else config.DB_PATH
-        self._hub_dir = Path(hub_dir) if hub_dir else config.DATA_HUB_DIR
+        self._hub_dir = Path(hub_dir) if hub_dir else config.hub_root()
         if not self._db_path.exists():
             raise DataMissingError(
                 f"行情库不存在：{self._db_path}，请先执行 ingest 灌库"

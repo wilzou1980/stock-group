@@ -2155,8 +2155,10 @@ def _compute_coverage(stat: HubIngestStat, calendar: list[str]) -> None:
             stat.days_core_only += 1
 
 
-def ingest_range(conn: sqlite3.Connection, date_from: date, date_to: date) -> HubIngestStat:
-    """把 `data_hub/` 在某个区间的全部数据灌进库。
+def ingest_range(
+    conn: sqlite3.Connection, date_from: date, date_to: date, hub_root: Path | None = None
+) -> HubIngestStat:
+    """把派生层某个区间的全部数据灌进库。
 
     功能：
         全流程：①扫全部 23 类的日期份 → ②由 `universe ∪ snapshot` 推交易日历
@@ -2173,6 +2175,8 @@ def ingest_range(conn: sqlite3.Connection, date_from: date, date_to: date) -> Hu
         conn: 已连接的库连接（外键已开、隐式事务已关）。
         date_from: 区间起日（含）。
         date_to: 区间止日（含）。
+        hub_root: 派生层根目录；None 时用 `config.hub_root()`（按 hub 开关裁决
+            legacy=BOT 只读区 / program=自产 `data/hub`）。
 
     返回：
         统计结果。
@@ -2186,7 +2190,7 @@ def ingest_range(conn: sqlite3.Connection, date_from: date, date_to: date) -> Hu
         单事务写 24 张目标表与 `ingest_gap`。
     """
     now = utc_now_text()
-    root = config.DATA_HUB_DIR
+    root = config.hub_root() if hub_root is None else hub_root
     files = {spec.short: _scan_files(spec, root) for spec in _ALL_SPECS}
     stat = HubIngestStat()
     stat.files = sum(len(dated) for dated in files.values())

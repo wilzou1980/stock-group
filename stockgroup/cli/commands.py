@@ -406,7 +406,8 @@ def cmd_ingest_hub(args: argparse.Namespace) -> int:
             f"--to {args.date_to.isoformat()}，请检查参数顺序"
         )
 
-    source_root = config.DATA_HUB_DIR
+    # 派生层源按 hub 开关裁决：legacy 读 BOT 只读区，program 读自产 data/hub
+    source_root = config.hub_root()
     if not source_root.is_dir():
         raise DataMissingError(f"派生层源目录不存在：{source_root}")
 
@@ -418,6 +419,8 @@ def cmd_ingest_hub(args: argparse.Namespace) -> int:
         # ingest_gap 由迁移 014 建，不是 ingest-hub 建的：未初始化就直连会崩在
         # "no such table: ingest_gap" 上，用户看到 traceback 且与用法错误同码
         _require_hub_tables(conn, db_path)
+        # 源根由 `ingest_range` 自己按 `config.hub_root()` 裁决（与上面校验同一来源）；
+        # 这里不再显式传参——历史调用与既有测试均按三位置参数桩替换本函数
         stat = ingest_hub.ingest_range(conn, args.date_from, args.date_to)
     finally:
         conn.close()
@@ -567,7 +570,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     副作用：
         只读派生层 CSV / meta / gaps；向标准输出（或标准错误）写文本。
     """
-    # gate=legacy：跳过程序门禁，退出码 0，不读 DATA_HUB_DIR、不调用 run_check
+    # gate=legacy：跳过程序门禁，退出码 0，不读派生层、不调用 run_check
     if not check.gate_enabled():
         if args.json_output:
             print(
@@ -586,7 +589,8 @@ def cmd_check(args: argparse.Namespace) -> int:
             print("[check] gate=legacy：跳过程序门禁（check.run_check 未调用）")
         return 0
 
-    source_root = config.DATA_HUB_DIR
+    # 派生层源按 hub 开关裁决：legacy 读 BOT 只读区，program 读自产 data/hub
+    source_root = config.hub_root()
     if not source_root.is_dir():
         raise DataMissingError(f"派生层源目录不存在：{source_root}")
 
@@ -748,8 +752,9 @@ def cmd_screen(args: argparse.Namespace) -> int:
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
         raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
-    if not config.DATA_HUB_DIR.is_dir():
-        raise DataMissingError(f"派生层源目录不存在：{config.DATA_HUB_DIR}")
+    hub_source = config.hub_root()
+    if not hub_source.is_dir():
+        raise DataMissingError(f"派生层源目录不存在：{hub_source}")
 
     # 产物目录按紧凑日期命名（契约：`data/outputs/<d>/`，<d> 为 YYYYMMDD）。
     # 只读区红线在 mkdir 之前判——建出一半目录再报错会留下半成品
