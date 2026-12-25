@@ -38,6 +38,9 @@ from stockgroup.data.hubbuild import derived, writer
 from stockgroup.data.hubbuild import meta as hubmeta
 from stockgroup.data.hubbuild.sources import (
     etf_a,
+    events_a,
+    f10_a,
+    indicators_a,
     moneyflow_a,
     pct_local_a,
     price_index_a,
@@ -66,12 +69,20 @@ W2_DATASETS: tuple[str, ...] = (
     "moneyflow",
 )
 
+# W3 追加的数据集键；四个都依赖外网（东财 datacenter/F10），须显式点名才跑
+W3_DATASETS: tuple[str, ...] = (
+    "f10",
+    "indicators",
+    "lhb",
+    "block",
+)
+
 # 全部已实现的数据集键（--only/--skip 的合法取用范围，顺序即规范序）
-DATASETS: tuple[str, ...] = W1_DATASETS + W2_DATASETS
+DATASETS: tuple[str, ...] = W1_DATASETS + W2_DATASETS + W3_DATASETS
 
 # 不带 `--only` 时的缺省集合：仍只有 W1 三个。W2 五个全部依赖外网（腾讯/东财/
 # 同花顺/Wind），默认就跑会让「一次构建」变成几分钟的网络任务，也会撞 W1 既有
-# 端到端用例（断言默认只出三行）。W3 此前不改，等 W3 接完整流水线时再决定。
+# 端到端用例（断言默认只出三行）。W3 四个同样全靠外网，一并保持不默认。
 DEFAULT_DATASETS: tuple[str, ...] = W1_DATASETS
 
 # 可交易池子目录下使用的文件前缀（BOT 同日份实测为中文名）
@@ -95,6 +106,15 @@ VALUATION_SUBDIR: str = "估值"
 # moneyflow 在输出根下的子目录
 MONEYFLOW_SUBDIR: str = "资金流"
 
+# f10 在输出根下的子目录（BOT 同日份实测名）
+F10_SUBDIR: str = "基础资料"
+
+# indicators 在输出根下的子目录（BOT 同日份实测名，两级）
+INDICATORS_SUBDIR: str = "财务/indicators"
+
+# lhb / block 在输出根下的子目录（BOT 同日份实测名）
+EVENTS_SUBDIR: str = "事件"
+
 # 文本摘要里 elapsed 秒数的显示精度
 ELAPSED_DECIMALS: int = 3
 
@@ -117,7 +137,7 @@ class _DatasetSpec:
     note: str  # 写进 meta.note 的口径注记
 
 
-# 数据集键 → 落盘规格（W1 三个 + W2 五个；W3 再扩表）
+# 数据集键 → 落盘规格（W1 三个 + W2 五个 + W3 四个）
 DATASET_SPECS: dict[str, _DatasetSpec] = {
     "universe": _DatasetSpec(
         prefix="universe",
@@ -174,6 +194,34 @@ DATASET_SPECS: dict[str, _DatasetSpec] = {
         columns=moneyflow_a.MONEYFLOW_OUT_COLUMNS,
         source=moneyflow_a.MONEYFLOW_SOURCE,
         note=moneyflow_a.MONEYFLOW_NOTE,
+    ),
+    "f10": _DatasetSpec(
+        prefix="f10",
+        subdir=F10_SUBDIR,
+        columns=f10_a.F10_OUT_COLUMNS,
+        source=f10_a.F10_SOURCE,
+        note=f10_a.F10_NOTE,
+    ),
+    "indicators": _DatasetSpec(
+        prefix="indicators",
+        subdir=INDICATORS_SUBDIR,
+        columns=indicators_a.INDICATORS_OUT_COLUMNS,
+        source=indicators_a.INDICATORS_SOURCE,
+        note=indicators_a.INDICATORS_NOTE,
+    ),
+    "lhb": _DatasetSpec(
+        prefix="lhb",
+        subdir=EVENTS_SUBDIR,
+        columns=events_a.LHB_OUT_COLUMNS,
+        source=events_a.LHB_SOURCE,
+        note=events_a.EVENTS_NOTE,
+    ),
+    "block": _DatasetSpec(
+        prefix="block",
+        subdir=EVENTS_SUBDIR,
+        columns=events_a.BLOCK_OUT_COLUMNS,
+        source=events_a.BLOCK_SOURCE,
+        note=events_a.EVENTS_NOTE,
     ),
 }
 
@@ -269,8 +317,8 @@ def _parse_keys(text: str | None, option: str) -> list[str]:
     """解析并校验 `--only`/`--skip` 的逗号分隔数据集键。
 
     功能：空串或空元素报用法错误；键必须在 `contracts.CSV_COLUMNS` 之内
-        （否则是未知键），且属于 `DATASETS` 已实现的八个数据集（W1 三个 + W2 五个，
-        否则报未实现）。
+        （否则是未知键），且属于 `DATASETS` 已实现的十二个数据集（W1 三个 + W2 五个
+        + W3 四个，否则报未实现）。
     参数：
         text: 命令行原始值；None 表示未给。
         option: 选项名（`--only` 或 `--skip`）。
@@ -303,7 +351,7 @@ def _select_datasets(only: str | None, skip: str | None) -> list[str]:
     """按 `--only`/`--skip` 选出本次要跑的数据集（规范序）。
 
     功能：同键同时出现在两边即退 1；只给 `--only` 时取其集合（可取 `DATASETS`
-        全部八个键），否则取 `DEFAULT_DATASETS`（W1 三个）；再剔除 `--skip`；
+        全部十二个键），否则取 `DEFAULT_DATASETS`（W1 三个）；再剔除 `--skip`；
         结果为空也报用法错误。
     参数：
         only: `--only` 原始值或 None。
@@ -428,9 +476,10 @@ def _load_dataset(
 ) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
     """按数据集键调对应源模块的加载函数，统一成 `(src, out, day)` 三参入口。
 
-    功能：`universe`/`tradable_pool` 在 `build` 内有复用逻辑，不走这里；其余六个
-        数据集各调自己的加载器。`valuation` 与 `moneyflow` 需要读当日已落盘的
-        快照/行情索引，所以多传 `out_dir`（同一次构建里快照排在它们之前）。
+    功能：`universe`/`tradable_pool` 在 `build` 内有复用逻辑，不走这里；其余九个
+        数据集各调自己的加载器。`valuation`/`moneyflow`/`f10` 需要读当日已落盘的
+        快照/行情索引或输出目录上一份 f10，所以多传 `out_dir`（同一次构建里快照
+        排在它们之前）。
 
     参数：
         key: 数据集键（必须在 `DATASETS` 内且不是 universe/tradable_pool）。
@@ -459,6 +508,14 @@ def _load_dataset(
         return pct_local_a.load_pct_local(src_dir, day)
     if key == "moneyflow":
         return moneyflow_a.load_moneyflow(src_dir, day, out_dir)
+    if key == "f10":
+        return f10_a.load_f10(src_dir, day, out_dir)
+    if key == "indicators":
+        return indicators_a.load_indicators(src_dir, day)
+    if key == "lhb":
+        return events_a.load_lhb(day)
+    if key == "block":
+        return events_a.load_block(day)
     raise UsageError(f"数据集键 {key} 没有加载实现")
 
 

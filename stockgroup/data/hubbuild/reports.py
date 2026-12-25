@@ -41,6 +41,10 @@ DATASET_LOCATIONS: dict[str, tuple[str, str]] = {
     "valuation": ("估值", "valuation"),
     "pct_local": ("估值", "pct_local"),
     "moneyflow": ("资金流", "moneyflow"),
+    "f10": ("基础资料", "f10"),
+    "indicators": ("财务/indicators", "indicators"),
+    "lhb": ("事件", "lhb"),
+    "block": ("事件", "block"),
 }
 
 # 不按数值比较的列（代码是定长标识，按原字符串逐字比）
