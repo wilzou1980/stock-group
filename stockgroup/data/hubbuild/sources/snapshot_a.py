@@ -9,8 +9,9 @@
       vol(手×100)/amount/float_mv/total_mv/pb/turnover_rate/vol_ratio/amplitude）；
     - Wind 首发白名单五列纯价格（last/prev_close/open/high/low），Wind 某只某列
       为空 → 逐列退回腾讯该列，并登记 `tencent_fallback_detail`；
-    - 其余列（含 vol/amount/turnover_rate/vol_ratio/amplitude/float_mv/total_mv/pb）
-      恒取腾讯原值，整行除五列价格外同源；
+    - 其余列（含 amount/turnover_rate/vol_ratio/amplitude/float_mv/total_mv/pb）
+      恒取腾讯原值；归档只供 name/last/prev_close/open/high/low/vol/amplitude 八列，
+      回源时 Wind 五列价格仍首发、腾讯兜底（整行除价格列外同源）；
     - 停牌判定：`last` 空/0 或 `vol` 空/0 → `is_suspended="1"`；
     - 行序按 `code` 升序（与 BOT 同日份一致）。
 
@@ -425,7 +426,12 @@ def _load_archive_quotes(src_root: Path) -> dict[str, dict[str, str]]:
         for column in contracts.QUOTES_LATEST_COLUMNS:
             if column in ("code", "name"):
                 continue
-            record[column] = _fnum(row.get(column, ""))
+            text = _fnum(row.get(column, ""))
+            # 归档 vol 单位是手，契约要股：与腾讯解析同一换算（×100）
+            if column == "vol" and text:
+                record[column] = str(Decimal(text) * Decimal(100))
+            else:
+                record[column] = text
         archive[code] = record
     return archive
 
