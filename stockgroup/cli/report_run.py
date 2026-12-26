@@ -466,7 +466,8 @@ def _attachments(
 
     功能：FR-141 要求逐项给字节数 + md5、**必须实取不许估**，
         所以这里对每个文件真读一遍算指纹。清单只收**本命令之前就已存在**的件：
-        全量明细、筛选摘要，以及当日已有的三位交易员复盘稿（在只读区，有则收、无则略）。
+        全量明细、筛选摘要，以及（仅 trader=legacy 时）当日已有的三位交易员复盘稿
+        （在只读区，有则收、无则略；trader=program 不读只读区）。
         简报自身与微信版不收——它们的 md5 在第八节写完之前还没定，
         写进去只能写个估数，那正是 FR-141 禁止的。
 
@@ -492,27 +493,30 @@ def _attachments(
                 md5=digest,
             )
         )
-    # 三位交易员的复盘稿由人工/各交易员产出，存在就给指纹；不存在不是缺陷
-    for name, file_name in (
-        ("右长复盘稿", f"右侧长期持有_复盘与挂单_{as_of_compact}.md"),
-        ("左长复盘稿", f"左侧长期持有_复盘_{as_of_compact}.md"),
-        ("右交复盘稿", f"右侧交易员_复盘与挂单_{as_of_compact}.md"),
-    ):
-        directory = DIRECTORY_NAMES.get(name)
-        if not directory:
-            continue
-        candidate = config.BOT_READONLY_ROOT / directory / "output" / file_name
-        if not candidate.is_file():
-            continue
-        byte_count, _, digest = file_stats(candidate)
-        items.append(
-            Attachment(
-                name=name,
-                path=str(candidate),
-                byte_count=byte_count,
-                md5=digest,
+    # 三位交易员的复盘稿由人工/各交易员产出，存在就给指纹；不存在不是缺陷。
+    # 只有 trader=legacy 才去只读区找这三份稿；trader=program 下由本程序产出交易员
+    # 载荷，不再读 BOT（W7：全 program 运行期不碰 BOT）
+    if config.source_of("trader") == "legacy":
+        for name, file_name in (
+            ("右长复盘稿", f"右侧长期持有_复盘与挂单_{as_of_compact}.md"),
+            ("左长复盘稿", f"左侧长期持有_复盘_{as_of_compact}.md"),
+            ("右交复盘稿", f"右侧交易员_复盘与挂单_{as_of_compact}.md"),
+        ):
+            directory = DIRECTORY_NAMES.get(name)
+            if not directory:
+                continue
+            candidate = config.BOT_READONLY_ROOT / directory / "output" / file_name
+            if not candidate.is_file():
+                continue
+            byte_count, _, digest = file_stats(candidate)
+            items.append(
+                Attachment(
+                    name=name,
+                    path=str(candidate),
+                    byte_count=byte_count,
+                    md5=digest,
+                )
             )
-        )
     return tuple(items)
 
 

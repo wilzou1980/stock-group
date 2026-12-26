@@ -12,8 +12,10 @@
        K1-1~K1-4 读的 `--db` 全程只读。
     2. **源目录不可覆盖时如实说**。`store.ingest_all()` 读的是
        `config.TRADE_DATA_DIR` 常量、不接受覆盖，而 `store.py` 的创建者是开发
-       经理（C-01），我不改它。故 `--src` 与 `config.TRADE_DATA_DIR` 不同时，
-       K1-5/K1-7 只能如实报「无法在被覆盖的源上实测」，不能假装验过。
+       经理（C-01），我不改它。故探测期间临时把该常量切到缺省源
+       `config.trade_data_root()`（ingest=program 时是本仓 `data/collect`，
+       legacy 时仍为只读区），`finally` 里还原；`--src` 与缺省源不同时，
+       K1-5/K1-7 仍只能如实报「无法在被覆盖的源上实测」，不能假装验过。
 
 参数：无。
 返回：无。
