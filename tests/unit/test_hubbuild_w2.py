@@ -35,6 +35,7 @@ import pytest
 
 from stockgroup.data import contracts
 from stockgroup.data import wind as wind_mod
+from stockgroup.data.hubbuild import pe_history
 from stockgroup.data.hubbuild.sources import (
     etf_a,
     fin_a,
@@ -43,6 +44,7 @@ from stockgroup.data.hubbuild.sources import (
     snapshot_a,
     valuation_a,
 )
+from stockgroup.errors import DataMissingError
 
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 CASE_ROOT: Path = REPO_ROOT / "data" / "tmp" / "test_hubbuild_w2"
@@ -1178,6 +1180,7 @@ def test_pct_local_aggregate_gap_carries_distribution_and_first_example(
         return _ok_fields(code)
 
     monkeypatch.setattr(pct_local_a, "_fetch_one", _fake_fetch)
+    monkeypatch.setattr(pct_local_a, "PCT_LOCAL_MODE", "live")
     src = _write_pct_universe(case_dir, 5)
     _rows, _checks, gaps = pct_local_a.load_pct_local(src, DAY)
 
@@ -1206,6 +1209,7 @@ def test_pct_local_breaker_stops_at_limit_and_leaves_rest_unrequested(
         raise OSError("连续 3 次取数失败: boom")
 
     monkeypatch.setattr(pct_local_a, "_fetch_one", _always_fail)
+    monkeypatch.setattr(pct_local_a, "PCT_LOCAL_MODE", "live")
     src = _write_pct_universe(case_dir, total)
     _rows, checks, gaps = pct_local_a.load_pct_local(src, DAY)
 
@@ -1233,6 +1237,7 @@ def test_pct_local_fail_ratio_matches_actual_failure_rate(
         return _ok_fields(code)
 
     monkeypatch.setattr(pct_local_a, "_fetch_one", _fake_fetch)
+    monkeypatch.setattr(pct_local_a, "PCT_LOCAL_MODE", "live")
     src = _write_pct_universe(case_dir, 10)
     _rows, checks, _gaps = pct_local_a.load_pct_local(src, DAY)
 
@@ -1241,3 +1246,156 @@ def test_pct_local_fail_ratio_matches_actual_failure_rate(
     assert checks["fetch_failed"] == 1
     assert checks["fail_ratio"] == "0.100", checks
     assert checks["consecutive_cut"] == 0, checks
+
+
+# ---------------------------------------------------------------------------
+# W243：增量 PE 历史库（history 生产路径）与一次性回填
+# ---------------------------------------------------------------------------
+
+
+def _seed_pe_db(path: Path, rows: list[tuple[str, str, str]]) -> None:
+    """按 `(code, trade_date, pe_ttm)` 造一个小 PE 库。
+
+    参数：
+        path: 库文件路径。
+        rows: 三元组列表。
+
+    返回：无。
+
+    异常：
+        `sqlite3.Error`: 建表或写入失败。
+
+    副作用：写库文件。
+    """
+    conn = pe_history.connect(path)
+    try:
+        pe_history.upsert_day(conn, "seed", [])
+        for day in sorted({row[1] for row in rows}):
+            pe_history.upsert_day(
+                conn, day, [(code, text) for code, trade_day, text in rows if trade_day == day]
+            )
+    finally:
+        conn.close()
+
+
+def test_pe_history_upsert_window_and_stats_are_idempotent(case_dir: Path) -> None:
+    """W243 A：整批入库幂等、按代码取序列升序、统计行数与代码数一致。"""
+    db_path = case_dir / "pe.db"
+    _seed_pe_db(
+        db_path,
+        [
+            ("000001", "2026-12-22", "5.1000"),
+            ("000001", "2026-12-23", "5.2000"),
+            ("600519", "2026-12-23", "23.3679"),
+        ],
+    )
+    conn = pe_history.connect(db_path)
+    try:
+        assert pe_history.series_window(conn, "000001") == [
+            ("2026-12-22", "5.1000"),
+            ("2026-12-23", "5.2000"),
+        ]
+        assert pe_history.has_day_row(conn, "600519", "2026-12-23") is True
+        assert pe_history.has_day_row(conn, "600519", "2026-12-22") is False
+        # 同键重写只覆盖不新增
+        pe_history.upsert_day(conn, "2026-12-23", [("000001", "5.2000")])
+        stats = pe_history.db_stats(conn, min_points=2)
+    finally:
+        conn.close()
+    assert stats["rows"] == 3, stats
+    assert stats["codes"] == 2, stats
+    assert stats["first_day"] == "2026-12-22" and stats["last_day"] == "2026-12-23", stats
+    # 000001 有 2 点、600519 有 1 点 → 低于下限 2 点的只有 600519
+    assert stats["below_min_codes"] == 1, stats
+
+
+def test_pe_history_path_reuses_rank_percent_and_names_two_gap_kinds(
+    monkeypatch: pytest.MonkeyPatch,
+    case_dir: Path,
+) -> None:
+    """W243 B：history 路径口径复用 `rank_percent`；两类缺口文案各自点名。"""
+    db_path = case_dir / "pe.db"
+    _seed_pe_db(
+        db_path,
+        [
+            ("000001", "2026-12-19", "10.0000"),
+            ("000001", "2026-12-20", "11.0000"),
+            ("000001", "2026-12-21", "12.0000"),
+            # 000002 库里有历史，但当日批量不返回它
+            ("000002", "2026-12-19", "8.0000"),
+        ],
+    )
+    monkeypatch.setattr(pe_history, "PE_DB_PATH", db_path)
+    monkeypatch.setattr(
+        pe_history, "fetch_day", lambda day: [("000001", "13.0000")]
+    )
+    src = _write_pct_universe(case_dir, 3)
+    rows, checks, gaps = pct_local_a.load_pct_local(src, DAY)
+    by_code = {row["code"]: row for row in rows}
+
+    expected = pct_local_a.rank_percent(
+        [
+            ("2026-12-19", "10.0000"),
+            ("2026-12-20", "11.0000"),
+            ("2026-12-21", "12.0000"),
+            ("2026-12-22", "13.0000"),
+        ]
+    )
+    got = by_code["000001"]
+    for column in ("pe_ttm", "pe_pct_5y", "pe_n", "pe_reliable", "as_of_date"):
+        assert got[column] == expected[column], (column, got[column], expected[column])
+    assert got["src"] == f"东财本地名次法(n={expected['pe_n']})"
+    assert checks["mode"] == "history", checks
+    assert checks["missing_day"] == 1 and checks["missing_db"] == 1, checks
+
+    messages = {(gap["code"], gap["error"]) for gap in gaps}
+    assert (
+        "000002",
+        "当日批量缺该只行（2026-12-22 无 PE_TTM 行，停牌/退市？），该只按库内最后交易日计算",
+    ) in messages, messages
+    assert ("000003", "本地库无该只序列（回填缺失）") in messages, messages
+    assert by_code["000003"]["src"] == "本地库缺序列"
+    assert "ALL(3)" in {gap["code"] for gap in gaps}
+
+
+def test_pe_history_missing_db_raises_data_missing(
+    monkeypatch: pytest.MonkeyPatch,
+    case_dir: Path,
+) -> None:
+    """W243 B：本地库不存在时直接报错并给回填命令，不许悄悄退到 live。"""
+    monkeypatch.setattr(pe_history, "PE_DB_PATH", case_dir / "absent.db")
+    src = _write_pct_universe(case_dir, 1)
+    with pytest.raises(DataMissingError) as excinfo:
+        pct_local_a.load_pct_local(src, DAY)
+    assert "本地 PE 库不存在" in str(excinfo.value)
+    assert "pe_history --backfill" in str(excinfo.value)
+
+
+def test_pe_history_backfill_resumes_from_progress(
+    monkeypatch: pytest.MonkeyPatch,
+    case_dir: Path,
+) -> None:
+    """W243 A：回填按进度跳过已完成交易日，重跑不再请求。"""
+    db_path = case_dir / "pe.db"
+    progress = case_dir / "progress.json"
+    progress.write_text(
+        '{"days_done": ["2026-12-22"], "days_failed": {}, "rows": 2, "requests": 4}',
+        encoding="utf-8",
+    )
+    calls: list[str] = []
+
+    def _fake_fetch(day: object) -> list[tuple[str, str]]:
+        calls.append(str(day))
+        return [("000001", "5.1000"), ("600519", "23.3679")]
+
+    monkeypatch.setattr(pe_history, "fetch_day", _fake_fetch)
+    days = ["2026-12-22", "2026-12-23"]
+    first = pe_history.backfill(db_path=db_path, progress_path=progress, days=days)
+    assert calls == ["2026-12-23"], calls
+    assert first["done"] == 1 and first["failed"] == 0, first
+    assert first["rows"] == 4, first
+
+    calls.clear()
+    second = pe_history.backfill(db_path=db_path, progress_path=progress, days=days)
+    assert calls == [], "进度已覆盖全部交易日时不得再发请求"
+    assert second["done"] == 0, second

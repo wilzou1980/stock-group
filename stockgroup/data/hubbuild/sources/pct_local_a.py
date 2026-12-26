@@ -69,6 +69,11 @@ _WINDOW_YEARS: int = 5
 # 采信下限点数（Chief 2026-11-23 裁定）
 MIN_POINTS: int = 1000
 
+# 生产路径开关：`history` 走本地 PE 历史库（当日 1～2 个批量请求入库 + 逐只索引
+# 查询），`live` 是改造前的逐只实现（保留作对拍与故障回退）。
+# **不做自动回退**：源侧异常不应悄悄把 2 个请求变成 4606 个请求。
+PCT_LOCAL_MODE: str = "history"
+
 # 并发数：BOT 用 6，本仓要在单日 25 分钟流水线里跑完 4606 只，实测 24 并发才够
 # （6 并发 929.9 s，纯时延、无失败可省）。2026-12-26 对同一批 600 只实测吞吐：
 # 4/8/12/16/24/32/48/64 并发 = 8.05/8.18/8.83/8.69/9.19/9.16/9.35/9.47 只/秒
@@ -370,6 +375,39 @@ def load_pct_local(
 ) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
     """构建 pct_local 当日份（9 列）。
 
+    功能：按 `PCT_LOCAL_MODE` 分派——`history`（默认）走本地 PE 历史库（当日批量
+        入库 + 逐只索引查询）；`live` 走逐只请求东财估值序列（改造前实现）。
+
+    参数：
+        src_root: 行情层输入根。
+        day: 目标交易日。
+
+    返回：
+        `(rows, checks, gaps)`。
+
+    异常：
+        `ValueError`: `PCT_LOCAL_MODE` 不是 `history` / `live`。
+        `DataMissingError`: universe.csv 缺失，或 history 模式下本地 PE 库不存在。
+        `ContractError`: 上游列契约不符。
+
+    副作用：history 发起当日批量请求（一般 2 次）并写本地 PE 库；live 发起
+        `len(codes)` 次量级的 HTTPS 请求。
+    """
+    if PCT_LOCAL_MODE == "history":
+        return _load_history(src_root, day)
+    if PCT_LOCAL_MODE == "live":
+        return _load_live(src_root, day)
+    raise ValueError(
+        f"未知 PCT_LOCAL_MODE={PCT_LOCAL_MODE!r}（只允许 history / live）"
+    )
+
+
+def _load_live(
+    src_root: Path,
+    day: date,
+) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
+    """live 路径：逐只请求东财估值序列并现算分位（改造前实现）。
+
     功能：按 universe 行序逐只取序列算分位；取数失败的只留空并登记缺口；
         行内 `src` 写「东财本地名次法(n=…)」。
 
@@ -454,9 +492,187 @@ def load_pct_local(
             1 for row in rows if row["pe_n"].isdigit() and int(row["pe_n"]) < MIN_POINTS
         ),
         "min_points": MIN_POINTS,
+        "mode": "live",
         "workers": WORKERS,
         "as_of_date_mode": "序列最后交易日（数据驱动；BOT 原写死 2026-11-23）",
         "as_of_date_last": end_days[-1] if end_days else "",
         "as_of_date_first": end_days[0] if end_days else "",
     }
     return rows, checks, gaps
+
+
+def _blank_row(code: str, name: str, src: str) -> dict[str, str]:
+    """造一行全空的分位结果（缺口行）。
+
+    参数：
+        code: 6 位代码。
+        name: 名称。
+        src: `src` 列文案（说明为什么空）。
+
+    返回：
+        9 列行字典，数值列全空、`pe_n=0`、`pe_reliable=0`。
+
+    异常：无。
+
+    副作用：无。
+    """
+    return {
+        "code": code,
+        "name": name,
+        "pe_ttm": "",
+        "pe_pct_5y": "",
+        "pe_n": "0",
+        "pe_reliable": "0",
+        "as_of_date": "",
+        "src": src,
+        "note": "见 gaps",
+    }
+
+
+def _load_history(
+    src_root: Path,
+    day: date,
+) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
+    """history 路径：当日全市场批量入库 + 逐只从本地库取序列算分位。
+
+    功能：
+        1. 取当日全市场 PE_TTM（`filter=(TRADE_DATE='<day>')`，一般 2 个请求）并
+           `INSERT OR REPLACE` 入本地库；
+        2. 按 universe 行序逐只从库取序列，交给现成的 `rank_percent` 算分位
+           （窗口、名次法、`MIN_POINTS`、`KNOWN_DEV`、`src` 文案与 live 路径一字不差）；
+        3. 缺口分两类点名：库里整只无序列 →「本地库无该只序列（回填缺失）」；
+           当日批量缺该只行 →「当日批量缺该只行…」。
+
+    参数：
+        src_root: 行情层输入根。
+        day: 目标交易日。
+
+    返回：
+        `(rows, checks, gaps)`。
+
+    异常：
+        `DataMissingError`: universe.csv 缺失，或本地 PE 库不存在（不回退到 live）。
+        `ContractError`: 上游列契约不符。
+        `OSError`: 当日批量请求全失败，或接口返回 0 行（拒绝用空批次入库）。
+
+    副作用：写本地 PE 库（仅 `data/pe/`）；发起 2 次量级的 HTTPS 请求。
+    """
+    from stockgroup.data.hubbuild import pe_history
+    from stockgroup.errors import DataMissingError
+
+    db_path = pe_history.PE_DB_PATH
+    if not db_path.is_file():
+        raise DataMissingError(
+            f"本地 PE 库不存在：{db_path}；先跑 "
+            "`python -m stockgroup.data.hubbuild.pe_history --backfill`",
+        )
+    uni_rows, _u_checks, _u_gaps = universe_a.load_universe(src_root)
+    codes = [row["code"] for row in uni_rows]
+    names = {row["code"]: row["name"] for row in uni_rows}
+    total = len(codes)
+    day_text = day.isoformat()
+    pe_history.reset_request_count()
+    conn = pe_history.connect(db_path)
+    try:
+        batch = pe_history.fetch_day(day)
+        if not batch:
+            raise OSError(f"{day_text} 批量接口返回 0 行，拒绝用空批次覆盖本地库")
+        pe_history.upsert_day(conn, day_text, batch)
+        batch_codes = {code for code, _text in batch}
+
+        rows: list[dict[str, str]] = []
+        gaps: list[dict[str, str]] = []
+        missing_db: list[str] = []
+        missing_day: list[str] = []
+        fetched = 0
+        for code in codes:
+            name = names.get(code, "")
+            series = pe_history.series_window(conn, code)
+            if not series:
+                missing_db.append(code)
+                rows.append(_blank_row(code, name, "本地库缺序列"))
+                continue
+            if code not in batch_codes:
+                missing_day.append(code)
+            got = rank_percent(series)
+            fetched += 1
+            rows.append(
+                {
+                    "code": code,
+                    "name": name,
+                    "pe_ttm": got["pe_ttm"],
+                    "pe_pct_5y": got["pe_pct_5y"],
+                    "pe_n": got["pe_n"],
+                    "pe_reliable": got["pe_reliable"],
+                    "as_of_date": got["as_of_date"],
+                    "src": f"东财本地名次法(n={got['pe_n']})",
+                    "note": KNOWN_DEV.get(code, got["note"]),
+                }
+            )
+
+        for code in missing_db[:_GAP_LIMIT]:
+            gaps.append(
+                {
+                    "code": code,
+                    "field": "pe_pct_5y",
+                    "error": "本地库无该只序列（回填缺失）",
+                }
+            )
+        for code in missing_day[:_GAP_LIMIT]:
+            gaps.append(
+                {
+                    "code": code,
+                    "field": "pe_pct_5y",
+                    "error": (
+                        f"当日批量缺该只行（{day_text} 无 PE_TTM 行，停牌/退市？），"
+                        "该只按库内最后交易日计算"
+                    ),
+                }
+            )
+        if missing_db or missing_day:
+            named = (
+                "已逐只点名"
+                if max(len(missing_db), len(missing_day)) <= _GAP_LIMIT
+                else f"已逐只点名前 {_GAP_LIMIT} 只"
+            )
+            gaps.append(
+                {
+                    "code": f"ALL({total})",
+                    "field": "pe_pct_5y",
+                    "error": (
+                        f"本地库缺序列 {len(missing_db)} 只、当日批量缺行 "
+                        f"{len(missing_day)} 只（{named}）"
+                    ),
+                }
+            )
+
+        end_days = sorted({row["as_of_date"] for row in rows if row["as_of_date"]})
+        checks: dict[str, object] = {
+            "rows": len(rows),
+            "fetched": fetched,
+            "fetch_failed": len(missing_db),
+            "fail_ratio": f"{(len(missing_db) / total if total else 0.0):.3f}",
+            "consecutive_cut": 0,
+            "pct_nonnull": sum(1 for row in rows if row["pe_pct_5y"] != ""),
+            "reliable": sum(1 for row in rows if row["pe_reliable"] == "1"),
+            "n_below_min": sum(
+                1
+                for row in rows
+                if row["pe_n"].isdigit() and int(row["pe_n"]) < MIN_POINTS
+            ),
+            "min_points": MIN_POINTS,
+            "mode": "history",
+            "requests": pe_history.request_count(),
+            "batch_rows": len(batch),
+            "batch_codes": len(batch_codes),
+            "missing_db": len(missing_db),
+            "missing_day": len(missing_day),
+            "db": str(db_path),
+            "db_bytes": db_path.stat().st_size,
+            "as_of_date_mode": "序列最后交易日（数据驱动；BOT 原写死 2026-11-23）",
+            "as_of_date_last": end_days[-1] if end_days else "",
+            "as_of_date_first": end_days[0] if end_days else "",
+        }
+        return rows, checks, gaps
+    finally:
+        conn.close()
