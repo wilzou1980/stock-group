@@ -1043,7 +1043,7 @@ def test_breaker_gap_says_start_index_and_how_many_not_requested(
     assert sources.replay is None
     texts = [gap["error"] for gap in gaps]
     assert any(
-        "连续失败达 100 只，第 101 只起熔断，剩余 172 只未请求（已取 0 只）" in text
+        "连续失败达 100 只，第 100 只起熔断，剩余 172 只未请求（已取 0 只）" in text
         for text in texts
     ), texts
     assert any("未启用回放" in text for text in texts), texts

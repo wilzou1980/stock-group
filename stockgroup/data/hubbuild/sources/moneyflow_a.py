@@ -1180,7 +1180,8 @@ def _append_wind_gaps(
         gaps.append(
             {
                 "code": f"ALL({len(codes)})",
-                "field": "wind_main_net_20d/wind_main_net_60d",
+                # 受影响的是全部六列，列名必须写全——gaps 是给用户看的证据
+                "field": "/".join(WIND_COLUMNS),
                 # 文案已在 fetch_wind_flow 里聚合好（含异常分布与首例原文），这里不再加前缀
                 "error": "；".join(wind_failures[:3]),
             }
@@ -1189,7 +1190,7 @@ def _append_wind_gaps(
         gaps.append(
             {
                 "code": f"{placeholder_zero}",
-                "field": "wind_main_net_20d/wind_main_net_60d",
+                "field": "/".join(WIND_COLUMNS),
                 "error": "Wind 四值全 0 且天数为 0，判占位 0，六列留空（不当真实 0）",
             }
         )
@@ -1409,7 +1410,7 @@ def _collect_sources(
     elif tripped:
         cause = (
             f"东财 fflow 连续失败达 {EM_CONSECUTIVE_FAIL_LIMIT} 只，"
-            f"第 {em_trip_at + 1} 只起熔断，剩余 {not_requested} 只未请求"
+            f"第 {em_trip_at} 只起熔断，剩余 {not_requested} 只未请求"
             f"（已取 {len(flows)} 只）"
         )
         if detail:
