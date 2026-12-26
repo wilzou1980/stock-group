@@ -1,7 +1,7 @@
 {
   "default": "legacy",
   "modules": {
-    "ingest": "legacy",
+    "ingest": "program",
     "collect": "program",
     "hub": "legacy",
     "gate": "program",

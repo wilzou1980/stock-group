@@ -38,7 +38,8 @@
 
 副作用：
     创建落盘目录；写 `universe.csv`、`daily/*.csv`、`etf/*.csv`、`index/*.csv`、
-    `quotes_latest.csv`、`meta.json`；向 `D:\\AI文档\\BOT` 只读。
+    `quotes_latest.csv`、`meta.json`；读本仓 `data/collect/universe.csv` 或
+    `stockgroup/data/universe_seed.csv`（不再读只读区）。
 
 依据：`build_trade_data.py` 全文；`docs/需求/需求_20261206_行情层采集接口.md`
       第 13~26 行、第 42~60 行。
@@ -46,6 +47,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import time
 from collections.abc import Callable
@@ -53,6 +55,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from stockgroup import config
 from stockgroup.data.fetch_io import (
     KLINE_HEADER,
     PRICE_DECIMALS,
@@ -147,11 +150,9 @@ INDEX_TX: dict[str, str] = {
 # universe 里要剔除的代码前缀：科创板(688/689)、北交所(920/8/4)
 SKIP_PREFIX: tuple[str, ...] = ("688", "689", "920", "8", "4")
 
-# universe 源。根目录那份已归档，优先根目录、缺了再回退归档目录
-UNIVERSE_CANDIDATES: tuple[str, ...] = (
-    r"D:\AI文档\BOT\universe.json",
-    r"D:\AI文档\BOT\archive\历史档案_20261107\根目录数据\universe.json",
-)
+# universe 种子文件：随仓库跟踪，首日或新克隆时的兜底源；每日自采产出的
+# `config.COLLECT_OUT_DIR/universe.csv` 存在时优先。两份都是 5 列 CSV
+UNIVERSE_SEED: Path = Path(__file__).resolve().parent / "universe_seed.csv"
 
 # 并发默认值与允许范围，取自原脚本（超 32 会被腾讯限流）
 WORKERS_DEFAULT: int = 16
@@ -280,14 +281,37 @@ def etf_tx_prefix(code: str) -> str:
     return "sh" + code if code[0] == "5" else "sz" + code
 
 
+def universe_candidates() -> tuple[Path, ...]:
+    """按优先级给出 universe 候选源。
+
+    功能：
+        依次返回当日自采产物 `config.COLLECT_OUT_DIR / "universe.csv"` 与仓库
+        内种子 `stockgroup/data/universe_seed.csv`，第一个存在的被读取。候选
+        在调用时现取 `config.COLLECT_OUT_DIR`，不在模块加载时固化，便于测试
+        把采集目录改到临时路径；两份源都不依赖只读区。
+
+    参数：无。
+
+    返回：
+        二元组：`(自采 universe.csv, 种子 universe_seed.csv)`。
+
+    异常：无。
+
+    副作用：无。
+    """
+    return (config.COLLECT_OUT_DIR / "universe.csv", UNIVERSE_SEED)
+
+
 def load_universe() -> list[UniverseRow]:
     """读 universe 清单，剔除科创/北交所并去重排序。
 
     功能：
-        按 `UNIVERSE_CANDIDATES` 顺序找源文件，第一个存在的就用。逐行剔除
-        `SKIP_PREFIX` 开头、名称去空格、按 `code` 判市场与板块、名称含 `ST`
-        记 `st=1`，最后按代码升序去重——universe.json 有重复行，重复会让同一
-        只票被抓两次并重复计入失败统计。
+        按 `universe_candidates()` 顺序找源文件，第一个存在的就用。两份源都是
+        5 列 CSV（`code,name,market,board,st`），逐行不直接信任 CSV 里的
+        market/board/st 列，按代码与名称重算：剔除 `SKIP_PREFIX` 开头、名称去
+        空格、按 `code` 判市场与板块、名称含 `ST` 记 `st=1`，最后按代码升序
+        去重——已清洗过的 CSV 再跑一遍是幂等的，重复行会让同一只票被抓两次并
+        重复计入失败统计。
 
     参数：无。
 
@@ -295,37 +319,38 @@ def load_universe() -> list[UniverseRow]:
         `UniverseRow` 列表，按代码升序。
 
     异常：
-        `DataMissingError`: 两个候选源都不存在。
+        `DataMissingError`: 所有候选源都不存在。
 
     副作用：
-        读取一个 JSON 文件（只读）。
+        读取一个 CSV 文件（只读）。
     """
+    candidates = universe_candidates()
     source: Path | None = None
-    for candidate in UNIVERSE_CANDIDATES:
-        path = Path(candidate)
+    for path in candidates:
         if path.is_file():
             source = path
             break
     if source is None:
-        raise DataMissingError(f"universe 源不存在：{' / '.join(UNIVERSE_CANDIDATES)}")
-    with open(source, encoding="utf-8") as handle:
-        raw = json.load(handle)
-    rows: dict[str, UniverseRow] = {}
-    for item in raw:
-        code = str(item.get("code") or "").strip()
-        if not code or code.startswith(SKIP_PREFIX):
-            continue
-        raw_name = str(item.get("name") or "")
-        rows.setdefault(
-            code,
-            UniverseRow(
-                code=code,
-                name=raw_name.replace(" ", ""),
-                market=market_of(code),
-                board=board_of(code),
-                st=1 if "ST" in raw_name else 0,
-            ),
+        raise DataMissingError(
+            f"universe 源不存在：{' / '.join(str(path) for path in candidates)}"
         )
+    rows: dict[str, UniverseRow] = {}
+    with open(source, encoding="utf-8", newline="") as handle:
+        for item in csv.DictReader(handle):
+            code = str(item.get("code") or "").strip()
+            if not code or code.startswith(SKIP_PREFIX):
+                continue
+            raw_name = str(item.get("name") or "")
+            rows.setdefault(
+                code,
+                UniverseRow(
+                    code=code,
+                    name=raw_name.replace(" ", ""),
+                    market=market_of(code),
+                    board=board_of(code),
+                    st=1 if "ST" in raw_name else 0,
+                ),
+            )
     return [rows[code] for code in sorted(rows)]
 
 

@@ -119,6 +119,9 @@ def workdir(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     source = base / "src"
     _build_source(source)
     monkeypatch.setattr(config, "TRADE_DATA_DIR", source)
+    # W230（W5 脱离 BOT）：真实开关 ingest=program，`ingest` 改读 COLLECT_OUT_DIR；
+    # 这里一并把采集目录指到同一临时源，保证用例仍只读写沙箱、绝不灌真实 data/collect
+    monkeypatch.setattr(config, "COLLECT_OUT_DIR", source)
     # 锚点判据的常量改成与用例规模匹配的小值，逻辑不变、只缩规模
     _shrink_anchor(monkeypatch)
     try:

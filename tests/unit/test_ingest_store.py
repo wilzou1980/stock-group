@@ -209,6 +209,9 @@ def source_tree(workdir: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     base = workdir / "trade_data"
     _build_source(base)
     monkeypatch.setattr(config, "TRADE_DATA_DIR", base)
+    # W230（W5 脱离 BOT）：真实开关 ingest=program，`ingest` 改读 COLLECT_OUT_DIR；
+    # 这里一并把采集目录指到同一临时源，保证用例仍只读写沙箱、绝不灌真实 data/collect
+    monkeypatch.setattr(config, "COLLECT_OUT_DIR", base)
     return base
 
 
