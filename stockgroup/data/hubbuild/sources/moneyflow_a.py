@@ -18,10 +18,12 @@
       `zero_unverified`；其余 `real`。
 
     源不可达时**不伪造**：东财 fflow 整源不可达（实测远端直接断连）时，
-    20/60 日六列改为**缓存回放降级**——按文件名日期不晚于目标日从新到旧找本仓
-    输出根 `资金流/` 与 BOT 只读镜像 `data_hub/资金流/` 里第一份「六列至少一列
-    非空」的 `moneyflow_<YYYYMMDD>.csv`，逐只原样取六列（不补 0、不换算），
-    在 checks 写明回放来源日期与文件，并在 gaps 写明原因与来源日期；
+    20/60 日六列改为**缓存回放降级**——按文件名日期不晚于目标日从新到旧找第一份
+    「六列至少一列非空」的 `moneyflow_<YYYYMMDD>.csv`。候选目录：本仓输出根
+    `资金流/`；只有 `hub=legacy`（生效根就是 BOT 只读镜像）时才再含
+    `data_hub/资金流/`，`hub=program` 下一律只看本仓。命中后逐只原样取六列
+    （不补 0、不换算），在 checks 写明回放来源日期与文件，并在 gaps 写明原因与
+    来源日期；
     缓存目录里也没有可用文件时六列才留空。同花顺日线仍被挡（403）时 pct 留空。
     整源先探 20 只，全失败即跳过剩余代码，避免 4,600 次无效请求。
 
@@ -59,7 +61,8 @@ MONEYFLOW_OUT_COLUMNS: tuple[str, ...] = contracts.MONEYFLOW_COLUMNS
 # 本数据集来源说明（写进 meta.source）
 MONEYFLOW_SOURCE: str = (
     "main_net/main_net_5d/d1_tx/d5_tx=腾讯排行；20/60 日净额与天数=东财 fflow/kline "
-    "逐日累加（东财整源不可达时改回放本仓或 BOT 只读镜像的 moneyflow 缓存，"
+    "逐日累加（东财整源不可达时改回放本仓输出根的 moneyflow 缓存，"
+    "hub=legacy 时才含 BOT 只读镜像，"
     "来源日期见 checks.fallback_source_date 与 gaps）；pct 分母=同花顺日线成交额；"
     "wind_ 六列=Wind MCP"
 )
@@ -68,7 +71,8 @@ MONEYFLOW_SOURCE: str = (
 MONEYFLOW_NOTE: str = (
     "单位万元；main_net 四列同源腾讯、东财不渗入；窗口不足按可得根数累加；"
     "pct 为百分数（净额/成交额*100）；0 值按停牌与否区分 real/zero_unverified；"
-    "缓存回放只在东财不可达时启用且原样取六列，不补 0、不改写为当日值"
+    "缓存回放只在东财不可达时启用且原样取六列，不补 0、不改写为当日值；"
+    "program 下候选只含本仓输出根，legacy 时才含 BOT 只读镜像"
 )
 
 # 腾讯排行榜：200 只/页，翻到空页或到 total 为止
