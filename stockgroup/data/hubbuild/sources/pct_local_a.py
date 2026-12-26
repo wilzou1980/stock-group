@@ -15,7 +15,8 @@
 参数：无（模块只定义函数）。
 返回：无。
 异常：`DataMissingError`（`universe.csv` 缺失）、`ContractError`（列契约不符）。
-副作用：发起大量 HTTPS 请求（每只一次）；只读上游 CSV；不写任何文件。
+副作用：发起大量 HTTPS 请求（每只 ≤3 次、24 并发）；连续失败达
+    `PCT_CONSECUTIVE_FAIL_LIMIT` 即熔断停手；只读上游 CSV；不写任何文件。
 
 依据：`docs/架构/派生层生产设计_20261223.md` §3.1 行 8；BOT `build_pct_local.py`。
 """
@@ -24,7 +25,8 @@ from __future__ import annotations
 
 import time
 import urllib.parse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections import Counter, deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date as date_cls
 from typing import TYPE_CHECKING
 
@@ -67,12 +69,21 @@ _WINDOW_YEARS: int = 5
 # 采信下限点数（Chief 2026-11-23 裁定）
 MIN_POINTS: int = 1000
 
-# 并发数（BOT 同款 6；再高会被东财限流）
-WORKERS: int = 6
+# 并发数：BOT 用 6，本仓要在单日 25 分钟流水线里跑完 4606 只，实测 24 并发才够
+# （6 并发 929.9 s，纯时延、无失败可省）。2026-12-26 对同一批 600 只实测吞吐：
+# 4/8/12/16/24/32/48/64 并发 = 8.05/8.18/8.83/8.69/9.19/9.16/9.35/9.47 只/秒
+# —— 源侧在 24 并发已饱和（约 9.4 只/秒），再抬高只增加单请求时延，不取。
+WORKERS: int = 24
 
-# 单只最多尝试次数与重试前等待（首轮 4606 只里 4 只瞬断，重试即可取到）
-ATTEMPTS: int = 2
+# 单只请求预算：内层不重试（每次只做一次尝试），外层最多 3 次，
+# 单次超时 8 s —— 3 次 × 8 s = 单只最坏 24 s，单只请求数严格 ≤3。
+PCT_TIMEOUT_S: int = 8
+ATTEMPTS: int = 3
 RETRY_DELAY_S: float = 0.4
+
+# 连续失败熔断阈值：24 并发 × 3 次重试 = 72 只/满波，阈值必须大于 72，
+# 取 100 才不会被一次满波限流误判成「源挂了」。
+PCT_CONSECUTIVE_FAIL_LIMIT: int = 100
 
 # 分位与 PE 的落盘小数位
 PCT_DECIMALS: int = 4
@@ -129,9 +140,9 @@ def fetch_series(code: str) -> list[tuple[str, str]]:
         `OSError`: 网络全失败。
         `ValueError`: 返回体不是合法 JSON。
 
-    副作用：发起一次 HTTPS 请求。
+    副作用：发起一次 HTTPS 请求（内层不重试，重试由 `_fetch_one` 的外层做）。
     """
-    payload = get_json(_series_url(code), _API_HEADERS)
+    payload = get_json(_series_url(code), _API_HEADERS, timeout=PCT_TIMEOUT_S, retries=1)
     if not payload.get("success"):
         raise ValueError(f"{code}: success=false msg={payload.get('message')!r}")
     data = (payload.get("result") or {}).get("data") or []
@@ -215,8 +226,8 @@ def rank_percent(series: list[tuple[str, str]]) -> dict[str, str]:
 def _fetch_one(code: str) -> dict[str, str]:
     """取单只并算出分位字段；无有效序列时抛 `ValueError`。
 
-    功能：`fetch_series` 遇网络错按 `ATTEMPTS` 次重试（每次隔
-        `RETRY_DELAY_S`），仍失败才把 `OSError` 抛给调用方。
+    功能：`fetch_series` 本身不重试；本函数按 `ATTEMPTS`（3 次）重试，每次隔
+        `RETRY_DELAY_S`，仍失败才把 `OSError` 抛给调用方。
 
     参数：
         code: 6 位代码。
@@ -228,7 +239,7 @@ def _fetch_one(code: str) -> dict[str, str]:
         `ValueError`: 东财无该只 PE_TTM 序列。
         `OSError`: `ATTEMPTS` 次网络尝试全失败。
 
-    副作用：发起 1～`ATTEMPTS` 次 HTTPS 请求；重试间隔内 sleep。
+    副作用：发起 1～`ATTEMPTS` 次 HTTPS 请求（每只 ≤3 次）；重试间隔内 sleep。
     """
     last: Exception | None = None
     for attempt in range(ATTEMPTS):
@@ -243,6 +254,114 @@ def _fetch_one(code: str) -> dict[str, str]:
             raise ValueError("东财无 PE_TTM 序列")
         return rank_percent(series)
     raise OSError(f"连续 {ATTEMPTS} 次取数失败: {last}")
+
+
+def _fetch_all(
+    codes: list[str],
+) -> tuple[dict[str, dict[str, str]], list[tuple[str, str]], int, int]:
+    """并发取全部代码；连续失败达阈值即熔断，不再提交剩余代码。
+
+    功能：维持 `WORKERS × 2` 只在途（滚窗而非整波屏障——整波屏障会被每波最慢
+        一只拖住，实测 4606 只多花 200 s 以上），按**提交序**逐只判定成败；
+        连续失败计数达到 `PCT_CONSECUTIVE_FAIL_LIMIT` 时停止提交，返回已请求
+        边界与触发熔断那只的 1 起序号（与 moneyflow 的 `fetch_many` 同口径）。
+
+    参数：
+        codes: 全部待取代码（保持 universe 行序）。
+
+    返回：
+        `(results, failures, cut, trip_at)`：
+        - results: 成功只的 `{code: rank_percent 字段}`；
+        - failures: 已请求且失败的 `[(code, 异常摘要)]`（在途收不回的只不计）；
+        - cut: 已提交到的 1 起序号边界（未熔断 = len(codes)）；
+        - trip_at: 触发熔断那只的 1 起序号（未熔断 = 0）。
+
+    异常：无（单只异常都折算进 failures）。
+
+    副作用：发起 `len(codes)` 量级的 HTTPS 请求。
+    """
+    results: dict[str, dict[str, str]] = {}
+    failures: list[tuple[str, str]] = []
+    consecutive = 0
+    cut = len(codes)
+    trip_at = 0
+    window = WORKERS * 2
+    submitted = 0
+    pending: deque[tuple[int, Future[dict[str, str]]]] = deque()
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        while submitted < len(codes) and len(pending) < window:
+            pending.append((submitted, pool.submit(_fetch_one, codes[submitted])))
+            submitted += 1
+        while pending:
+            index, future = pending.popleft()
+            code = codes[index]
+            try:
+                results[code] = future.result()
+                consecutive = 0
+            except (OSError, ValueError, TypeError) as err:
+                failures.append((code, f"{type(err).__name__}: {err}"[:120]))
+                consecutive += 1
+            if consecutive >= PCT_CONSECUTIVE_FAIL_LIMIT:
+                trip_at = index + 1
+                cut = submitted
+                # 已提交的在途只照样收结果：它们真的发过请求，失败要计入证据，
+                # 不然 fail_ratio 的分母会小于 cut，口径自相矛盾。
+                for rest_index, rest_future in pending:
+                    rest_code = codes[rest_index]
+                    try:
+                        results[rest_code] = rest_future.result()
+                    except (OSError, ValueError, TypeError) as err:
+                        failures.append(
+                            (rest_code, f"{type(err).__name__}: {err}"[:120])
+                        )
+                pending.clear()
+                break
+            if submitted < len(codes):
+                pending.append((submitted, pool.submit(_fetch_one, codes[submitted])))
+                submitted += 1
+    return results, failures, cut, trip_at
+
+
+def _failure_summary(
+    failures: list[tuple[str, str]],
+    attempted: int,
+    cut: int,
+    trip_at: int,
+    total: int,
+) -> str:
+    """拼「全池失败」聚合缺口文案（失败率 + 异常分布 top3 + 首例原文 + 熔断补充）。
+
+    参数：
+        failures: `[(code, 异常摘要)]`，第一项即首例。
+        attempted: 已判定只数（成功 + 失败），作失败率分母。
+        cut: 已提交边界（1 起）。
+        trip_at: 触发熔断那只的 1 起序号（0 表示未熔断）。
+        total: 全池只数。
+
+    返回：
+        一段中文说明，分号分隔；`failures` 为空时返回空串。
+
+    异常：无。
+
+    副作用：无。
+    """
+    failed = len(failures)
+    if failed == 0:
+        return ""
+    rate = failed / attempted if attempted else 0.0
+    counts = Counter(message.split(":", 1)[0] for _, message in failures)
+    distribution = "、".join(f"{name}×{count}" for name, count in counts.most_common(3))
+    parts = [
+        f"东财估值序列取数失败 {failed}/{attempted} 只（失败率 {rate:.1%}）",
+        f"异常分布 {distribution}",
+        f"首例原文：{failures[0][1]}",
+    ]
+    if trip_at:
+        parts.append(
+            f"连续失败达 {PCT_CONSECUTIVE_FAIL_LIMIT} 只，第 {trip_at} 只起熔断，"
+            f"剩余 {total - cut} 只未请求"
+        )
+    return "；".join(parts)
 
 
 def load_pct_local(
@@ -270,16 +389,8 @@ def load_pct_local(
     uni_rows, _u_checks, _u_gaps = universe_a.load_universe(src_root)
     codes = [row["code"] for row in uni_rows]
     names = {row["code"]: row["name"] for row in uni_rows}
-    results: dict[str, dict[str, str]] = {}
-    failed: list[tuple[str, str]] = []
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        futures = {pool.submit(_fetch_one, code): code for code in codes}
-        for future in as_completed(futures):
-            code = futures[future]
-            try:
-                results[code] = future.result()
-            except (OSError, ValueError, TypeError) as err:
-                failed.append((code, f"{type(err).__name__}: {err}"[:120]))
+    total = len(codes)
+    results, failed, cut, trip_at = _fetch_all(codes)
 
     rows: list[dict[str, str]] = []
     gaps: list[dict[str, str]] = []
@@ -317,20 +428,26 @@ def load_pct_local(
 
     for code, error in failed[:_GAP_LIMIT]:
         gaps.append({"code": code, "field": "pe_pct_5y", "error": error})
-    if len(failed) > _GAP_LIMIT:
+    if failed:
+        # 一条聚合缺口：给用户看的证据要能看出规模、类型分布与首例原文
         gaps.append(
             {
-                "code": f"ALL({len(failed) - _GAP_LIMIT})",
+                "code": f"ALL({total})",
                 "field": "pe_pct_5y",
-                "error": f"另有 {len(failed) - _GAP_LIMIT} 只取数失败未逐条列出",
+                "error": _failure_summary(
+                    failed, len(results) + len(failed), cut, trip_at, total
+                ),
             }
         )
 
     end_days = sorted({row["as_of_date"] for row in rows if row["as_of_date"]})
+    attempted = len(results) + len(failed)
     checks: dict[str, object] = {
         "rows": len(rows),
         "fetched": len(results),
         "fetch_failed": len(failed),
+        "fail_ratio": f"{(len(failed) / attempted if attempted else 0.0):.3f}",
+        "consecutive_cut": cut if trip_at else 0,
         "pct_nonnull": sum(1 for row in rows if row["pe_pct_5y"] != ""),
         "reliable": sum(1 for row in rows if row["pe_reliable"] == "1"),
         "n_below_min": sum(

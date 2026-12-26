@@ -1116,3 +1116,128 @@ def test_build_datasets_indicators_before_valuation() -> None:
         "valuation"
     )
     assert build_module.DEFAULT_DATASETS == build_module.W1_DATASETS
+
+
+# ---------------------------------------------------------------------------
+# W242：pct_local 并发/请求预算、连续失败熔断、聚合缺口与 checks.fail_ratio
+# ---------------------------------------------------------------------------
+
+
+def _write_pct_universe(case_dir: Path, count: int) -> Path:
+    """造 `pct_local` 的最小上游：universe.csv（5 列）+ quotes_latest.csv（9 列）。
+
+    参数：
+        case_dir: 用例独占目录。
+        count: 代码只数（代码按 000001 起顺序编号）。
+
+    返回：
+        `--src` 根（`case_dir / "collect"`）。
+
+    异常：无。
+
+    副作用：写两份 CSV（LF）。
+    """
+    src = case_dir / "collect"
+    codes = [f"{index + 1:06d}" for index in range(count)]
+    _write_csv(
+        src / "universe.csv",
+        contracts.UNIVERSE_COLUMNS,
+        [(code, f"票{code}", "SZ", "主板", "0") for code in codes],
+    )
+    _write_csv(
+        src / "quotes_latest.csv",
+        contracts.QUOTES_LATEST_COLUMNS,
+        [(code, f"票{code}", "10", "10", "10", "10", "10", "100", "0") for code in codes],
+    )
+    return src
+
+
+def _ok_fields(code: str) -> dict[str, str]:
+    """成功只的 `rank_percent` 形状（数值不重要，只要九列能落）。"""
+    return {
+        "pe_ttm": "10.0000",
+        "pe_pct_5y": "50.0000",
+        "pe_n": "1200",
+        "pe_reliable": "1",
+        "as_of_date": "2026-12-22",
+        "note": "",
+    }
+
+
+def test_pct_local_aggregate_gap_carries_distribution_and_first_example(
+    monkeypatch: pytest.MonkeyPatch,
+    case_dir: Path,
+) -> None:
+    """W242 B：全池聚合缺口一带异常分布 top3 与首例原文，且逐条 gap 仍保留。"""
+
+    def _fake_fetch(code: str) -> dict[str, str]:
+        if code == "000002":
+            raise ValueError("东财无 PE_TTM 序列")
+        if code == "000004":
+            raise OSError("连续 3 次取数失败: boom")
+        return _ok_fields(code)
+
+    monkeypatch.setattr(pct_local_a, "_fetch_one", _fake_fetch)
+    src = _write_pct_universe(case_dir, 5)
+    _rows, _checks, gaps = pct_local_a.load_pct_local(src, DAY)
+
+    aggregate = [gap for gap in gaps if gap["code"] == "ALL(5)"]
+    assert len(aggregate) == 1, gaps
+    text = aggregate[0]["error"]
+    assert aggregate[0]["field"] == "pe_pct_5y"
+    assert "东财估值序列取数失败 2/5 只（失败率 40.0%）" in text, text
+    assert "异常分布 " in text and "ValueError×1" in text and "OSError×1" in text, text
+    assert "首例原文：ValueError: 东财无 PE_TTM 序列" in text, text
+    assert "熔断" not in text, "未熔断时不得出现熔断补充"
+    assert [gap["code"] for gap in gaps][:2] == ["000002", "000004"]
+
+
+def test_pct_local_breaker_stops_at_limit_and_leaves_rest_unrequested(
+    monkeypatch: pytest.MonkeyPatch,
+    case_dir: Path,
+) -> None:
+    """W242 A3：连续失败达 100 只即熔断，剩余只零请求，缺口写清 1 起序号。"""
+    requested: list[str] = []
+    total = 300
+    codes = [f"{index + 1:06d}" for index in range(total)]
+
+    def _always_fail(code: str) -> dict[str, str]:
+        requested.append(code)
+        raise OSError("连续 3 次取数失败: boom")
+
+    monkeypatch.setattr(pct_local_a, "_fetch_one", _always_fail)
+    src = _write_pct_universe(case_dir, total)
+    _rows, checks, gaps = pct_local_a.load_pct_local(src, DAY)
+
+    # 滚窗 2×24 在途：第 100 只（1 起）触发熔断时窗口已提交到 cut，之后不得再提交
+    cut = checks["consecutive_cut"]
+    assert pct_local_a.WORKERS == 24
+    assert isinstance(cut, int) and 100 <= cut <= 100 + pct_local_a.WORKERS * 2, checks
+    assert requested == codes[:cut], "熔断后不得再提交剩余代码"
+    assert len(requested) == cut, (len(requested), cut)
+    assert checks["fetch_failed"] == cut
+    assert checks["fail_ratio"] == "1.000"
+    text = next(gap["error"] for gap in gaps if gap["code"] == f"ALL({total})")
+    assert f"连续失败达 100 只，第 100 只起熔断，剩余 {total - cut} 只未请求" in text, text
+
+
+def test_pct_local_fail_ratio_matches_actual_failure_rate(
+    monkeypatch: pytest.MonkeyPatch,
+    case_dir: Path,
+) -> None:
+    """W242 B5：checks.fail_ratio 为三位小数、与「失败/已判定」一致；未熔断时 consecutive_cut=0。"""
+
+    def _fake_fetch(code: str) -> dict[str, str]:
+        if code == "000007":
+            raise ValueError("东财无 PE_TTM 序列")
+        return _ok_fields(code)
+
+    monkeypatch.setattr(pct_local_a, "_fetch_one", _fake_fetch)
+    src = _write_pct_universe(case_dir, 10)
+    _rows, checks, _gaps = pct_local_a.load_pct_local(src, DAY)
+
+    assert checks["rows"] == 10
+    assert checks["fetched"] == 9
+    assert checks["fetch_failed"] == 1
+    assert checks["fail_ratio"] == "0.100", checks
+    assert checks["consecutive_cut"] == 0, checks
