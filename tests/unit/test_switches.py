@@ -539,13 +539,23 @@ def test_switches_contract_error_json_four_fields(
 # ---------- 六、真实 switches.json 的形态（只读） ----------
 
 
-def test_real_switches_json_shape() -> None:
+def test_real_switches_json_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     """仓库根真实 `switches.json` 必须九模块齐全、取值合法、无自造键。
 
     功能：覆盖 W230（W5 脱离 BOT）拍板后的真实取值：default=legacy，
-        ingest/collect/gate/screen/trader/ledger/report/run=program，hub=legacy；
-        该用例只读，不修改真实文件。
-    参数：无。
+        ingest/collect/gate/screen/trader/ledger/report/run 恒为 program；
+        `hub` 只允许 program 或 legacy，且必须与 `config.source_of("hub")`
+        读到的一致（访问器与文件不许分叉）。仓库现值是 program：W1~W9 已把
+        派生层全部改由程序自产（`build-hub` 落到 `data/hub`），`data/hub/20261223`
+        已全量产出，W10 由开发经理把 `hub` 一并切到 program（提交 81fc582）——
+        引擎与数据都已就绪，再留 legacy 只会让运行期继续读只读区。
+
+        `hub` 为何不字面钉死 program：W10 验收要求「hub=program」与
+        「临时切回 hub=legacy」两种状态下全量都绿，而本用例断言的是仓库里
+        那份真实文件；字面钉死任一取值，另一种状态必红。故改钉不变量
+        （值域 ∈ {legacy, program} 且访问器与文件一致），取值现状写进注释。
+    参数：`monkeypatch`：把 `config.SWITCHES_FILE` 指回仓库真实文件（本文件有
+        autouse 夹具默认把它指向不存在的 tmp 路径，不指回来访问器读不到真实值）。
     返回：无。
     异常：断言失败即不符合契约。
     副作用：只读项目根 switches.json。
@@ -557,10 +567,9 @@ def test_real_switches_json_shape() -> None:
     assert payload["default"] == "legacy"
     modules = payload["modules"]
     assert list(modules) == list(EXPECTED_ORDER)
-    assert modules == {
+    assert {name: value for name, value in modules.items() if name != "hub"} == {
         "ingest": "program",
         "collect": "program",
-        "hub": "legacy",
         "gate": "program",
         "screen": "program",
         "trader": "program",
@@ -568,6 +577,9 @@ def test_real_switches_json_shape() -> None:
         "report": "program",
         "run": "program",
     }
+    assert modules["hub"] in {"legacy", "program"}
+    monkeypatch.setattr(config, "SWITCHES_FILE", path)
+    assert config.source_of("hub") == modules["hub"]
 
 
 # ---------- 七、`ui` 子命令（契约命令 13 §13.1） ----------

@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit import _hub_sandbox
+
 # 项目根目录：本文件位于 tests/integration 之下
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 
@@ -73,6 +75,22 @@ _SANDBOXED_CLI_CODE = (
     "raise SystemExit(main(sys.argv[4:]))\n"
 )
 
+# 同上，但把派生层根也指到用例独占目录：`hub=program` 时 `screen` 只读
+# 本仓 `data/hub`，那里没有历史日（如 2026-12-04）的当日份，只能靠沙箱造。
+_SANDBOXED_CLI_WITH_HUB_CODE = (
+    "import sys\n"
+    "from pathlib import Path\n"
+    "from stockgroup import config\n"
+    "out_dir, tmp_dir, collect_dir, hub_dir = (Path(p) for p in sys.argv[1:5])\n"
+    "config.OUTPUTS_DIR = out_dir\n"
+    "config.TMP_DIR = tmp_dir\n"
+    "config.COLLECT_OUT_DIR = collect_dir\n"
+    "config.DATA_HUB_BUILT_DIR = hub_dir\n"
+    "config.DATA_HUB_DIR = hub_dir\n"
+    "from stockgroup.cli import main\n"
+    "raise SystemExit(main(sys.argv[5:]))\n"
+)
+
 
 def _run_sandboxed(
     args: list[str],
@@ -110,6 +128,59 @@ def _run_sandboxed(
             str(outputs_dir),
             str(tmp_dir),
             str(collect_dir),
+            *args,
+        ],
+        cwd=str(PROJECT_ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _run_sandboxed_with_hub(
+    args: list[str],
+    *,
+    hub_dir: Path,
+    outputs_dir: Path,
+    tmp_dir: Path,
+    collect_dir: Path,
+    timeout: int = 600,
+) -> subprocess.CompletedProcess[str]:
+    """以子进程运行 CLI，并把派生层根一并改到沙箱目录。
+
+    功能：`hub=program` 时 `screen` 只读本仓 `data/hub`，而历史日（2026-12-03/04）
+          的当日份只有 `build-hub` 真跑过才有；这里在子进程导入 CLI 前把
+          `DATA_HUB_BUILT_DIR` / `DATA_HUB_DIR` 指到沙箱，既保留真实退出码与
+          stdout，又不依赖本机建过哪几天。
+    参数：
+        args: 传给 stockgroup 的参数列表，不含解释器与模块名。
+        hub_dir: 本次用例独占的派生层根（`_hub_sandbox` 造）。
+        outputs_dir: 本次用例独占的 outputs 根目录。
+        tmp_dir: 本次用例独占的 tmp 根目录。
+        collect_dir: 本次用例独占的 collect 根目录。
+        timeout: 超时秒数。
+    返回：
+        CompletedProcess，含 returncode / stdout / stderr。
+    异常：
+        subprocess.TimeoutExpired: 超过 timeout 未结束时抛出。
+    副作用：启动子进程；只在调用方给的四个临时目录下写文件。
+    """
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(PROJECT_ROOT / "vendor")
+    env["PYTHONIOENCODING"] = "utf-8"
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _SANDBOXED_CLI_WITH_HUB_CODE,
+            str(outputs_dir),
+            str(tmp_dir),
+            str(collect_dir),
+            str(hub_dir),
             *args,
         ],
         cwd=str(PROJECT_ROOT),
@@ -224,18 +295,22 @@ def test_screen_output_declares_two_calibers_and_m1_mode(tmp_path: Path) -> None
     参数：
         tmp_path: 用例临时目录（承载被重定向的 outputs 落盘目录）。
     返回：无。
-    异常：缺任一口径或 m1_mode 行即断言失败。
-    副作用：启动子进程，读数据库；产物只写 tmp_path 下，不写真实 data/outputs。
+    异常：缺任一口径或 m1_mode 行即断言失败；退 3 也判失败。
+    副作用：启动子进程，读沙箱派生层与沙箱库；产物只写 tmp_path 下。
     """
-    result = _run_sandboxed(
-        ["screen", "2026-12-04"],
-        outputs_dir=tmp_path / "outputs",
-        tmp_dir=tmp_path / "tmp",
-        collect_dir=tmp_path / "collect",
-        timeout=600,
+    with _hub_sandbox.build_sandbox() as box:
+        result = _run_sandboxed_with_hub(
+            ["screen", _hub_sandbox.DAY_B, "--db", str(box.db_path)],
+            hub_dir=box.hub,
+            outputs_dir=tmp_path / "outputs",
+            tmp_dir=tmp_path / "tmp",
+            collect_dir=tmp_path / "collect",
+            timeout=600,
+        )
+    assert result.returncode == EXIT_OK, (
+        f"screen 退出码 {result.returncode}，期望 {EXIT_OK}。"
+        f"stdout={result.stdout!r} stderr={result.stderr!r}"
     )
-    if result.returncode == EXIT_DATA_MISSING:
-        pytest.fail(f"screen 返回 3（数据缺失），需先灌库。stderr={result.stderr!r}")
     out = result.stdout
     assert "[screen]" in out, f"screen 未输出 [screen] 前缀行。stdout={out!r}"
     assert "main" in out, "screen 未打印主口径分档（main）"

@@ -28,6 +28,7 @@ from __future__ import annotations
 import http.client
 import re
 import threading
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -346,18 +347,102 @@ def _get(port: int, path: str) -> str:
         conn.close()
 
 
-def test_live_home_shows_real_traders_and_cash() -> None:
-    """线上首页：三块取真实 account 表，现金与库内值一致，空仓账户出现「空仓」。
+def _build_account_db(root: Path) -> Path:
+    """在 `root` 下建一本只含三账户、两笔买入流水与三根日线的沙箱库。
 
-    真实库当前 account 三行（leftlong 811.75 / right 200,000.00 / rightlong 72,574.58），
-    holding 五票分属 leftlong 与 rightlong，故 right 必为空仓块。
+    功能：用正式迁移脚本建全表（002 已种下三个账户），再灌两笔买入成交与
+        三根 daily 收盘，供首页用例做「account 表几行就几块」的确定性对照。
+        首页「持仓情况」优先走按流水重算的报表，所以灌的是 `trade` 行而不是
+        `holding` 行——`holding` 只是流水物化的旧路径。
+    参数：
+        root: 用例独占目录（`tmp_path`）。
+    返回：
+        沙箱库路径（`root / "ui_accounts.db"`）。
+    异常：
+        sqlite3.Error: 建表或写行失败时由调用栈抛出。
+    副作用：只在 `root` 下建库写行，不碰真实库。
     """
+    from stockgroup.data import db
+
+    db_path = root / "ui_accounts.db"
+    conn = db.connect(db_path)
+    try:
+        db.apply_migrations(conn)
+        stamp = "2026-12-26 00:00:00"
+        # 002 迁移已 INSERT OR IGNORE 三个账户；这里核对确实三行都在（不覆盖现金，
+        # 现金由下列流水回放得出：leftlong 20000000−6001800、rightlong −9002700）。
+        seeded = conn.execute("SELECT id FROM account ORDER BY id").fetchall()
+        assert [row[0] for row in seeded] == ["leftlong", "right", "rightlong"], (
+            f"002 迁移应种下三个账户，实际 {seeded}"
+        )
+        # (账户, 代码, 简称, 数量, 成交价/分, 买入总支出/分, 手续费/分)
+        # 两笔都记同一交易日：首页缺省落点是「bar 最新交易日」，且该日必须
+        # 同时出现在净值/成交日期清单里，才会拿这一天的收盘价算市值。
+        buys = (
+            ("leftlong", "600519", "贵州茅台", 1000, 6000, 6001800, 1800),
+            ("rightlong", "300750", "宁德时代", 500, 18000, 9002700, 2700),
+        )
+        trade_day = "2026-12-04"
+        for account_id, code, name, qty, price_raw, cost_total, fee in buys:
+            conn.execute(
+                "INSERT INTO trade (account_id, code, name, side, qty, price_raw_cents, "
+                "cost_total_cents, net_proceeds_cents, fee_cents, tax_cents, trade_date, "
+                "op_type, reason, created_at, updated_at) "
+                "VALUES (?, ?, ?, '买入', ?, ?, ?, NULL, ?, 0, ?, '买入', '沙箱建仓', ?, ?)",
+                (account_id, code, name, qty, price_raw, cost_total, fee, trade_day,
+                 stamp, stamp),
+            )
+        for code, close in (("600519", 6100), ("300750", 18200)):
+            conn.execute(
+                "INSERT INTO bar (code, kind, trade_date, open_cents, high_cents, "
+                "low_cents, close_cents, vol, created_at, updated_at) "
+                "VALUES (?, 'daily', ?, ?, ?, ?, ?, 10000, ?, ?)",
+                (code, trade_day, close - 50, close + 80, close - 90, close, stamp, stamp),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return db_path
+
+
+def test_home_blocks_follow_account_table_and_cash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """首页三块以 account 表为清单，现金与库内值一致，空仓账户出现「空仓」。
+
+    功能：把 `config.DB_PATH` 指到本用例自建的沙箱库（三账户、三笔持仓），
+        起 `create_server(port=0)` 取首页 HTML，逐块核对账户序、现金格式与
+        「空仓」文案。
+    说明：
+        原先这条例读**真实** `data/stockgroup.db`：既在无账户行的机器上整条
+        skip（覆盖静默消失），又在有别的进程（看板服务、流水线）同时改
+        account.cash_cents 时出现「测试读到的账户」与「服务渲染时读到的账户」
+        两拍不一致——2026-12-26 全量跑出现 8 failed 那条就是偶发于此。
+        改成沙箱库后两条隐患一并消掉，断言仍是同一套产品口径。
+    参数：
+        tmp_path: 用例独占目录（建沙箱库）。
+        monkeypatch: pytest 补丁器（把 `config.DB_PATH` 指向沙箱库）。
+    返回：无。
+    异常：块序、现金文案或「空仓」缺失即 AssertionError。
+    副作用：起停一次本机回环 HTTP 服务；只在 tmp_path 下建库。
+    """
+    from stockgroup import config
     from stockgroup.ui.server import create_server
     from stockgroup.ui.sources import read_accounts
 
+    db_path = _build_account_db(tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", db_path)
+
     accounts = read_accounts()
-    if not accounts.get("ok") or not accounts.get("rows"):
-        pytest.skip(f"库里没有 account 行，无法做线上对照：{accounts.get('error')}")
+    assert accounts.get("ok"), f"沙箱库应能读出账户：{accounts.get('error')}"
+    rows = accounts["rows"]
+    assert [row["id"] for row in rows] == ["leftlong", "right", "rightlong"]
+    # 现金按流水回放：本金 20000000 − 买入总支出；right 无流水故仍是 20 万
+    expected_cash = {
+        "leftlong": 20000000 - 6001800,
+        "right": 20000000,
+        "rightlong": 20000000 - 9002700,
+    }
 
     server = create_server(port=0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -366,34 +451,20 @@ def test_live_home_shows_real_traders_and_cash() -> None:
         port = int(server.server_address[1])
         html = _get(port, "/")
         blocks = re.findall(r'<article class="trader-block" data-account="([^"]+)">', html)
-        assert blocks == [row["id"] for row in accounts["rows"]], (
+        assert blocks == [row["id"] for row in rows], (
             f"线上块应逐账户出现：{blocks}"
         )
-        for row in accounts["rows"]:
-            cash = int(row["cash_cents"])
+        for row in rows:
+            cash = expected_cash[str(row["id"])]
             expected = f"{cash // 100:,}.{cash % 100:02d}"
             block = _block(html, str(row["id"]))
             assert expected in block, (
                 f"账户 {row['id']} 的现金应为 {expected}：{block[:400]}"
             )
-        if not any(r["account_id"] == "right" for r in read_holdings_rows()):
-            assert "空仓" in _block(html, "right"), "right 当前空仓，块内应写「空仓」"
+        assert "600519" in _block(html, "leftlong"), "leftlong 的持仓应出现在自己块内"
+        assert "300750" in _block(html, "rightlong"), "rightlong 的持仓应出现在自己块内"
+        assert "空仓" in _block(html, "right"), "right 无持仓，块内应写「空仓」"
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-
-
-def read_holdings_rows() -> list[dict[str, Any]]:
-    """读真实持仓行（给线上用例判断谁空仓）。
-
-    功能：包一层 sources.read_holdings_detail，便于用例内直接取 rows。
-    参数：无。
-    返回：持仓行列表（读失败时为空列表）。
-    异常：无（读取器内部消化）。
-    副作用：只读打开库一次。
-    """
-    from stockgroup.ui.sources import read_holdings_detail
-
-    block = read_holdings_detail()
-    return block.get("rows") or [] if block.get("ok") else []

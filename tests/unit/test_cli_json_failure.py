@@ -38,7 +38,7 @@ import pytest
 from stockgroup import config
 from stockgroup.cli import commands as cli_commands
 from stockgroup.cli import main as cli_main
-from stockgroup.data import db
+from stockgroup.data import contracts, db
 
 # 仓库根：本文件在 tests/unit/ 下，向上两级
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
@@ -368,18 +368,23 @@ def test_data_missing_check_json_and_text(
 ) -> None:
     """`check` 缺派生层目录：`--json` 退 3 出 data_missing，文本模式退 3 打 stderr。
 
-    功能：`cmd_check` 在 `run_check` 之前校验 `config.DATA_HUB_DIR`；用 monkeypatch
+    功能：`cmd_check` 在 `run_check` 之前校验生效的派生层根目录；用 monkeypatch
         把它指向不存在的临时目录，进程内调 `cli_main` 验两条出口。
+        **两个常量必须一起改**：`config.hub_root()` 在 hub=program 下取
+        `DATA_HUB_BUILT_DIR`、在 hub=legacy 下取 `DATA_HUB_DIR`，只改后者会让
+        hub=program 时仍去读真实 `data/hub`（那里只有 20261222/20261223 两天份），
+        用例结果就随「本机建过哪几天」飘。
     参数：
         case_dir: 用例临时目录。
-        monkeypatch: pytest 夹具（改 `config.DATA_HUB_DIR`）。
+        monkeypatch: pytest 夹具（改两个派生层根目录常量）。
         capsys: 输出捕获。
     返回：无（断言）。
     异常：断言失败即 AssertionError。
-    副作用：无（不写盘）。
+    副作用：在 case_dir 下建一个空派生层目录。
     """
     no_hub = case_dir / "no_hub_dir"
     monkeypatch.setattr(config, "DATA_HUB_DIR", no_hub)
+    monkeypatch.setattr(config, "DATA_HUB_BUILT_DIR", no_hub)
     expected_message = f"数据缺失：派生层源目录不存在：{no_hub}"
 
     capsys.readouterr()
@@ -397,6 +402,33 @@ def test_data_missing_check_json_and_text(
     captured = capsys.readouterr()
     assert captured.out == "", f"文本模式 stdout 必须 0 字节，实际 {captured.out!r}"
     assert captured.err.rstrip("\n") == expected_message, f"文本模式 stderr 不符：{captured.err!r}"
+
+    # 第二段：目录在、当日份没造齐——属「数据在但不对」，退 2 而不是退 3
+    partial_hub = case_dir / "partial_hub"
+    compact = AS_OF.replace("-", "")
+    pool_dir = partial_hub / "标的池"
+    pool_dir.mkdir(parents=True)
+    (pool_dir / f"universe_{compact}.csv").write_text(
+        ",".join(contracts.UNIVERSE_DAILY_COLUMNS) + "\n", encoding="utf-8", newline="\n"
+    )
+    monkeypatch.setattr(config, "DATA_HUB_DIR", partial_hub)
+    monkeypatch.setattr(config, "DATA_HUB_BUILT_DIR", partial_hub)
+
+    capsys.readouterr()
+    assert cli_main(["check", AS_OF, "--json"]) == 2
+    captured = capsys.readouterr()
+    partial_payload = _single_line_json(captured.out)
+    assert partial_payload["ok"] is False
+    assert partial_payload["code"] == "gate_failure"
+    assert partial_payload["exit_code"] == 2
+    assert int(partial_payload["fail"]) >= 1, f"缺当日份必须记 FAIL：{partial_payload!r}"
+    details_text = " ".join(
+        str(item.get("message", "")) for item in partial_payload["details"]
+    )
+    # 只在沙箱里造了标的池当日份，故意缺的收盘快照当日份必须被点名
+    assert f"snapshot_{compact}.csv" in details_text, (
+        f"应点名缺 snapshot_{compact}.csv：{details_text!r}"
+    )
 
 
 # ----------------------------------------------------------- GateFailure（退 2）

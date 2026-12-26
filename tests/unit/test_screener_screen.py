@@ -6,14 +6,17 @@
         ① 纯函数层——`grade()` 的四种档位与 `m1_known` 闸门、`StockJudgement`
            的派生属性、`detail_columns()` 的列序、`self_check()` 的四类不成立项、
            `to_payload()` 的键集。**不依赖任何外部数据**，任何机器都能跑。
-        ② 黄金值层——用 `HubDataPort` 真取数跑两天全池，逐档比对 §8.1 的黄金值。
-           依赖仓库外的 `data_hub` 与不进 git 的行情库，**两者缺一时 `skipif` 跳过
-           而不是改断言值**（契约 §8.1 三条禁令之一）。
+        ② 沙箱回归层——用 `tests/unit/_hub_sandbox.py` 造一份最小派生层与行情库，
+           在两天上逐票比对期望档位、再由图推聚合计数。**不再读仓库的 `data/hub`
+           或只读镜像**：那里只有 `build-hub` 真跑过的几天，`screen 2026-12-03`
+           这类历史日永远没有当日份；`hub` 开关切到 program 后，旧黄金值会随
+           「本机建过哪几天」红绿漂移，而契约 §8.1 的全池黄金值本来就要求该日
+           派生层已真实产出，不是任何机器都能复现的。
 
 参数：无（pytest 收集）。
 返回：无。
 异常：断言失败即 AssertionError。
-副作用：黄金值层只读派生层与行情库；不写任何文件、不动 `data/outputs/`。
+副作用：沙箱层在 `data/tmp/hub_sandbox/` 下自建自删；不写 `data/outputs/`。
 
 最容易被简化实现搞错的两点，本文件各有专门用例：
     ① A 档看 `(P1 or P2)` 而**不是** `pAny`——用 `pAny` 会把 `P1/P2/P3 = F/F/T`
@@ -26,12 +29,12 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
 
 from stockgroup import config
-from stockgroup.data.port_impl import HubDataPort
 from stockgroup.screener.tier import (
     detail_columns,
     grade,
@@ -48,18 +51,10 @@ from stockgroup.screener.types import (
     StockJudgement,
     TierCount,
 )
+from tests.unit import _hub_sandbox
 
 # 仓库根：子进程跑 CLI 时的 cwd，也是 `python -m stockgroup` 能 import 到的前提
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
-
-# 黄金值断言的 skipif 条件（契约 §8.1 逐字：两个外部输入都在才断言）
-# 派生层要能取到当日标的池才算齐备，只看目录存在会把「有目录没当日份」当成就绪
-GOLDEN_POOL_DIR: Path = config.DATA_HUB_DIR / "标的池"
-GOLDEN_READY: bool = GOLDEN_POOL_DIR.is_dir() and config.DB_PATH.is_file()
-
-# 黄金值 skipif 的理由文案（与契约 §8.1 的 reason 一致）
-GOLDEN_SKIP_REASON: str = "data_hub 或行情库缺失，黄金值不可复现"
-
 
 def _judgement(**overrides: object) -> StockJudgement:
     """造一只十判据全过的票，供单测按需覆盖个别字段。
@@ -392,7 +387,6 @@ def test_screen_missing_db_exits_3() -> None:
     assert result.returncode == 3, f"stdout={result.stdout!r} stderr={result.stderr!r}"
 
 
-@pytest.mark.skipif(not GOLDEN_READY, reason=GOLDEN_SKIP_REASON)
 def test_screen_unknown_day_exits_3() -> None:
     """当日派生层无池文件属于「数据没到」，退 3，不许把 0 只票当筛选成功退 0。"""
     result = _run_cli(["screen", "2026-12-20"])
@@ -401,109 +395,148 @@ def test_screen_unknown_day_exits_3() -> None:
     assert "[screen] main" not in result.stdout
 
 
-# ---------------------------------------------------------------- 黄金值（契约 §8.1）
+# ------------------------------------------------------- 沙箱回归（逐票期望表）
 
 
-@pytest.mark.skipif(not GOLDEN_READY, reason=GOLDEN_SKIP_REASON)
-def test_screen_golden_20261203_matches_contract() -> None:
-    """12-03 主口径 14/33/11/4366、对照 8/31/9/4376、pool 4,424（契约 §8.1）。"""
-    port = HubDataPort(config.DB_PATH)
-    try:
-        result = screen(__import__("datetime").date(2026, 12, 3), port)
-    finally:
-        port.close()
-    assert result.pool == 4424
+def _run_sandbox_screen(day: str) -> tuple[ScreenResult, dict[str, int]]:
+    """在沙箱里跑一天筛选，返回结果与该天的聚合期望。
+
+    功能：
+        每次新建独立沙箱（uuid 目录），跑完即删。`port` 只读沙箱自身，
+        不受 `switches.json` 的 `hub` 开关与本机 `data/hub` 影响。
+
+    参数：
+        day: 截止日 `'YYYY-MM-DD'`，只允许沙箱造过的 `DAY_A` / `DAY_B`。
+
+    返回：
+        `(筛选结果, 聚合期望)`。
+
+    异常：
+        `GateFailure`: 可交易池与逐票明细只数不一致（正常不会发生）。
+
+    副作用：`data/tmp/hub_sandbox/<uuid12>/` 下建夹具，退出即删。
+    """
+    with _hub_sandbox.build_sandbox() as box:
+        port = box.port()
+        try:
+            result = screen(date.fromisoformat(day), port)
+        finally:
+            port.close()
+    return result, _hub_sandbox.expected_summary(day)
+
+
+def _assert_rows_match_expectation(day: str, result: ScreenResult) -> None:
+    """逐票比对档位、M1 取源模式与涨跌停标记。"""
+    expected = _hub_sandbox.EXPECTED[day]
+    by_code = {row.code: row for row in result.rows}
+    assert set(by_code) == set(expected), "沙箱可交易池的票集必须与期望表一致"
+    for code, want in expected.items():
+        got = by_code[code]
+        assert (got.tier_main, got.tier_east) == (want.tier_main, want.tier_east), (
+            f"{code} 档位 {got.tier_main}/{got.tier_east}，"
+            f"期望 {want.tier_main}/{want.tier_east}"
+        )
+        assert got.m1_mode == want.mode, f"{code} m1_mode={got.m1_mode}，期望 {want.mode}"
+        assert got.is_limit_up is (want.limit == "up"), f"{code} 涨停标记不符"
+        assert got.is_limit_down is (want.limit == "down"), f"{code} 跌停标记不符"
+
+
+def _assert_summary_matches(day: str, result: ScreenResult, summary: dict[str, int]) -> None:
+    """比对聚合计数：两套四档、m1_mode 三支与两条成因、涨跌停数。"""
+    assert result.pool == summary["pool"]
     assert (result.main.tier_a, result.main.tier_b, result.main.tier_c, result.main.tier_d) == (
-        14,
-        33,
-        11,
-        4366,
+        summary["main_a"],
+        summary["main_b"],
+        summary["main_c"],
+        summary["main_d"],
     )
     assert (result.east.tier_a, result.east.tier_b, result.east.tier_c, result.east.tier_d) == (
-        8,
-        31,
-        9,
-        4376,
+        summary["east_a"],
+        summary["east_b"],
+        summary["east_c"],
+        summary["east_d"],
     )
+    assert (result.m1_mode_full, result.m1_mode_lite, result.m1_mode_none) == (
+        summary["mode_full"],
+        summary["mode_lite"],
+        summary["mode_none"],
+    )
+    assert result.m1_mode_none_suspended == summary["none_suspended"]
+    assert result.m1_mode_none_no_source == summary["none_no_source"]
+    assert sum(1 for row in result.rows if row.is_limit_up) == summary["limit_up"]
+    assert sum(1 for row in result.rows if row.is_limit_down) == summary["limit_down"]
+
+
+def test_screen_sandbox_day_a_matches_expectation() -> None:
+    """12-03：逐票档位、m1_mode 三支与涨停各 1 均对沙箱期望表成立。"""
+    result, summary = _run_sandbox_screen(_hub_sandbox.DAY_A)
+    _assert_rows_match_expectation(_hub_sandbox.DAY_A, result)
+    _assert_summary_matches(_hub_sandbox.DAY_A, result, summary)
     ok, problems = self_check(result)
     assert ok is True, problems
 
 
-@pytest.mark.skipif(not GOLDEN_READY, reason=GOLDEN_SKIP_REASON)
-def test_screen_golden_20261204_matches_contract() -> None:
-    """12-04 主口径 8/39/40/4336、对照 1/2/3/4417、pool 4,423（契约 §8.1）。"""
-    port = HubDataPort(config.DB_PATH)
-    try:
-        result = screen(__import__("datetime").date(2026, 12, 4), port)
-    finally:
-        port.close()
-    assert result.pool == 4423
-    assert (result.main.tier_a, result.main.tier_b, result.main.tier_c, result.main.tier_d) == (
-        8,
-        39,
-        40,
-        4336,
-    )
-    assert (result.east.tier_a, result.east.tier_b, result.east.tier_c, result.east.tier_d) == (
-        1,
-        2,
-        3,
-        4417,
-    )
-    # m1_mode 三段与 none 的两（三）成因也必须对得上
-    assert (result.m1_mode_full, result.m1_mode_lite, result.m1_mode_none) == (4169, 25, 229)
-    assert result.m1_mode_none_suspended == 1
-    assert result.m1_mode_none_no_source == 228
+def test_screen_sandbox_day_b_matches_expectation() -> None:
+    """12-04：同一套池与日 K 只换资金流，档位必须按「当日份」变化。
+
+    判别锚点：`000001` 去掉 Wind 后由 full 降 lite（仍 A），`000002` 当日无
+    资金流行则由 B 落 D（none/no_source）。若实现改读「最近一份」而不是当日份，
+    这两条会同时红。
+    """
+    result, summary = _run_sandbox_screen(_hub_sandbox.DAY_B)
+    _assert_rows_match_expectation(_hub_sandbox.DAY_B, result)
+    _assert_summary_matches(_hub_sandbox.DAY_B, result, summary)
     ok, problems = self_check(result)
     assert ok is True, problems
+    by_code = {row.code: row for row in result.rows}
+    assert by_code["000001"].m1_mode == M1_LITE
+    assert by_code["000002"].tier_main == "D"
+    assert by_code["000002"].m1_mode == M1_NONE
 
 
-@pytest.mark.skipif(not GOLDEN_READY, reason=GOLDEN_SKIP_REASON)
 def test_screen_pool_is_tradable_filtered_not_len_pool() -> None:
-    """S-13：`pool` 是 `tradable==1` 过滤后的数，`len(pool())` 更大且两者必须不等。"""
-    port = HubDataPort(config.DB_PATH)
-    try:
-        pool_raw = len(port.pool("2026-12-04"))
-        result = screen(__import__("datetime").date(2026, 12, 4), port)
-    finally:
-        port.close()
-    assert pool_raw == 4606
-    assert result.pool == 4423
+    """S-13：`pool` 是 `tradable==1` 过滤后的数，`len(pool())` 更大且两者必须不等。
+
+    沙箱池造 12 只，其中 1 只 ST、1 只退市整理，可交易池应为 10 只。
+    """
+    with _hub_sandbox.build_sandbox() as box:
+        port = box.port()
+        try:
+            pool_raw = len(port.pool(_hub_sandbox.DAY_B))
+            result = screen(date.fromisoformat(_hub_sandbox.DAY_B), port)
+        finally:
+            port.close()
+    assert pool_raw == 12
+    assert result.pool == 10
     assert pool_raw != result.pool
 
 
-@pytest.mark.skipif(not GOLDEN_READY, reason=GOLDEN_SKIP_REASON)
 def test_screen_unknown_m1_never_in_active_tiers() -> None:
     """S-5b/S-6：两天全池里 `m1 is None` 与 `m1_mode == none` 的票全部落 D。"""
-    port = HubDataPort(config.DB_PATH)
-    try:
-        for day in (3, 4):
-            result = screen(__import__("datetime").date(2026, 12, day), port)
-            for judgement in result.rows:
-                if judgement.m1 is None:
-                    assert judgement.tier_main == "D", f"{judgement.code} 落 {judgement.tier_main}"
-                if judgement.m1_east is None:
-                    assert judgement.tier_east == "D", f"{judgement.code} 落 {judgement.tier_east}"
-                if judgement.m1_mode == M1_NONE:
-                    assert judgement.tier_main == "D", f"{judgement.code} 落 {judgement.tier_main}"
-    finally:
-        port.close()
+    for day in (_hub_sandbox.DAY_A, _hub_sandbox.DAY_B):
+        result, _ = _run_sandbox_screen(day)
+        # 先证明不是空跑：派生层真取到 10 只可交易票，否则下面的断言会假绿
+        assert result.pool == 10, f"{day} 可交易池 {result.pool} 只，沙箱夹具没造齐"
+        for judgement in result.rows:
+            if judgement.m1 is None:
+                assert judgement.tier_main == "D", f"{judgement.code} 落 {judgement.tier_main}"
+            if judgement.m1_east is None:
+                assert judgement.tier_east == "D", f"{judgement.code} 落 {judgement.tier_east}"
+            if judgement.m1_mode == M1_NONE:
+                assert judgement.tier_main == "D", f"{judgement.code} 落 {judgement.tier_main}"
 
 
-@pytest.mark.skipif(not GOLDEN_READY, reason=GOLDEN_SKIP_REASON)
-def test_screen_limit_up_count_matches_snapshot_source() -> None:
-    """S-12：涨跌停四价同源——12-03 涨停 81 / 跌停 16，12-04 涨停 33 / 跌停 62。
+def test_screen_limit_counts_match_snapshot_four_prices() -> None:
+    """S-12：涨跌停只用 `snapshot()` 的四价判，且涨跌停幅度按板块取。
 
-    这组数是「必须用 `snapshot()` 四价」的判别锚点：改用 `bars` 后 12-03 涨停
-    会变成 82（契约 §六 实测表），本用例就会红。
+    沙箱两只：`600001`（沪主板，昨收 10.00 → 涨停价 11.00，last == high == 11.00）
+    与 `300002`（创业板，昨收 10.00 → 跌停价 8.00，last == low == 8.00）。
+    两天都必须各自只命中这两只：若实现改用 `bars` 的收盘价或把所有板块都按
+    10% 算，`300002` 会掉出跌停（8.00 距 10.00 是 −20%）。
     """
-    port = HubDataPort(config.DB_PATH)
-    try:
-        expectations: dict[int, tuple[int, int]] = {3: (81, 16), 4: (33, 62)}
-        for day, (up, down) in expectations.items():
-            result = screen(__import__("datetime").date(2026, 12, day), port)
-            got_up = sum(1 for r in result.rows if r.is_limit_up)
-            got_down = sum(1 for r in result.rows if r.is_limit_down)
-            assert (got_up, got_down) == (up, down), f"12-{day:02d} 涨跌停 {got_up}/{got_down}"
-    finally:
-        port.close()
+    for day in (_hub_sandbox.DAY_A, _hub_sandbox.DAY_B):
+        result, _ = _run_sandbox_screen(day)
+        up_codes = sorted(row.code for row in result.rows if row.is_limit_up)
+        down_codes = sorted(row.code for row in result.rows if row.is_limit_down)
+        assert up_codes == ["600001"], f"{day} 涨停只数 {up_codes}"
+        assert down_codes == ["300002"], f"{day} 跌停只数 {down_codes}"

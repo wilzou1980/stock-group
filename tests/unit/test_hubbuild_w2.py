@@ -539,8 +539,19 @@ def _patch_moneyflow_deps(
     em_ok: bool,
     rank: dict[str, dict[str, str]] | None = None,
     hub: Path | None = None,
+    flows: dict[str, list[tuple[str, Decimal]]] | None = None,
+    failures: list[tuple[str, str]] | None = None,
 ) -> list[str]:
-    """替身掉全部网络取数；返回调用过的函数名列表（用于反证实时不读缓存）。"""
+    """替身掉全部网络取数；返回调用过的函数名列表（用于反证实时不读缓存）。
+
+    参数：
+        monkeypatch: pytest 的 monkeypatch。
+        em_ok: 东财整源探测结果。
+        rank: 腾讯排行榜替身结果。
+        hub: 给了就把回放候选目录钉到该沙箱 hub。
+        flows: 东财全量取数成功序列（默认空）。
+        failures: 东财逐只失败明细（默认空，用于造部分失败）。
+    """
     calls: list[str] = []
     if hub is not None:
         monkeypatch.setattr(
@@ -560,7 +571,10 @@ def _patch_moneyflow_deps(
     monkeypatch.setattr(
         moneyflow_a,
         "fetch_many",
-        lambda codes, fetcher: (calls.append("fetch_many"), ({}, []))[1],
+        lambda codes, fetcher: (
+            calls.append("fetch_many"),
+            (flows or {}, failures or []),
+        )[1],
     )
     monkeypatch.setattr(
         moneyflow_a, "fetch_wind_flow", lambda codes: (calls.append("wind"), ({}, []))[1]
@@ -790,6 +804,129 @@ def test_moneyflow_replay_skips_all_blank_cache(
     assert checks["fallback_source_date"] == "20261218"
     assert checks["fallback_file"].endswith("moneyflow_20261218.csv")
     assert {row["code"]: row["main_net_20d"] for row in rows}["000001"] == "OLDER_OK"
+
+
+def _write_wide_moneyflow_fixture(case_dir: Path) -> tuple[Path, Path]:
+    """写 4 只票的 universe/quotes_latest，返回 (src, hub)。
+
+    功能：专门给「部分失败率」用例用——2 只票时失败 1 只即 50%，永远超阈值，
+        造不出「未超阈值」的一侧，故要 4 只票（失败 1 只 = 25%）。
+
+    参数：
+        case_dir: 用例自己的沙箱目录。
+
+    返回：`(src, hub)`。
+
+    异常：无。
+
+    副作用：在 case_dir 下写两个 CSV。
+    """
+    src = case_dir / "collect"
+    hub = case_dir / "hub"
+    members = (
+        ("000001", "平安银行"),
+        ("000002", "万科A"),
+        ("600519", "贵州茅台"),
+        ("600036", "招商银行"),
+    )
+    _write_csv(
+        src / "universe.csv",
+        contracts.UNIVERSE_COLUMNS,
+        [(code, name, "SZ", "主板", "0") for code, name in members],
+    )
+    _write_csv(
+        src / "quotes_latest.csv",
+        contracts.QUOTES_LATEST_COLUMNS,
+        [(code, name, "11", "11", "11", "11", "11", "100", "0") for code, name in members],
+    )
+    return src, hub
+
+
+def test_moneyflow_partial_failure_below_limit_keeps_live_and_records_gap(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """部分失败未超阈值 → 保留实时值、fallback_used=False，但 gaps 必须登记失败只数/失败率/未启用回放。"""
+    src, hub = _write_wide_moneyflow_fixture(case_dir)
+    flows = {
+        code: [("2026-12-22", Decimal(100))]
+        for code in ("000001", "000002", "600519")
+    }
+    _patch_moneyflow_deps(
+        monkeypatch,
+        em_ok=True,
+        hub=hub,
+        flows=flows,
+        failures=[("600036", "timeout")],
+    )
+    rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["fallback_used"] is False
+    assert checks["em_failed"] == 1
+    assert checks["em_fail_ratio"] == "0.250"
+    by_code = {row["code"]: row for row in rows}
+    # 成功的那几只走真实 window_columns（一天 100 元 → 0.01 万元），失败的那只六列留空
+    assert by_code["000001"]["main_net_20d"] == "0.01"
+    assert all(by_code["600036"][col] == "" for col in moneyflow_a.REPLAY_SIX_COLUMNS)
+    partial = [gap for gap in gaps if "部分失败" in gap["error"]]
+    assert len(partial) == 1, gaps
+    text = partial[0]["error"]
+    assert "1/4" in text and "25.0%" in text and "未启用回放" in text
+    assert partial[0]["field"] == "/".join(moneyflow_a.REPLAY_SIX_COLUMNS)
+
+
+def test_moneyflow_partial_failure_over_limit_degrades_to_replay(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """部分失败率超阈值 + 有缓存 → 整日改走回放（fallback_used=True）、缺口写明判源降级。"""
+    src, hub = _write_moneyflow_fixture(case_dir)
+    _write_replay_csv(
+        hub,
+        "20261219",
+        [
+            {"code": "000001", "main_net_20d": "-7245.69", "days_60d": "34"},
+            {"code": "600519", "main_net_20d": ""},
+        ],
+    )
+    _patch_moneyflow_deps(
+        monkeypatch,
+        em_ok=True,
+        hub=hub,
+        flows={"000001": [("2026-12-22", Decimal(100))]},
+        failures=[("600519", "timeout")],
+    )
+    rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["fallback_used"] is True
+    assert checks["fallback_source_date"] == "20261219"
+    assert checks["em_failed"] == 1
+    assert checks["em_fail_ratio"] == "0.500"
+    by_code = {row["code"]: row for row in rows}
+    assert by_code["000001"]["main_net_20d"] == "-7245.69"
+    degraded = [gap for gap in gaps if "判源降级" in gap["error"]]
+    assert len(degraded) == 1, gaps
+    assert "1/2" in degraded[0]["error"] and "50.0%" in degraded[0]["error"]
+    assert "改回放 2026-12-19" in degraded[0]["error"]
+
+
+def test_moneyflow_partial_failure_over_limit_without_cache_keeps_live_and_says_no_replay(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """部分失败率超阈值但无缓存 → 保留实时值、fallback_used=False，缺口必须写明「未启用回放」。"""
+    src, hub = _write_moneyflow_fixture(case_dir)
+    _patch_moneyflow_deps(
+        monkeypatch,
+        em_ok=True,
+        hub=hub,
+        flows={"000001": [("2026-12-22", Decimal(100))]},
+        failures=[("600519", "timeout")],
+    )
+    rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["fallback_used"] is False
+    assert checks["fallback_source_date"] == ""
+    by_code = {row["code"]: row for row in rows}
+    assert by_code["000001"]["main_net_20d"] == "0.01"
+    assert all(by_code["600519"][col] == "" for col in moneyflow_a.REPLAY_SIX_COLUMNS)
+    texts = [gap["error"] for gap in gaps]
+    assert any("判源降级" in text for text in texts), texts
+    assert any("缓存目录也没有可用回放文件" in text and "未启用回放" in text for text in texts), texts
 
 
 # ---------------------------------------------------------------------------

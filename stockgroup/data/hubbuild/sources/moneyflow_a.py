@@ -26,6 +26,10 @@
     来源日期；
     缓存目录里也没有可用文件时六列才留空。同花顺日线仍被挡（403）时 pct 留空。
     整源先探 20 只，全失败即跳过剩余代码，避免 4,600 次无效请求。
+    部分失败不再静默：源可用但逐只失败率高于 `EM_PARTIAL_FAIL_LIMIT`（0.34，
+    依据见该常量注释）时同样判源降级、整日改走缓存回放；失败率未超限时保留
+    实时值，但**必须**在 gaps 登记一条（失败只数、失败率、受影响六列、
+    未启用回放），供对账看出六列为何不是全池。
 
 参数：无（模块只定义函数）。
 返回：无。
@@ -127,6 +131,14 @@ FETCH_WORKERS: int = 8
 
 # 整源探测的样本数：全失败即判定该源不可达，跳过剩余代码
 PROBE_SAMPLE: int = 20
+
+# 东财逐只取数「部分失败率」的上限：超过即判源降级、整日改走缓存回放
+# 依据 2026-12-23 实测：legacy 回放最好的一天填到 3042/4606（66.0%），即已知
+# 最好成绩的缺失率约 34%；实时路失败率一旦高于这个数，说明已比最好的回放还差。
+# 同时探样 20/20 已证明源可达，全池这种规模的失败只能是限流/反爬，不是个别票
+# 无数据——此时保留那点实时值只会让 20/60 日六列大面积留空，故按整源降级处理。
+# 阈值用 Decimal 而非 float：本模块金额与比率一律不走浮点比较。
+EM_PARTIAL_FAIL_LIMIT: Decimal = Decimal("0.34")
 
 # 万元换算（东财/同花顺给元，Wind 也给元）
 WAN: Decimal = Decimal(10000)
@@ -819,9 +831,9 @@ def _collect_replay(
     hub_root: Path | None,
     day: date,
     gaps: list[dict[str, str]],
-    em_probed: int,
+    cause: str,
 ) -> tuple[dict[str, dict[str, str]] | None, str, Path | None]:
-    """东财不可达时改走缓存回放，并登记缺口说明来源日期。
+    """东财不可达或整源降级时改走缓存回放，并登记缺口说明来源日期。
 
     功能：找「文件名日期不晚于目标日」的第一份可用缓存；找到则返回缓存行
         映射、来源日期与路径，并写一条缺口（含六列列名、原因、来源日期、
@@ -832,7 +844,7 @@ def _collect_replay(
         hub_root: 派生层输出根（可能为 None）。
         day: 目标交易日。
         gaps: 缺口记录（原地追加）。
-        em_probed: 东财探样只数（写进缺口文本）。
+        cause: 改走回放的原因（整源不可达 / 部分失败率超限判降级），原样写进缺口。
 
     返回：
         `(replay_rows, date_stamp, path)`；未回放时后两项为空。
@@ -849,8 +861,8 @@ def _collect_replay(
                 "code": f"ALL({len(codes)})",
                 "field": field,
                 "error": (
-                    f"东财 fflow 整源不可达（探样 {em_probed} 只全失败：远端直接断连），"
-                    "20/60 日六列留空；缓存目录也没有可用回放文件；不拿其他源顶"
+                    f"{cause}，20/60 日六列留空；缓存目录也没有可用回放文件，"
+                    "未启用回放；不拿其他源顶"
                 ),
             }
         )
@@ -867,7 +879,7 @@ def _collect_replay(
             "code": f"ALL({len(codes)})",
             "field": field,
             "error": (
-                f"东财 fflow 整源不可达（探样 {em_probed} 只全失败：远端直接断连），"
+                f"{cause}，"
                 f"改回放 {dated} 的 moneyflow 缓存（{path}，六列至少一列非空 {filled} 只），"
                 f"非实时值、来源日期 {dated}"
             ),
@@ -991,7 +1003,9 @@ def _build_checks(
 
     功能：在既有统计键上增加回放标记三项：`fallback_used`（是否走了缓存
         回放）、`fallback_source_date`（回放缓存日期 YYYYMMDD，未回放为空串）、
-        `fallback_file`（回放缓存路径，未回放为空串），并补 60 日列非空统计。
+        `fallback_file`（回放缓存路径，未回放为空串），并补 60 日列非空统计；
+        另加 `em_fail_ratio`（东财逐只失败率，三位小数字符串，对账直接可读，
+        不必拿 em_failed/rows 自己除）。
 
     参数：
         rows: 已构建的行。
@@ -1008,6 +1022,7 @@ def _build_checks(
     副作用：无。
     """
     replay_used = sources.replay is not None
+    em_total = len(rows)
     return {
         "rows": len(rows),
         "tx_rank_got": len(sources.rank),
@@ -1015,6 +1030,7 @@ def _build_checks(
         "em_probed": sources.em_probed,
         "em_fetched": len(sources.flows),
         "em_failed": len(sources.em_failures),
+        "em_fail_ratio": f"{_fail_ratio(len(sources.em_failures), em_total):.3f}",
         "ths_available": sources.ths_ok,
         "ths_amount_got": len(sources.amounts),
         "fallback_used": replay_used,
@@ -1039,6 +1055,53 @@ def _build_checks(
     }
 
 
+def _fail_ratio(failed: int, total: int) -> Decimal:
+    """算逐只失败率（Decimal，`total` 为 0 时返回 0，不抛除零）。
+
+    参数：
+        failed: 失败只数。
+        total: 全池只数。
+
+    返回：失败率，0~1 之间。
+
+    异常：无。
+
+    副作用：无。
+    """
+    if total <= 0:
+        return Decimal(0)
+    return Decimal(failed) / Decimal(total)
+
+
+def _partial_fail_gap(total: int, failed: int, rate: Decimal) -> dict[str, str]:
+    """组一条「部分失败但未达回放阈值」的缺口记录。
+
+    功能：把失败只数、失败率、受影响的六列与「未启用回放」写全，供当日
+        `gaps_<d>.json` 原样落盘——现规则只在整列全空时登记，部分失败曾因此
+        完全静默（2026-12-23 有 4332 只六列留空却无一条缺口）。
+
+    参数：
+        total: 全池只数。
+        failed: 失败只数。
+        rate: 失败率（Decimal）。
+
+    返回：`{code, field, error}` 形式的缺口记录。
+
+    异常：无。
+
+    副作用：无。
+    """
+    return {
+        "code": f"ALL({total})",
+        "field": "/".join(REPLAY_SIX_COLUMNS),
+        "error": (
+            f"东财 fflow 部分失败 {failed}/{total} 只（失败率 {rate:.1%} ≤ 上限 "
+            f"{EM_PARTIAL_FAIL_LIMIT:.0%}）：这几只 20/60 日六列留空、未启用回放，"
+            f"其余 {total - failed} 只走实时"
+        ),
+    }
+
+
 def _collect_sources(
     codes: list[str],
     gaps: list[dict[str, str]],
@@ -1048,8 +1111,13 @@ def _collect_sources(
 ) -> _FlowSources:
     """取腾讯排行以外的各路窗口源并组装成 `_FlowSources`。
 
-    功能：实时分支（东财可用）取同花顺成交额算 pct 分母；东财不可达时改走
-        缓存回放（`_collect_replay`），并登记来源日期与文件。
+    功能：三条分支，判据只看东财探测结果与逐只失败率：
+        ① 整源不可达（探样全失败）→ 改走缓存回放，登记来源日期与文件；
+        ② 源可用但部分失败率高于 `EM_PARTIAL_FAIL_LIMIT` → 判源降级，同样整日
+           改走回放（保持「一天一路源」，不把实时的少数只与缓存混拼），
+           实时抓到的只数仍原样留在 `em_fetched` 里备查；
+        ③ 正常 → 取同花顺成交额算 pct 分母；有零星失败时**必须**登记一条缺口
+           （失败只数、失败率、受影响六列、未启用回放），不许静默留空。
 
     参数：
         codes: universe 代码序。
@@ -1066,17 +1134,32 @@ def _collect_sources(
     副作用：发起 HTTPS 请求；读缓存 CSV；修改 gaps。
     """
     flows, em_ok, em_probed, em_failures = _collect_em(codes)
+    total = len(codes)
+    failed = len(em_failures)
+    rate = _fail_ratio(failed, total)
+    degraded = em_ok and failed > 0 and rate > EM_PARTIAL_FAIL_LIMIT
     amounts: dict[str, dict[str, Decimal]] = {}
     ths_ok = False
     replay: dict[str, dict[str, str]] | None = None
     replay_date = ""
     replay_file: Path | None = None
-    if em_ok:
-        amounts, ths_ok = _collect_ths(flows, gaps)
-    else:
+    if not em_ok:
+        cause = f"东财 fflow 整源不可达（探样 {em_probed} 只全失败：远端直接断连）"
         replay, replay_date, replay_file = _collect_replay(
-            codes, hub_root, day, gaps, em_probed
+            codes, hub_root, day, gaps, cause
         )
+    elif degraded:
+        cause = (
+            f"东财 fflow 部分失败 {failed}/{total} 只（失败率 {rate:.1%} > 上限 "
+            f"{EM_PARTIAL_FAIL_LIMIT:.0%}），判源降级"
+        )
+        replay, replay_date, replay_file = _collect_replay(
+            codes, hub_root, day, gaps, cause
+        )
+    else:
+        amounts, ths_ok = _collect_ths(flows, gaps)
+        if failed:
+            gaps.append(_partial_fail_gap(total, failed, rate))
     return _FlowSources(
         rank=rank,
         flows=flows,
