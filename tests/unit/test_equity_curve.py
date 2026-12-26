@@ -170,7 +170,7 @@ def test_016迁移重建出八列主键唯一约束与外键(tmp_path: Path) -> 
         unique_cols = [
             row[2]
             for row in conn.execute(
-                "PRAGMA index_info(%s)" % unique_indexes[0]
+                f"PRAGMA index_info({unique_indexes[0]})"
             ).fetchall()
         ]
         assert unique_cols == ["account_id", "trade_date"]
