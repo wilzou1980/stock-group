@@ -61,6 +61,7 @@ def _run(scenario: str) -> dict[str, Any]:
     env["RUN_PANEL_JS"] = str(RUN_JS)
     proc = subprocess.run(
         [_node(), str(HARNESS), scenario],
+        check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -178,6 +179,7 @@ def test_run_panel_js_syntax_is_valid() -> None:
     """脚本本身必须能被 node --check 解析（提前兜住语法错）。"""
     proc = subprocess.run(
         [_node(), "--check", str(RUN_JS)],
+        check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",

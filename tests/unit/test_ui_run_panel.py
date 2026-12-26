@@ -279,7 +279,7 @@ def test_w184_js_does_not_build_stage_rows_and_completes_with_confirm() -> None:
     """W184：脚本 renderSteps 不建任何阶段行；完成态给确认按钮，确认才关弹窗。"""
     js = JS_PATH.read_text(encoding="utf-8")
     # renderSteps 只剩隐藏并清空容器，不再建 .step 行
-    m = re.search(r"function renderSteps\(view\) \{(.*?)\n  \}", js, re.S)
+    m = re.search(r"function renderSteps\(view\) \{(.*?)\n  \}", js, re.DOTALL)
     assert m is not None, "缺 renderSteps 函数"
     body = m.group(1)
     assert 'show(host, false)' in body, "renderSteps 须把阶段容器隐藏"

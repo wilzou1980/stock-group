@@ -42,7 +42,8 @@ from stockgroup import config
 from stockgroup.cli import main as cli_main
 from stockgroup.data import contracts, csvio
 from stockgroup.data.hubbuild import build as hubbuild_build_fn
-from stockgroup.data.hubbuild import derived, meta as hubmeta, writer
+from stockgroup.data.hubbuild import derived, writer
+from stockgroup.data.hubbuild import meta as hubmeta
 from stockgroup.data.hubbuild.sources import universe_a
 
 # 仓库根：本文件在 tests/unit/ 下，向上两级
@@ -314,7 +315,7 @@ def test_writer_idempotent_latest_bytes_and_bom(case_dir: Path) -> None:
 
     manifest_before = _md5(out / "bom_manifest.json")
     manifest = _read_json(out / "bom_manifest.json")
-    assert list(manifest)[0] == "_note"
+    assert next(iter(manifest)) == "_note"
     assert manifest["universe"] == "noBOM"
     assert manifest["price_index"] == "BOM"
     # 再写一次不得改动 manifest（已登记即不再落盘）

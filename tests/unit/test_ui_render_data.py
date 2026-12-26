@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from stockgroup.ui.render import (  # noqa: E402
+from stockgroup.ui.render import (
     _ban_block,
     _curve_block,
     _funnel_block,

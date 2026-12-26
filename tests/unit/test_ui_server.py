@@ -1246,7 +1246,11 @@ def test_as_of_and_run_date_are_separate_fields() -> None:
     异常：AssertionError（任一日期口径不符）。
     副作用：collect_snapshot() 只读库与磁盘，不写任何文件。
     """
-    from stockgroup.ui.sources import collect_snapshot, read_bar_latest_date, today_dashed
+    from stockgroup.ui.sources import (
+        collect_snapshot,
+        read_bar_latest_date,
+        today_dashed,
+    )
 
     snap = collect_snapshot()
     # ① 跑批日必须 == 服务器当日
