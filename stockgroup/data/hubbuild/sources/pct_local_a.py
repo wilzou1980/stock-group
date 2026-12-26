@@ -42,8 +42,16 @@ if TYPE_CHECKING:
 # 本模块产出的列契约（9 列）
 PCT_LOCAL_OUT_COLUMNS: tuple[str, ...] = contracts.PCT_LOCAL_COLUMNS
 
-# 本数据集来源说明（写进 meta.source）
-PCT_LOCAL_SOURCE: str = (
+# 本数据集来源说明（写进 meta.source）；按取数路径分两句，由 `PCT_LOCAL_SOURCE`
+# 按当前 `PCT_LOCAL_MODE` 取用（见文件末尾的模块级 `__getattr__`）
+# history：批量取全市场落本地库再算分位（默认路径）
+_SOURCE_HISTORY: str = (
+    "东财 RPT_VALUEANALYSIS_DET 按交易日批量取全市场 PE_TTM，落本地 PE 历史库后"
+    "按名次法算 5 年分位（pct=(rank-1)/n*100）"
+)
+
+# live：逐只取 5 年全序列（原实现路径）
+_SOURCE_LIVE: str = (
     "东财 RPT_VALUEANALYSIS_DET 逐只 PE_TTM 全序列，本地按名次法算 5 年分位"
     "（pct=(rank-1)/n*100）"
 )
@@ -73,6 +81,46 @@ MIN_POINTS: int = 1000
 # 查询），`live` 是改造前的逐只实现（保留作对拍与故障回退）。
 # **不做自动回退**：源侧异常不应悄悄把 2 个请求变成 4606 个请求。
 PCT_LOCAL_MODE: str = "history"
+
+
+def _source_text(mode: str) -> str:
+    """按取数路径返回 `meta.source` 文案。
+
+    参数：
+        mode: `"history"` 或 `"live"`。
+
+    返回：
+        对应路径的来源说明；`history` 说明批量落库，`live` 说明逐只全序列。
+
+    异常：
+        ValueError: `mode` 既非 history 也非 live。
+
+    副作用：无。
+    """
+    if mode == "history":
+        return _SOURCE_HISTORY
+    if mode == "live":
+        return _SOURCE_LIVE
+    raise ValueError(f"未知 PCT_LOCAL_MODE：{mode!r}，只能取 history 或 live")
+
+
+def __getattr__(name: str) -> str:
+    """模块级兜底属性：让 `PCT_LOCAL_SOURCE` 随 `PCT_LOCAL_MODE` 动态取值。
+
+    参数：
+        name: 被访问的模块属性名。
+
+    返回：
+        `PCT_LOCAL_SOURCE` 时返回当前模式对应的来源文案。
+
+    异常：
+        AttributeError: 非 `PCT_LOCAL_SOURCE` 的未知属性。
+
+    副作用：无。
+    """
+    if name == "PCT_LOCAL_SOURCE":
+        return _source_text(PCT_LOCAL_MODE)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # 并发数：BOT 用 6，本仓要在单日 25 分钟流水线里跑完 4606 只，实测 24 并发才够
 # （6 并发 929.9 s，纯时延、无失败可省）。2026-12-26 对同一批 600 只实测吞吐：

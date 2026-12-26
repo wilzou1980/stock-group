@@ -1399,3 +1399,23 @@ def test_pe_history_backfill_resumes_from_progress(
     second = pe_history.backfill(db_path=db_path, progress_path=progress, days=days)
     assert calls == [], "进度已覆盖全部交易日时不得再发请求"
     assert second["done"] == 0, second
+
+
+def test_pct_local_source_text_follows_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """W244：meta.source 必须与取数方式一致——history 说批量落库，live 说逐只全序列。"""
+    monkeypatch.setattr(pct_local_a, "PCT_LOCAL_MODE", "history")
+    history_text = pct_local_a.PCT_LOCAL_SOURCE
+    assert "按交易日批量取全市场" in history_text, history_text
+    assert "落本地 PE 历史库" in history_text, history_text
+    assert "逐只 PE_TTM 全序列" not in history_text, history_text
+
+    monkeypatch.setattr(pct_local_a, "PCT_LOCAL_MODE", "live")
+    live_text = pct_local_a.PCT_LOCAL_SOURCE
+    assert live_text == (
+        "东财 RPT_VALUEANALYSIS_DET 逐只 PE_TTM 全序列，本地按名次法算 5 年分位"
+        "（pct=(rank-1)/n*100）"
+    ), live_text
+    assert "批量" not in live_text, live_text
+
+    with pytest.raises(ValueError):
+        pct_local_a._source_text("bogus")
