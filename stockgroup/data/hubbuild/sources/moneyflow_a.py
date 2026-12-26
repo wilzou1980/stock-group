@@ -604,21 +604,33 @@ class _FlowSources:
 
 
 def _replay_dirs(hub_root: Path | None) -> list[Path]:
-    """回放缓存的候选目录：本仓输出根优先，次 BOT 只读镜像。
+    """回放缓存的候选目录：本仓输出根优先，生效根是只读镜像时才补二级候选。
+
+    功能：
+        `hub_root` 给了就排第一（本仓输出根）。是否需要再挂只读镜像，一律按
+        `hub` 开关的**唯一裁决点** `config.hub_root()` 判断（A-07 规定该裁决
+        只留在 `config.py`，别处不得再取一次开关值）：只有当前生效根就是
+        `config.DATA_HUB_DIR`（BOT 的 `data_hub`，即 `hub=legacy`）时，才把
+        `config.DATA_HUB_DIR/MONEYFLOW_SUBDIR` 追加为次候选。
+        `hub=program` 下生效根是自产 `data/hub`，一律只看本仓——`hub_root`
+        为 None 就直接返回空列表，调用方按「无回放缓存」降级、六列留空，
+        不静默改回抓网顺序。
 
     参数：
         hub_root: 派生层输出根（可能为 None）。
 
     返回：
-        去重后的目录列表（按优先级）。
+        去重后的目录列表（按优先级）；`hub=program` 且 `hub_root` 为 None 时为空。
 
     异常：无。
 
-    副作用：无。
+    副作用：读一次 `switches.json`（经 `config.hub_root()`）。
     """
     dirs: list[Path] = []
     if hub_root is not None:
         dirs.append(hub_root / MONEYFLOW_SUBDIR)
+    if config.hub_root() != config.DATA_HUB_DIR:
+        return dirs
     bot_dir = config.DATA_HUB_DIR / MONEYFLOW_SUBDIR
     if all(bot_dir.resolve() != d.resolve() for d in dirs):
         dirs.append(bot_dir)

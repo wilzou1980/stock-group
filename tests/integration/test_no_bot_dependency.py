@@ -65,7 +65,7 @@ BOT_LITERAL_OWNER = "stockgroup/config.py"
 #   legacy_screen.py screen=legacy 分支
 #   trader_run.py    trader=legacy 的旧产物路径模板
 #   hubbuild/build.py                只读守卫
-#   hubbuild/sources/moneyflow_a.py  回放缓存二级候选（回执里已列「待裁定」）
+#   hubbuild/sources/moneyflow_a.py  回放缓存：仅 hub=legacy 才追加只读镜像为次候选
 #   k1_source.py / k1.py / k1_ingest.py / parser.py / report_run.py  开关裁决与文案
 BOT_CONSTANT_ALLOWLIST: frozenset[str] = frozenset(
     {
@@ -123,8 +123,8 @@ class BotProbe:
         self.root_text = os.path.normcase(os.path.abspath(str(root)))
         # 命中记录（规范化后的绝对路径）
         self.touched: list[str] = []
-        # 「模块名.属性名」→ 原函数，供还原
-        self._originals: dict[str, Any] = []
+        # 被包装项的三元组（模块/类, 属性名, 原函数），供反向还原
+        self._originals: list[tuple[Any, str, Any]] = []
 
     def _hit(self, target: Any) -> None:
         """判定并记账一个目标路径。
@@ -355,6 +355,64 @@ def test_read_paths_do_not_touch_bot_in_program(sandbox: SimpleNamespace) -> Non
     assert src_default == sandbox.collect
     assert is_default is True
     assert [row.code for row in universe] == ["600519"]
+
+
+def test_moneyflow_replay_secondary_dir_only_under_legacy(
+    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hub=program 下资金流回放零命中；hub=legacy 才回落到只读镜像（反向对照）。
+
+    功能：
+        在假只读镜像里放一份 `moneyflow_20261201.csv`，并把 `config.DATA_HUB_DIR`
+        改到假只读区下——这样「二级候选」只可能来自只读区，一眼能看出有没有被读。
+        一、九键全 `program`：`_replay_dirs(None)` 为空（走「无回放缓存」降级）、
+        `_replay_dirs(built)` 只有本仓一份、`_replay_candidates` 零命中，且探针
+        证明只读区一次都没被 stat；
+        二、`hub=legacy`：同一路径下必须真的把只读区那份列出来，带探针时还必须命中
+        并抛 `PermissionError`——证明前一半的「零命中」不是探针失灵。
+
+    参数：
+        sandbox: 沙箱夹具。
+        monkeypatch: pytest 补丁器（改 `config.DATA_HUB_DIR`）。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：写沙箱内两份 CSV、改 `config.DATA_HUB_DIR`、临时替换文件系统函数。
+    """
+    from stockgroup.data.hubbuild.sources import moneyflow_a
+
+    # 假只读镜像里的资金流目录（`DATA_HUB_DIR` 稍后也指到这里）
+    replay_dir = sandbox.bot_group / "data_hub" / moneyflow_a.MONEYFLOW_SUBDIR
+    replay_dir.mkdir(parents=True, exist_ok=True)
+    replay_file = replay_dir / f"{moneyflow_a.MONEYFLOW_PREFIX}_20261201.csv"
+    replay_file.write_text(
+        "code,main_net_20d,main_net_60d,days_20d,days_60d,flow_last_date\n"
+        "600519,123.45,678.90,12,48,20261201\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    monkeypatch.setattr(config, "DATA_HUB_DIR", sandbox.bot_group / "data_hub")
+    # 本仓输出根的资金流目录（program 下唯一的候选）
+    built_replay = sandbox.built_hub / moneyflow_a.MONEYFLOW_SUBDIR
+    built_replay.mkdir(parents=True, exist_ok=True)
+
+    # 一、hub=program：零命中且不 stat 只读区
+    with BotProbe(sandbox.bot) as probe:
+        assert moneyflow_a._replay_dirs(None) == []
+        assert moneyflow_a._replay_dirs(sandbox.built_hub) == [built_replay]
+        assert moneyflow_a._replay_candidates(sandbox.built_hub, AS_OF) == []
+        assert moneyflow_a._replay_candidates(None, AS_OF) == []
+    assert probe.touched == [], f"hub=program 下仍扫描只读区：{probe.touched}"
+
+    # 二、hub=legacy 反向对照：真的回落到只读镜像，且探针能看见
+    _write_switches(sandbox, hub="legacy")
+    assert moneyflow_a._replay_dirs(None) == [replay_dir]
+    assert moneyflow_a._replay_candidates(None, AS_OF) == [replay_file]
+    with pytest.raises(PermissionError, match="只读区"), BotProbe(sandbox.bot) as legacy_probe:
+        moneyflow_a._replay_candidates(None, AS_OF)
+    assert legacy_probe.touched, "legacy 下探针没命中，反向对照失效"
 
 
 def test_legacy_control_reads_bot_so_probe_is_not_blind(sandbox: SimpleNamespace) -> None:
