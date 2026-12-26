@@ -3,7 +3,7 @@
   "modules": {
     "ingest": "program",
     "collect": "program",
-    "hub": "legacy",
+    "hub": "program",
     "gate": "program",
     "screen": "program",
     "trader": "program",
