@@ -14,8 +14,9 @@
     - 行序按 universe 原序；`as_of_date` 为目标日。
 
     依赖两处上游，均只读：
-    - 财务指标表（W3 产物）：`<hub>/财务/indicators/indicators_<YYYYMMDD>.csv`，
-      退 `<hub>/财务/indicators/indicators_latest.csv`，再退 `<src>/indicators/`；
+    - 财务指标表（W3 产物，只认当日份）：`<hub>/财务/indicators/indicators_<YYYYMMDD>.csv`，
+      退 `<src>/indicators/indicators_<YYYYMMDD>.csv`；不跨日读 latest 副本
+      （旧日 latest 会把上一交易日的 pe_ttm 串入本日，当日份缺失时走 F10 兜底）；
     - 收盘快照：本次已产出的 `<hub>/收盘快照/snapshot_<YYYYMMDD>.csv`；没有就
       现场调 `snapshot_a.load_snapshot`（同一口径，不另写一套取数）。
 
@@ -97,10 +98,10 @@ def _read_universe(src_root: Path) -> tuple[list[str], dict[str, str]]:
 
 
 def _indicators_path(hub_root: Path | None, src_root: Path, day: date) -> Path | None:
-    """按优先级找财务指标表当日份与 latest 副本。
+    """按优先级找财务指标表当日份（不读 latest 副本）。
 
-    功能：候选顺序为 `<hub>/财务/indicators/indicators_<d>.csv`、同目录 latest、
-        `<src>/indicators/indicators_<d>.csv`、同目录 latest；返回第一个存在的。
+    功能：候选顺序为 `<hub>/财务/indicators/indicators_<d>.csv`、
+        `<src>/indicators/indicators_<d>.csv`；返回第一个存在的。
 
     参数：
         hub_root: 派生层输出根（可能为 None）。
@@ -108,7 +109,7 @@ def _indicators_path(hub_root: Path | None, src_root: Path, day: date) -> Path |
         day: 目标交易日。
 
     返回：
-        存在的路径，或 None（四个候选都不存在）。
+        存在的路径，或 None（两个候选都不存在）。
 
     异常：无。
 
@@ -119,10 +120,8 @@ def _indicators_path(hub_root: Path | None, src_root: Path, day: date) -> Path |
     if hub_root is not None:
         base = hub_root / INDICATORS_SUBDIR / INDICATORS_DIR
         candidates.append(base / f"{INDICATORS_PREFIX}_{stamp}.csv")
-        candidates.append(base / f"{INDICATORS_PREFIX}_latest.csv")
     base = src_root / INDICATORS_DIR
     candidates.append(base / f"{INDICATORS_PREFIX}_{stamp}.csv")
-    candidates.append(base / f"{INDICATORS_PREFIX}_latest.csv")
     for path in candidates:
         if path.is_file():
             return path

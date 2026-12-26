@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import csv
 import shutil
+import sys
 import uuid
 from collections.abc import Iterator
 from datetime import date
@@ -570,7 +571,7 @@ def _patch_moneyflow_deps(
 def test_valuation_f10_fallback_when_indicators_missing(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """缺 indicators 四候选时走 fin_a 兜底，记 indicators_source='f10' 并带出兜底缺口。"""
+    """缺 indicators 当日份（hub 与 src 两处）时走 fin_a 兜底，记 indicators_source='f10' 并带出兜底缺口。"""
     hub = _write_valuation_fixture(case_dir, with_indicators=False)
     seen: list[list[str]] = []
 
@@ -590,7 +591,7 @@ def test_valuation_f10_fallback_when_indicators_missing(
 
     monkeypatch.setattr(valuation_a.fin_a, "fetch_valuation_metrics", _fake_metrics)
     rows, checks, gaps = valuation_a.load_valuation(case_dir / "collect", DAY, hub)
-    assert seen == [["000001", "600519"]], "四候选全缺时必须调用 fin_a 兜底"
+    assert seen == [["000001", "600519"]], "当日份全缺时必须调用 fin_a 兜底"
     assert checks["indicators_source"] == "f10"
     assert checks["pe_ttm_nonnull"] == 1
     assert checks["ps_ttm_nonnull"] == 2
@@ -789,3 +790,71 @@ def test_moneyflow_replay_skips_all_blank_cache(
     assert checks["fallback_source_date"] == "20261218"
     assert checks["fallback_file"].endswith("moneyflow_20261218.csv")
     assert {row["code"]: row["main_net_20d"] for row in rows}["000001"] == "OLDER_OK"
+
+
+# ---------------------------------------------------------------------------
+# W229 修复：valuation 只认当日份 indicators，不跨日读 latest；构建序 indicators 先于 valuation
+# ---------------------------------------------------------------------------
+
+
+def _write_indicators_table(
+    path: Path, rows: dict[str, dict[str, str]]
+) -> None:
+    """按 INDICATORS_COLUMNS 写一份财务指标表夹具（缺省列留空）。"""
+    ind_header = contracts.INDICATORS_COLUMNS
+    table: list[tuple[str, ...]] = []
+    for code, vals in rows.items():
+        row = dict.fromkeys(ind_header, "")
+        row.update({"code": code, "name": code, **vals})
+        table.append(tuple(row[c] for c in ind_header))
+    _write_csv(path, ind_header, table)
+
+
+def test_valuation_ignores_stale_latest_indicators(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T1：hub 只有旧日份与 latest、没有当日份时，不得采用它们，改走 F10 兜底。"""
+    hub = _write_valuation_fixture(case_dir, with_indicators=False)
+    stale = {
+        "000001": {"eps_ttm": "1.00", "rev_ttm": "50.00", "pe_ttm": "99.9900"},
+        "600519": {"eps_ttm": "1.00", "rev_ttm": "50.00", "pe_ttm": "88.8800"},
+    }
+    _write_indicators_table(
+        hub / "财务" / "indicators" / "indicators_20261221.csv", stale
+    )
+    _write_indicators_table(
+        hub / "财务" / "indicators" / "indicators_latest.csv", stale
+    )
+    seen: list[list[str]] = []
+
+    def _fake_metrics(
+        codes: list[str],
+        snapshot_map: dict[str, dict[str, str]],
+        day: date,
+    ) -> tuple[dict[str, dict[str, str]], list[dict[str, str]]]:
+        seen.append(codes)
+        return (
+            {
+                "000001": {"eps_ttm": "2", "rev_ttm": "100", "pe_ttm": "5.575"},
+                "600519": {"eps_ttm": "50", "rev_ttm": "200", "pe_ttm": "30"},
+            },
+            [],
+        )
+
+    monkeypatch.setattr(valuation_a.fin_a, "fetch_valuation_metrics", _fake_metrics)
+    rows, checks, _gaps = valuation_a.load_valuation(case_dir / "collect", DAY, hub)
+    by_code = {row["code"]: row["pe_ttm"] for row in rows}
+    assert seen == [["000001", "600519"]], "当日份缺失时必须走 F10 兜底"
+    assert checks["indicators_source"] == "f10"
+    assert checks["indicators_path"] == ""
+    assert by_code == {"000001": "5.575", "600519": "30"}, "不得采用旧 latest 的 pe_ttm"
+
+
+def test_build_datasets_indicators_before_valuation() -> None:
+    """T2：全量构建执行序中 indicators 必须先于 valuation。"""
+    # 包 __init__ 用函数 build 覆盖了同名子模块属性，故从 sys.modules 取模块对象
+    build_module = sys.modules["stockgroup.data.hubbuild.build"]
+    assert build_module.DATASETS.index("indicators") < build_module.DATASETS.index(
+        "valuation"
+    )
+    assert build_module.DEFAULT_DATASETS == build_module.W1_DATASETS

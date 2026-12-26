@@ -77,8 +77,23 @@ W3_DATASETS: tuple[str, ...] = (
     "block",
 )
 
-# 全部已实现的数据集键（--only/--skip 的合法取用范围，顺序即规范序）
-DATASETS: tuple[str, ...] = W1_DATASETS + W2_DATASETS + W3_DATASETS
+# 全部已实现的数据集键（--only/--skip 的合法取用范围，顺序即规范序）。
+# 执行序必须让 indicators 先于 valuation：valuation 的 pe_ttm/rev_ttm 只读
+# 当日份 indicators，全量首跑时若 valuation 先跑，当日份尚未产出只能落 F10 兜底
+DATASETS: tuple[str, ...] = (
+    "universe",
+    "tradable_pool",
+    "price_index",
+    "snapshot",
+    "snapshot_etf",
+    "indicators",
+    "valuation",
+    "pct_local",
+    "moneyflow",
+    "f10",
+    "lhb",
+    "block",
+)
 
 # 不带 `--only` 时的缺省集合：仍只有 W1 三个。W2 五个全部依赖外网（腾讯/东财/
 # 同花顺/Wind），默认就跑会让「一次构建」变成几分钟的网络任务，也会撞 W1 既有
