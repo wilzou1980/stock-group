@@ -356,7 +356,7 @@ def read_table_row_counts() -> dict[str, Any]:
 
 
 def read_trade_data_meta() -> dict[str, Any]:
-    """读外部行情层的 meta.json（只读目录 D:/AI文档/BOT）。
+    """读行情层的 meta.json（根目录经 config.trade_data_root() 裁决）。
 
     功能：给出采集层的真实交付事实（只数、最新日、fail、快照缺口）。
     参数：无。
@@ -365,7 +365,7 @@ def read_trade_data_meta() -> dict[str, Any]:
     异常：无（内部消化）。
     副作用：只读一个 JSON 文件。
     """
-    meta_path = config.TRADE_DATA_DIR / "meta.json"
+    meta_path = config.trade_data_root() / "meta.json"
     if not meta_path.is_file():
         return {"ok": False, "meta": None, "error": f"meta.json 不存在：{meta_path}"}
     try:

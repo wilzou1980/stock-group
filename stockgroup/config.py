@@ -516,3 +516,32 @@ def hub_root() -> Path:
     if source_of("hub") == "program":
         return DATA_HUB_BUILT_DIR
     return DATA_HUB_DIR
+
+
+def trade_data_root() -> Path:
+    """取行情层当前生效的根目录（ingest 开关的唯一裁决点）。
+
+    功能：
+        读开关 `ingest` 的生效来源：`program` 返回本仓自采落盘目录
+        `COLLECT_OUT_DIR`（`data/collect`），`legacy` 返回只读的
+        `TRADE_DATA_DIR`（BOT 的 `trade_data`）。report / UI / k1 读行情层
+        都经本函数裁决；`TRADE_DATA_DIR` 常量本身保持原值不变，供 legacy
+        分支使用。
+
+        取值只可能是两个合法值之一（`source_of` 已校验并抛 `ContractError`），
+        因此不设「非 program/legacy 回落」分支。读配置失败（JSON 损坏、
+        键名非法）由 `source_of` 抛 `ContractError`，这里不吞。
+
+    参数：无。
+
+    返回：
+        `Path`，行情层根目录。
+
+    异常：
+        `ContractError`: switches.json 损坏或取值非法（由 `source_of` 抛出）。
+
+    副作用：只读 switches.json。
+    """
+    if source_of("ingest") == "program":
+        return COLLECT_OUT_DIR
+    return TRADE_DATA_DIR

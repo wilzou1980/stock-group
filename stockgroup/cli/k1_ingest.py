@@ -135,6 +135,9 @@ def source_is_default(src_root: Path) -> bool:
         实测」而不是给出一个错位结论。用 `resolve()` 比对，规避 `data\\..\\data`
         这类写法差异造成的假不等。
 
+        缺省源按 `ingest` 开关裁决：`program` 时为 `COLLECT_OUT_DIR`（本仓
+        `data/collect`），`legacy` 时为 `TRADE_DATA_DIR`。
+
     参数：
         src_root: 本次 `--src` 指向的目录。
 
@@ -145,7 +148,7 @@ def source_is_default(src_root: Path) -> bool:
     副作用：无。
     """
     try:
-        return src_root.resolve() == config.TRADE_DATA_DIR.resolve()
+        return src_root.resolve() == config.trade_data_root().resolve()
     except OSError:
         return False
 
@@ -167,7 +170,7 @@ def probe_ingest() -> IngestProbe:
         `sqlite3.Error`: 建表或灌库失败时抛出。
         `DataMissingError`: 临时目录建不出来时抛出（由 CLI 入口翻退出码 3）。
 
-    副作用：建并删临时目录与其中三个文件。
+    副作用：建并删临时目录与其中三个文件；进程内临时切换并还原 `config.TRADE_DATA_DIR`。
     """
     from stockgroup.data import db, store
     from stockgroup.errors import DataMissingError
@@ -178,6 +181,10 @@ def probe_ingest() -> IngestProbe:
     except OSError as err:
         raise DataMissingError(f"临时目录建不出来：{target}（{err}）") from err
     db_path = target / "probe.db"
+    # store.ingest_all 经 csvio.dataset_dir 固定读 config.TRADE_DATA_DIR，不改它
+    # 就会在 ingest=program 下错读旧源；这里只在探测期间临时切到缺省源并还原
+    original = config.TRADE_DATA_DIR
+    config.TRADE_DATA_DIR = config.trade_data_root()
     try:
         conn = db.connect(db_path)
         try:
@@ -196,6 +203,7 @@ def probe_ingest() -> IngestProbe:
         second_rows, second_dup = count_rows_and_dups(db_path)
         temp_mb = db_size_mb(db_path)
     finally:
+        config.TRADE_DATA_DIR = original
         cleanup_temp(target)
     return IngestProbe(
         elapsed_sec=elapsed,

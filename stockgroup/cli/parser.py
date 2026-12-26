@@ -334,14 +334,15 @@ def build_parser() -> argparse.ArgumentParser:
     bench_parser.set_defaults(handler=commands.cmd_bench)
 
     k1_parser = subparsers.add_parser("k1", help=SUBCOMMAND_PURPOSE["k1"])
-    # 源目录单独挂而不并进 _add_common_options：其余命令一律读 config.TRADE_DATA_DIR，
-    # 只有 K1 需要按替换顺序表 §3.1.2 拿两个变异库的源做反例自检
+    # 源目录单独挂而不并进 _add_common_options：其余命令的行情层根目录经
+    # config.trade_data_root() 裁决，只有 K1 需要按替换顺序表 §3.1.2 显式拿
+    # 两个变异库的源做反例自检
     k1_parser.add_argument(
         "--src",
         dest="src",
         metavar="PATH",
         default=None,
-        help="行情源目录，缺省 config.TRADE_DATA_DIR（只读，不会写入）",
+        help="行情源目录，缺省取行情层根目录（program=data/collect，legacy=config.TRADE_DATA_DIR）（只读，不会写入）",
     )
     # 契约 §3.1.1 要求 K1-5/K1-7 真灌库；实测会在 tmp/ 下建临时库连灌两遍全量，
     # 本开关供「只核前六条」的场合跳过它

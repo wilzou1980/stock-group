@@ -134,7 +134,9 @@ def _src_path(args: argparse.Namespace) -> Path:
     """取源目录路径。
 
     功能：
-        `--src` 给了就用它，否则用 `config.TRADE_DATA_DIR`。源目录一律只读。
+        `--src` 给了就用它，否则用 `config.trade_data_root()`（ingest=program
+        时为本仓 `COLLECT_OUT_DIR`，legacy 时为只读 `TRADE_DATA_DIR`）。源目录
+        一律只读。
 
     参数：
         args: 含 `src`（可能为 None）。
@@ -146,7 +148,7 @@ def _src_path(args: argparse.Namespace) -> Path:
     副作用：无（纯路径解析）。
     """
     raw = getattr(args, "src", None)
-    return Path(raw) if raw else config.TRADE_DATA_DIR
+    return Path(raw) if raw else config.trade_data_root()
 
 
 def _run_all(args: argparse.Namespace) -> list[checks.K1Result]:

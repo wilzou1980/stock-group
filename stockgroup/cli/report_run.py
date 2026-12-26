@@ -424,7 +424,7 @@ def _data_meta(as_of_compact: str) -> DataMeta:
     stocks: int | None = None
     fail: int | None = None
     mismatch: int | None = None
-    meta_path = config.TRADE_DATA_DIR / "meta.json"
+    meta_path = config.trade_data_root() / "meta.json"
     if meta_path.is_file():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
