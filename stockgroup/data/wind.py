@@ -265,6 +265,8 @@ class _McpClient:
 
         异常：
             RuntimeError: 响应里有 `error`，或找不到匹配 id 的报文。
+            ValueError: 响应正文完全不是 JSON-RPC（例如额度耗尽时服务端直接回
+                中文提示）——把正文前 80 字带进异常，调用方才能把原文写进缺口。
 
         副作用：
             发起一次 HTTPS 请求。
@@ -274,7 +276,10 @@ class _McpClient:
         if params is not None:
             payload["params"] = params
         body = self._post(payload)
-        for message in self._parse_messages(body):
+        messages = self._parse_messages(body)
+        if not messages:
+            raise ValueError(f"非 JSON 响应：{body[:80]}")
+        for message in messages:
             if message.get("id") != self._seq:
                 continue
             if "error" in message:

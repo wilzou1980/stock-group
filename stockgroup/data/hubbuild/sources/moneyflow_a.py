@@ -29,7 +29,12 @@
     部分失败不再静默：源可用但逐只失败率高于 `EM_PARTIAL_FAIL_LIMIT`（0.34，
     依据见该常量注释）时同样判源降级、整日改走缓存回放；失败率未超限时保留
     实时值，但**必须**在 gaps 登记一条（失败只数、失败率、受影响六列、
-    未启用回放），供对账看出六列为何不是全池。
+    未启用回放、异常分布），供对账看出六列为何不是全池。
+
+    逐只取数节奏与 BOT 对齐：并发 32、单只最多 3 次尝试（每次超时 8s、退避
+    0.4s）；连续失败达到 `EM_CONSECUTIVE_FAIL_LIMIT`（100 只，见常量注释）即
+    熔断，剩余代码不再请求。Wind 六列失败与东财逐只失败写进缺口时都带「异常
+    分布 + 首例原文」；非 JSON 响应（如额度耗尽）把正文前 80 字一并带出。
 
 参数：无（模块只定义函数）。
 返回：无。
@@ -43,6 +48,8 @@
 from __future__ import annotations
 
 import json
+import time
+from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
@@ -126,8 +133,22 @@ WIND_BATCH: int = 50
 # Wind 单批尝试次数
 WIND_ATTEMPTS: int = 2
 
-# 东财/同花顺逐只取数的并发数（BOT 32；这里 8，够快且不触发限流）
-FETCH_WORKERS: int = 8
+# 东财/同花顺逐只取数的并发数（与 BOT 同为 32）
+FETCH_WORKERS: int = 32
+
+# 逐只取数的尝试次数与单次超时（秒）：东财直连偶发断连，单只最多试 3 次
+FETCH_ATTEMPTS: int = 3
+FETCH_TIMEOUT_S: int = 8
+
+# 逐只重试的退避间隔（秒），与 pct_local_a.RETRY_DELAY_S 同值
+RETRY_DELAY_S: float = 0.4
+
+# 东财逐只取数「连续失败」的熔断阈值：连续失败到这么多只就停止提交剩余代码
+# 依据：32 并发 × 3 次重试 = 96 只/满波次，阈值必须大于一个满波次全灭（96），
+# 否则一次满波次限流就会被误判成「源已死」而提前熔断；取 100 即「超过一个满波次
+# 全灭」才停手。与失败率判据的关系：熔断优先——先停手不再发请求，再按已取比例
+# 决定是否整日回放；两者都只决定「20/60 日六列怎么填」，都不伪造任何值。
+EM_CONSECUTIVE_FAIL_LIMIT: int = 100
 
 # 整源探测的样本数：全失败即判定该源不可达，跳过剩余代码
 PROBE_SAMPLE: int = 20
@@ -227,6 +248,11 @@ def fetch_tx_rank() -> dict[str, dict[str, str]]:
 def fetch_em_flow(code: str) -> list[tuple[str, Decimal]] | None:
     """取单只东财逐日主力净额（元），升序。
 
+    功能：单次请求显式带 `FETCH_TIMEOUT_S` 超时、不启用 `get_json` 自带重试；
+        网络异常（`OSError`）按 `FETCH_ATTEMPTS` 次重试、每次隔 `RETRY_DELAY_S`，
+        仍失败才把最后一次异常抛给调用方。正文不是 JSON（`ValueError`）属于
+        「这只票没有数据」而不是网络抖动，原样抛出、不重试。
+
     参数：
         code: 6 位代码。
 
@@ -234,12 +260,28 @@ def fetch_em_flow(code: str) -> list[tuple[str, Decimal]] | None:
         `[(YYYY-MM-DD, 净额元 Decimal)]`；无数据返回 None。
 
     异常：
-        `OSError`: 网络全失败。
+        `OSError`: `FETCH_ATTEMPTS` 次网络尝试全失败。
         `ValueError`: 返回体非法或数值不可解析。
 
-    副作用：发起一次 HTTPS 请求。
+    副作用：发起 1～`FETCH_ATTEMPTS` 次 HTTPS 请求；重试间隔内 sleep。
     """
-    payload = get_json(EM_FFLOW_URL % _secid(code), EM_HEADERS)
+    payload: dict[str, Any] | None = None
+    last_error: OSError | None = None
+    for attempt in range(FETCH_ATTEMPTS):
+        try:
+            payload = get_json(
+                EM_FFLOW_URL % _secid(code),
+                EM_HEADERS,
+                timeout=FETCH_TIMEOUT_S,
+                retries=1,
+            )
+            break
+        except OSError as err:
+            last_error = err
+            if attempt + 1 < FETCH_ATTEMPTS:
+                time.sleep(RETRY_DELAY_S)
+    if payload is None:
+        raise OSError(f"连续 {FETCH_ATTEMPTS} 次取数失败: {last_error}")
     data = payload.get("data") or {}
     lines = data.get("klines") or []
     flow: list[tuple[str, Decimal]] = []
@@ -297,11 +339,12 @@ def probe_source(
     codes: list[str],
     fetch_one: object,
     label: str,
-) -> tuple[bool, int]:
+) -> tuple[bool, int, str]:
     """串行探样，判断某个逐只数据源本轮是否可用。
 
     功能：只取前 `PROBE_SAMPLE` 只；成功一只即判可用并停止探测。全部失败判不可
-        用，由调用方整源跳过并登记缺口（避免 4,600 次必然失败的请求）。
+        用，由调用方整源跳过并登记缺口（避免 4,600 次必然失败的请求）；同时把
+        首例异常原文带回，供缺口里写清「断在哪、报的什么」。
 
     参数：
         codes: 全池代码。
@@ -309,7 +352,7 @@ def probe_source(
         label: 源名称（仅用于返回，不写日志）。
 
     返回：
-        `(可用?, 探测只数)`。
+        `(可用?, 探测只数, 首例异常原文)`；可用或没抓到异常时第三项为空串。
 
     异常：无（单只异常全部吞掉计入失败）。
 
@@ -317,45 +360,92 @@ def probe_source(
     """
     del label
     sample = codes[:PROBE_SAMPLE]
+    first_error = ""
     for code in sample:
         try:
             fetch_one(code)  # type: ignore[operator]
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError) as err:
+            if not first_error:
+                first_error = f"{type(err).__name__}: {err}"[:120]
             continue
-        return True, len(sample)
-    return False, len(sample)
+        return True, len(sample), ""
+    return False, len(sample), first_error
 
 
 def fetch_many(
     codes: list[str],
     fetch_one: object,
-) -> tuple[dict[str, object], list[tuple[str, str]]]:
+    *,
+    breaker: bool = False,
+) -> tuple[dict[str, object], list[tuple[str, str]], int, int]:
     """并发取逐只数据，返回成功结果与失败明细。
+
+    功能：`breaker=True` 时按 `FETCH_WORKERS` 只一波分批提交，逐只核对提交顺序
+        统计「连续失败」只数；连续失败达 `EM_CONSECUTIVE_FAIL_LIMIT` 立即停止，
+        不再提交后续代码（`cut` 之后一只都不请求）。`breaker=False` 时一次提交
+        全池（同花顺成交额用，不需要熔断）。
 
     参数：
         codes: 待取代码。
         fetch_one: 单只取数函数 `(code) -> 结果`。
+        breaker: 是否启用连续失败熔断（只给东财逐日净额用）。
 
     返回：
-        `(results, failures)`；failures 元素为 `(code, "ExcType: msg"[:120])`。
+        `(results, failures, cut, trip_at)`；failures 元素为
+        `(code, "ExcType: msg"[:120])`；`cut` 为已请求到的位置（`codes[:cut]`
+        发出过请求，未熔断时等于 `len(codes)`）；`trip_at` 为触发熔断那只的
+        1 起序号（未熔断为 0）——并发下一波已提交的请求收不回来，故
+        `cut ≥ trip_at`。
 
     异常：无（单只异常计入 failures）。
 
-    副作用：发起 `len(codes)` 次 HTTPS 请求。
+    副作用：发起 `cut` 次 HTTPS 请求。
     """
     results: dict[str, object] = {}
     failures: list[tuple[str, str]] = []
-    with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
-        futures: dict[Future[Any], str] = {
-            pool.submit(fetch_one, code): code for code in codes  # type: ignore[arg-type]
-        }
-        for future in as_completed(futures):
-            code = futures[future]
-            try:
-                results[code] = future.result()
-            except (OSError, ValueError, TypeError, KeyError) as err:
-                failures.append((code, f"{type(err).__name__}: {err}"[:120]))
-    return results, failures
+    if not breaker:
+        with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+            futures: dict[Future[Any], str] = {
+                pool.submit(fetch_one, code): code for code in codes  # type: ignore[arg-type]
+            }
+            for future in as_completed(futures):
+                code = futures[future]
+                try:
+                    results[code] = future.result()
+                except (OSError, ValueError, TypeError, KeyError) as err:
+                    failures.append((code, f"{type(err).__name__}: {err}"[:120]))
+        return results, failures, len(codes), 0
+    # 熔断口径：按提交顺序逐只判定，连续失败达到阈值就停手，剩余代码零请求
+    consecutive = 0
+    cut = len(codes)
+    trip_at = 0
+    index = 0
+    while index < len(codes):
+        chunk = codes[index : index + FETCH_WORKERS]
+        before = len(failures)
+        with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
+            futures = {
+                pool.submit(fetch_one, code): code for code in chunk  # type: ignore[arg-type]
+            }
+            for future in as_completed(futures):
+                code = futures[future]
+                try:
+                    results[code] = future.result()
+                except (OSError, ValueError, TypeError, KeyError) as err:
+                    failures.append((code, f"{type(err).__name__}: {err}"[:120]))
+        failed_in_chunk = {code for code, _text in failures[before:]}
+        tripped = False
+        for offset, code in enumerate(chunk):
+            consecutive = consecutive + 1 if code in failed_in_chunk else 0
+            if consecutive >= EM_CONSECUTIVE_FAIL_LIMIT:
+                trip_at = index + offset + 1
+                cut = index + len(chunk)
+                tripped = True
+                break
+        if tripped:
+            break
+        index += len(chunk)
+    return results, failures, cut, trip_at
 
 
 def window_columns(
@@ -398,16 +488,92 @@ def window_columns(
     return out
 
 
+def _parse_wind_text(text: str) -> dict[str, Any]:
+    """解析 Wind 工具返回的文本，非 JSON 时把正文前 80 字带进异常。
+
+    功能：Wind 额度耗尽时返回的是中文提示而不是 JSON，`json.loads` 原来只抛出
+        `Expecting value: line 1 column 1`，正文丢了；这里把正文前 80 字拼进
+        `ValueError`，缺口里才能看到「本月套餐工具调用额度已用完」这句真话。
+
+    参数：
+        text: 工具返回文本。
+
+    返回：
+        解析后的字典。
+
+    异常：
+        `ValueError`: 正文不是 JSON。
+        `TypeError`: JSON 顶层不是对象。
+
+    副作用：无。
+    """
+    try:
+        payload = json.loads(text)
+    except ValueError as err:
+        raise ValueError(f"非 JSON 响应：{text[:80]}") from err
+    if not isinstance(payload, dict):
+        raise TypeError(f"非 JSON 响应：{text[:80]}")
+    return payload
+
+
+def _wind_failure_text(
+    total_batches: int,
+    failed_batches: int,
+    errors: list[tuple[str, str]],
+    bodies: list[str],
+) -> str:
+    """把逐批失败聚合成一条缺口文案（异常分布 + 首例原文 + 正文前 80 字）。
+
+    功能：93 个批次全失败时不能写 93 条缺口；按异常类型计数（只列前 3 类），
+        每类只留首例原文，其余只计数，保证文案在 char 上限内仍然可诊断。
+
+    参数：
+        total_batches: 本日批次数。
+        failed_batches: 失败批次数。
+        errors: 每次尝试的 `(异常类型名, 原文[:120])`，按发生顺序。
+        bodies: 非 JSON 响应正文（`非 JSON 响应：` 之后的部分），可空。
+
+    返回：
+        一条缺口文案。
+
+    异常：无。
+
+    副作用：无。
+    """
+    distribution = Counter(name for name, _msg in errors)
+    dist_text = "、".join(
+        f"{name}×{count}" for name, count in distribution.most_common(3)
+    )
+    first_type, first_msg = errors[0] if errors else ("未知异常", "")
+    scope = (
+        "整源全失败"
+        if failed_batches >= total_batches
+        else f"{failed_batches}/{total_batches} 批失败"
+    )
+    message = (
+        f"Wind 六列：{total_batches} 批中 {failed_batches} 批失败（{scope}），"
+        f"异常分布 {dist_text}；首例原文：{first_type}: {first_msg}"
+    )
+    if bodies:
+        message += f"；响应正文前 80 字：{bodies[0]}"
+    return message
+
+
 def fetch_wind_flow(codes: list[str]) -> tuple[dict[str, list[str]], list[str]]:
     """Wind 六列：50 只/批，单批两次机会。
+
+    功能：失败的批次不再逐批写一条，而是把本日全部失败按异常类型聚合**一条**
+        文案（类型计数 + 首例原文 + 非 JSON 正文前 80 字），交给缺口落盘；
+        额度耗尽这类「整源全失败」也能一眼看出是什么异常、原文长什么样。
 
     参数：
         codes: 6 位代码。
 
     返回：
-        `({wind代码: [中文简称, e20, p20, d20, e60, p60, d60]}, 失败批号说明)`。
+        `({wind代码: [中文简称, e20, p20, d20, e60, p60, d60]}, 失败说明)`；
+        失败说明至多一条聚合文案（凭据不可用时为凭据说明）。
 
-    异常：无（凭据不可用或整批失败折算成失败批说明）。
+    异常：无（凭据不可用或整批失败折算成说明）。
 
     副作用：发起若干次 HTTPS 请求；读取 Wind 凭据文件（只读）。
     """
@@ -419,11 +585,13 @@ def fetch_wind_flow(codes: list[str]) -> tuple[dict[str, list[str]], list[str]]:
     except (RuntimeError, OSError):
         return {}, ["credentials/handshake 失败，Wind 六列整列留空"]
     got: dict[str, list[str]] = {}
-    failures: list[str] = []
     wind_codes = [wind_mod._wind_code(code) for code in codes]
+    total_batches = (len(wind_codes) + WIND_BATCH - 1) // WIND_BATCH
+    failed_batches = 0
+    errors: list[tuple[str, str]] = []
+    bodies: list[str] = []
     for start in range(0, len(wind_codes), WIND_BATCH):
         chunk = wind_codes[start : start + WIND_BATCH]
-        batch_no = start // WIND_BATCH + 1
         rows: list[list[object]] | None = None
         for _attempt in range(WIND_ATTEMPTS):
             try:
@@ -431,20 +599,34 @@ def fetch_wind_flow(codes: list[str]) -> tuple[dict[str, list[str]], list[str]]:
                     "get_stock_price_indicators",
                     {"windcode": ",".join(chunk), "indexes": WIND_IDX},
                 )
-                payload = json.loads(text)
+                payload = _parse_wind_text(text)
                 if payload.get("error"):
+                    errors.append(
+                        (
+                            "MCPError",
+                            json.dumps(payload["error"], ensure_ascii=False)[:120],
+                        )
+                    )
                     continue
                 rows = list((payload.get("data") or {}).get("rows") or [])
                 break
-            except (RuntimeError, ValueError, OSError):
+            except (RuntimeError, TypeError, ValueError, OSError) as err:
+                errors.append((type(err).__name__, str(err)[:120]))
+                if isinstance(err, ValueError) and "非 JSON 响应：" in str(err):
+                    bodies.append(str(err).split("非 JSON 响应：", 1)[1])
                 continue
         if not rows:
-            failures.append(f"batch {batch_no} 失败（{len(chunk)} 只）")
+            failed_batches += 1
             continue
         for row in rows:
             if not row:
                 continue
             got[str(row[-1])] = ["" if v is None else str(v) for v in row[:7]]
+    failures = (
+        [_wind_failure_text(total_batches, failed_batches, errors, bodies)]
+        if failed_batches
+        else []
+    )
     return got, failures
 
 
@@ -615,7 +797,10 @@ class _FlowSources:
     replay_file: Path | None  # 回放缓存文件路径（未回放为 None）
     em_ok: bool  # 东财 fflow 是否可用
     em_probed: int  # 东财探样只数
+    em_probe_error: str  # 东财探样首例异常原文（可用时为空串）
     em_failures: list[tuple[str, str]]  # 东财全量取数逐只失败明细
+    em_cut: int  # 东财已请求到的位置（`codes[:em_cut]` 发过请求；未熔断=全池）
+    em_trip_at: int  # 触发熔断那只的 1 起序号（未熔断为 0）
     ths_ok: bool  # 同花顺成交额是否可用
 
 
@@ -756,30 +941,41 @@ def _replay_columns(row: dict[str, str] | None) -> dict[str, str]:
 
 def _collect_em(
     codes: list[str],
-) -> tuple[dict[str, list[tuple[str, Decimal]]], bool, int, list[tuple[str, str]]]:
+) -> tuple[
+    dict[str, list[tuple[str, Decimal]]],
+    bool,
+    int,
+    list[tuple[str, str]],
+    str,
+    int,
+    int,
+]:
     """探样并全量取东财 fflow 逐日净额，返回成功序列与探测信息。
 
     功能：先串行探前 `PROBE_SAMPLE` 只；可用才并发取全池，并去掉空序列
-        （无数据）的代码。
+        （无数据）的代码。全量取数带连续失败熔断：连续失败达
+        `EM_CONSECUTIVE_FAIL_LIMIT` 就停止提交剩余代码，已取到的实时值保留。
 
     参数：
         codes: universe 代码序。
 
     返回：
-        `(flows, em_ok, em_probed, em_failures)`。
+        `(flows, em_ok, em_probed, em_failures, em_probe_error, em_cut, em_trip_at)`。
 
     异常：无（单只失败计入 em_failures）。
 
     副作用：发起 HTTPS 请求。
     """
-    em_ok, em_probed = probe_source(codes, fetch_em_flow, "em")
+    em_ok, em_probed, em_probe_error = probe_source(codes, fetch_em_flow, "em")
     if not em_ok:
-        return {}, False, em_probed, []
-    raw, em_failures = fetch_many(codes, fetch_em_flow)
+        return {}, False, em_probed, [], em_probe_error, len(codes), 0
+    raw, em_failures, em_cut, em_trip_at = fetch_many(
+        codes, fetch_em_flow, breaker=True
+    )
     flows: dict[str, list[tuple[str, Decimal]]] = {
         code: value for code, value in raw.items() if value  # type: ignore[misc]
     }
-    return flows, True, em_probed, em_failures
+    return flows, True, em_probed, em_failures, "", em_cut, em_trip_at
 
 
 def _collect_ths(
@@ -799,19 +995,25 @@ def _collect_ths(
 
     副作用：发起 HTTPS 请求；修改 gaps。
     """
-    ths_ok, ths_probed = probe_source(list(flows), fetch_ths_amount, "ths")
+    ths_ok, ths_probed, ths_probe_error = probe_source(
+        list(flows), fetch_ths_amount, "ths"
+    )
     if not ths_ok:
+        detail = f"；首例原文：{ths_probe_error}" if ths_probe_error else ""
         gaps.append(
             {
                 "code": f"ALL({len(flows)})",
                 "field": "main_net_20d_pct/main_net_60d_pct",
                 "error": (
-                    f"同花顺日线 403（探样 {ths_probed} 只全失败），pct 分母取不到，两列留空"
+                    f"同花顺日线 403（探样 {ths_probed} 只全失败{detail}），"
+                    "pct 分母取不到，两列留空"
                 ),
             }
         )
         return {}, False
-    raw_amounts, ths_failures = fetch_many(list(flows), fetch_ths_amount)
+    raw_amounts, ths_failures, _ths_cut, _ths_trip = fetch_many(
+        list(flows), fetch_ths_amount
+    )
     amounts: dict[str, dict[str, Decimal]] = {
         code: value for code, value in raw_amounts.items() if value  # type: ignore[misc]
     }
@@ -979,7 +1181,8 @@ def _append_wind_gaps(
             {
                 "code": f"ALL({len(codes)})",
                 "field": "wind_main_net_20d/wind_main_net_60d",
-                "error": f"Wind 六列取数部分失败：{'; '.join(wind_failures[:10])}",
+                # 文案已在 fetch_wind_flow 里聚合好（含异常分布与首例原文），这里不再加前缀
+                "error": "；".join(wind_failures[:3]),
             }
         )
     if placeholder_zero:
@@ -1022,7 +1225,8 @@ def _build_checks(
     副作用：无。
     """
     replay_used = sources.replay is not None
-    em_total = len(rows)
+    # 失败率分母用「已判定只数」：熔断后未请求的代码既没成功也没失败，不能计入
+    em_total = len(sources.flows) + len(sources.em_failures)
     return {
         "rows": len(rows),
         "tx_rank_got": len(sources.rank),
@@ -1073,17 +1277,50 @@ def _fail_ratio(failed: int, total: int) -> Decimal:
     return Decimal(failed) / Decimal(total)
 
 
-def _partial_fail_gap(total: int, failed: int, rate: Decimal) -> dict[str, str]:
+def _failure_distribution(failures: list[tuple[str, str]]) -> str:
+    """把逐只失败明细聚合成「异常分布 + 首例原文」一句（口径同 Wind 缺口）。
+
+    功能：`failures` 元素是 `(code, "ExcType: msg")`；按冒号前的异常类型计数，
+        只列前 3 类、每类只留首例原文，其余只计数，保证长文案不爆 char 上限。
+
+    参数：
+        failures: 逐只失败明细。
+
+    返回：
+        `异常分布 ValueError×2、OSError×1；首例原文：ValueError: 非 JSON 响应：…`；
+        明细为空时返回空串。
+
+    异常：无。
+
+    副作用：无。
+    """
+    if not failures:
+        return ""
+    distribution = Counter(text.split(":", 1)[0] for _code, text in failures)
+    dist_text = "、".join(
+        f"{name}×{count}" for name, count in distribution.most_common(3)
+    )
+    return f"异常分布 {dist_text}；首例原文：{failures[0][1]}"
+
+
+def _partial_fail_gap(
+    total: int,
+    failed: int,
+    rate: Decimal,
+    failures: list[tuple[str, str]],
+) -> dict[str, str]:
     """组一条「部分失败但未达回放阈值」的缺口记录。
 
     功能：把失败只数、失败率、受影响的六列与「未启用回放」写全，供当日
         `gaps_<d>.json` 原样落盘——现规则只在整列全空时登记，部分失败曾因此
-        完全静默（2026-12-23 有 4332 只六列留空却无一条缺口）。
+        完全静默（2026-12-23 有 4332 只六列留空却无一条缺口）。异常分布与
+        首例原文一并带出：只报只数看不出是限流、断连还是正文变了。
 
     参数：
         total: 全池只数。
         failed: 失败只数。
         rate: 失败率（Decimal）。
+        failures: 逐只失败明细 `(code, "ExcType: msg")`。
 
     返回：`{code, field, error}` 形式的缺口记录。
 
@@ -1091,13 +1328,15 @@ def _partial_fail_gap(total: int, failed: int, rate: Decimal) -> dict[str, str]:
 
     副作用：无。
     """
+    detail = _failure_distribution(failures)
+    tail = f"；{detail}" if detail else ""
     return {
         "code": f"ALL({total})",
         "field": "/".join(REPLAY_SIX_COLUMNS),
         "error": (
             f"东财 fflow 部分失败 {failed}/{total} 只（失败率 {rate:.1%} ≤ 上限 "
             f"{EM_PARTIAL_FAIL_LIMIT:.0%}）：这几只 20/60 日六列留空、未启用回放，"
-            f"其余 {total - failed} 只走实时"
+            f"其余 {total - failed} 只走实时{tail}"
         ),
     }
 
@@ -1111,13 +1350,16 @@ def _collect_sources(
 ) -> _FlowSources:
     """取腾讯排行以外的各路窗口源并组装成 `_FlowSources`。
 
-    功能：三条分支，判据只看东财探测结果与逐只失败率：
+    功能：四条分支，判据先熔断、后失败率：
         ① 整源不可达（探样全失败）→ 改走缓存回放，登记来源日期与文件；
-        ② 源可用但部分失败率高于 `EM_PARTIAL_FAIL_LIMIT` → 判源降级，同样整日
+        ② 连续失败熔断（剩余代码未请求）→ **优先**按熔断处理，再按已取结果决定
+           是否回放：有缓存则整日回放且文案前置熔断原因，无缓存则保留实时值 +
+           熔断缺口；`fallback_used` 如实反映是否用了缓存；
+        ③ 源可用但部分失败率高于 `EM_PARTIAL_FAIL_LIMIT` → 判源降级，同样整日
            改走回放（保持「一天一路源」，不把实时的少数只与缓存混拼），
            实时抓到的只数仍原样留在 `em_fetched` 里备查；
-        ③ 正常 → 取同花顺成交额算 pct 分母；有零星失败时**必须**登记一条缺口
-           （失败只数、失败率、受影响六列、未启用回放），不许静默留空。
+        ④ 正常 → 取同花顺成交额算 pct 分母；有零星失败时**必须**登记一条缺口
+           （失败只数、失败率、受影响六列、未启用回放、异常分布），不许静默留空。
 
     参数：
         codes: universe 代码序。
@@ -1133,18 +1375,45 @@ def _collect_sources(
 
     副作用：发起 HTTPS 请求；读缓存 CSV；修改 gaps。
     """
-    flows, em_ok, em_probed, em_failures = _collect_em(codes)
+    (
+        flows,
+        em_ok,
+        em_probed,
+        em_failures,
+        em_probe_error,
+        em_cut,
+        em_trip_at,
+    ) = _collect_em(codes)
     total = len(codes)
     failed = len(em_failures)
-    rate = _fail_ratio(failed, total)
-    degraded = em_ok and failed > 0 and rate > EM_PARTIAL_FAIL_LIMIT
+    # 失败率分母用「已判定只数」（成功序列 + 失败），熔断后未请求的不计入，
+    # 否则熔断会把比例稀释成「看起来还好」
+    rate = _fail_ratio(failed, len(flows) + failed)
+    tripped = em_ok and em_cut < total
+    not_requested = total - em_cut
+    degraded = em_ok and not tripped and failed > 0 and rate > EM_PARTIAL_FAIL_LIMIT
+    detail = _failure_distribution(em_failures)
     amounts: dict[str, dict[str, Decimal]] = {}
     ths_ok = False
     replay: dict[str, dict[str, str]] | None = None
     replay_date = ""
     replay_file: Path | None = None
     if not em_ok:
-        cause = f"东财 fflow 整源不可达（探样 {em_probed} 只全失败：远端直接断连）"
+        probe_detail = f"；首例原文：{em_probe_error}" if em_probe_error else ""
+        cause = (
+            f"东财 fflow 整源不可达（探样 {em_probed} 只全失败{probe_detail}）"
+        )
+        replay, replay_date, replay_file = _collect_replay(
+            codes, hub_root, day, gaps, cause
+        )
+    elif tripped:
+        cause = (
+            f"东财 fflow 连续失败达 {EM_CONSECUTIVE_FAIL_LIMIT} 只，"
+            f"第 {em_trip_at + 1} 只起熔断，剩余 {not_requested} 只未请求"
+            f"（已取 {len(flows)} 只）"
+        )
+        if detail:
+            cause = f"{cause}；{detail}"
         replay, replay_date, replay_file = _collect_replay(
             codes, hub_root, day, gaps, cause
         )
@@ -1153,13 +1422,15 @@ def _collect_sources(
             f"东财 fflow 部分失败 {failed}/{total} 只（失败率 {rate:.1%} > 上限 "
             f"{EM_PARTIAL_FAIL_LIMIT:.0%}），判源降级"
         )
+        if detail:
+            cause = f"{cause}；{detail}"
         replay, replay_date, replay_file = _collect_replay(
             codes, hub_root, day, gaps, cause
         )
     else:
         amounts, ths_ok = _collect_ths(flows, gaps)
         if failed:
-            gaps.append(_partial_fail_gap(total, failed, rate))
+            gaps.append(_partial_fail_gap(total, failed, rate, em_failures))
     return _FlowSources(
         rank=rank,
         flows=flows,
@@ -1169,7 +1440,10 @@ def _collect_sources(
         replay_file=replay_file,
         em_ok=em_ok,
         em_probed=em_probed,
+        em_probe_error=em_probe_error,
         em_failures=em_failures,
+        em_cut=em_cut,
+        em_trip_at=em_trip_at,
         ths_ok=ths_ok,
     )
 

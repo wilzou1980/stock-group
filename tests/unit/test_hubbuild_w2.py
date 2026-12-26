@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from stockgroup.data import contracts
+from stockgroup.data import wind as wind_mod
 from stockgroup.data.hubbuild.sources import (
     etf_a,
     fin_a,
@@ -563,17 +564,19 @@ def _patch_moneyflow_deps(
         moneyflow_a, "fetch_tx_rank", lambda: (calls.append("rank"), rank or {})[1]
     )
 
-    def _probe(codes: list[str], fetcher: object, label: str) -> tuple[bool, int]:
+    def _probe(
+        codes: list[str], fetcher: object, label: str
+    ) -> tuple[bool, int, str]:
         calls.append(f"probe:{label}")
-        return (em_ok if label == "em" else False), 20
+        return (em_ok if label == "em" else False), 20, ""
 
     monkeypatch.setattr(moneyflow_a, "probe_source", _probe)
     monkeypatch.setattr(
         moneyflow_a,
         "fetch_many",
-        lambda codes, fetcher: (
+        lambda codes, fetcher, **kwargs: (
             calls.append("fetch_many"),
-            (flows or {}, failures or []),
+            (flows or {}, failures or [], len(codes), 0),
         )[1],
     )
     monkeypatch.setattr(
@@ -856,7 +859,7 @@ def test_moneyflow_partial_failure_below_limit_keeps_live_and_records_gap(
         em_ok=True,
         hub=hub,
         flows=flows,
-        failures=[("600036", "timeout")],
+        failures=[("600036", "OSError: timed out")],
     )
     rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
     assert checks["fallback_used"] is False
@@ -870,6 +873,7 @@ def test_moneyflow_partial_failure_below_limit_keeps_live_and_records_gap(
     assert len(partial) == 1, gaps
     text = partial[0]["error"]
     assert "1/4" in text and "25.0%" in text and "未启用回放" in text
+    assert "异常分布 OSError×1" in text and "首例原文：OSError: timed out" in text
     assert partial[0]["field"] == "/".join(moneyflow_a.REPLAY_SIX_COLUMNS)
 
 
@@ -927,6 +931,123 @@ def test_moneyflow_partial_failure_over_limit_without_cache_keeps_live_and_says_
     texts = [gap["error"] for gap in gaps]
     assert any("判源降级" in text for text in texts), texts
     assert any("缓存目录也没有可用回放文件" in text and "未启用回放" in text for text in texts), texts
+
+
+def test_wind_failure_gap_carries_exception_distribution_and_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wind 整源失败 → 一条聚合 gap：异常分布 + 首例原文 + 非 JSON 正文前 80 字。
+
+    功能：钉住 W240-B1 —— 额度耗尽时服务端回的是中文提示而不是 JSON，
+        `ValueError` 必须带出正文前 80 字，且不能一批评一条（93 批只写 1 条）。
+    """
+    quota = "原因：本月套餐工具调用额度已用完，请下月 1 号后再试"
+
+    class _FakeClient:
+        """只回一段非 JSON 正文的 Wind 客户端替身。"""
+
+        def __init__(self, url: str, token: str) -> None:
+            del url, token
+
+        def call_tool(self, name: str, arguments: dict[str, object]) -> str:
+            del name, arguments
+            return quota
+
+    monkeypatch.setattr(wind_mod, "_load_credentials", lambda: ("http://x", "t"))
+    monkeypatch.setattr(wind_mod, "_McpClient", _FakeClient)
+    _got, failures = moneyflow_a.fetch_wind_flow(["000001", "600519"])
+    assert len(failures) == 1, failures
+    text = failures[0]
+    assert "1 批中 1 批失败" in text
+    # 单批两次机会都失败 → ValueError 计 2 次
+    assert "异常分布 ValueError×2" in text
+    assert "首例原文：ValueError: 非 JSON 响应" in text
+    assert "响应正文前 80 字" in text
+    assert "额度已用完" in text
+    # 不再逐批写「batch N 失败」
+    assert "batch " not in text
+
+
+def test_partial_fail_gap_aggregates_exception_types_with_first_example() -> None:
+    """东财部分失败 gap 必须带异常分布（按类型计数）与各类型首例原文。"""
+    failures = [
+        ("600036", "ValueError: 非 JSON 响应：<html>"),
+        ("000002", "OSError: 连接被重置"),
+        ("600519", "ValueError: 非 JSON 响应：<html>"),
+    ]
+    gap = moneyflow_a._partial_fail_gap(10, 3, Decimal("0.3"), failures)
+    text = gap["error"]
+    assert "3/10" in text
+    assert "异常分布 ValueError×2、OSError×1" in text
+    assert "首例原文：ValueError: 非 JSON 响应：<html>" in text
+    # 只留首例，不把每条都抄进来
+    assert text.count("非 JSON 响应") == 1
+
+
+def test_consecutive_failures_trip_breaker_and_stop_requesting() -> None:
+    """连续失败达上限 → 停止提交剩余代码：cut 之前一只不少、之后零请求。"""
+    codes = [f"{index:06d}" for index in range(300)]
+    requested: list[str] = []
+
+    def _fail(code: str) -> None:
+        requested.append(code)
+        raise OSError("连接被重置")
+
+    results, failures, cut, trip_at = moneyflow_a.fetch_many(
+        codes, _fail, breaker=True
+    )
+    assert results == {}
+    # 触发熔断的是第 100 只连续失败；并发按 32 只一波，故已请求边界是 128
+    assert trip_at == moneyflow_a.EM_CONSECUTIVE_FAIL_LIMIT
+    assert cut == moneyflow_a.FETCH_WORKERS * 4
+    assert len(failures) == cut
+    # 并发按 32 只一波提交，第 100 只落在第 4 波（32×4=128）里
+    assert len(requested) == moneyflow_a.FETCH_WORKERS * 4
+    assert set(requested) == set(codes[:cut])
+    assert not set(codes[cut:]) & set(requested)
+
+
+def test_breaker_gap_says_start_index_and_how_many_not_requested(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """熔断缺口写明「第 k 只起熔断、剩余 m 只未请求、已取 n 只」，且无缓存时如实说未回放。
+
+    回放查找直接钉成「无缓存」：`hub=legacy` 下 `_replay_dirs()` 无论 `hub_root`
+    给什么，都会把 BOT 只读镜像挂成二级候选（`data_hub/资金流` 里有真缓存），
+    本用例会随开关状态起落（W240 实测只在 legacy 下红）。回放查找本身的候选顺序
+    由其它用例覆盖，这里只验缺口文案。
+    """
+    total = 300
+    codes = [f"{index:06d}" for index in range(total)]
+    failures = [(code, "OSError: 连接被重置") for code in codes[:100]]
+    monkeypatch.setattr(
+        moneyflow_a,
+        "_collect_em",
+        lambda codes: ({}, True, 20, failures, "", 128, 100),
+    )
+    monkeypatch.setattr(
+        moneyflow_a,
+        "_collect_ths",
+        lambda flows, gaps: ({}, False),
+    )
+    monkeypatch.setattr(
+        moneyflow_a,
+        "_find_replay_cache",
+        lambda hub_root, day: None,
+    )
+    gaps: list[dict[str, str]] = []
+    sources = moneyflow_a._collect_sources(codes, gaps, tmp_path, DAY, {})
+    assert sources.em_cut == 128
+    assert sources.em_trip_at == 100
+    assert sources.replay is None
+    texts = [gap["error"] for gap in gaps]
+    assert any(
+        "连续失败达 100 只，第 101 只起熔断，剩余 172 只未请求（已取 0 只）" in text
+        for text in texts
+    ), texts
+    assert any("未启用回放" in text for text in texts), texts
+    assert any("异常分布 OSError×100" in text for text in texts), texts
 
 
 # ---------------------------------------------------------------------------
