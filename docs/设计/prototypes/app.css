@@ -136,9 +136,9 @@ a:hover { color: var(--primary-700); }
   transition: background var(--dur-fast) var(--ease-out),
               color var(--dur-fast) var(--ease-out);
 }
-.rail__link:hover { background: #2a2823; color: var(--neutral-50); }
+.rail__link:hover { background: var(--neutral-800); color: var(--neutral-50); }
 .rail__link[aria-current="page"] {
-  background: #2a2823;
+  background: var(--neutral-800);
   color: var(--neutral-50);
   border-left-color: var(--primary-300);
   font-weight: var(--weight-bold);
@@ -693,75 +693,11 @@ table.data tfoot td {
 .curve-empty__body { font-size: var(--text-sm); color: var(--fg-muted); margin-top: var(--space-3); line-height: var(--leading-normal); }
 
 /* ============================================================================
-   响应式补充（弹窗与启动区）
+   桌面 Web 端（用户 2026-12-11 拍板：只做电脑桌面，不做移动/平板窄屏适配）
+   ----------------------------------------------------------------------------
+   目标视口 1440×；大屏 ≥1440 仅加大页边距。基础样式即桌面布局，
+   窄屏（<1024）媒体查询已按用户要求移除，不再维护 820/390 折叠规则。
    ========================================================================== */
-@media (max-width: 1023px) {
-  .step { grid-template-columns: 32px minmax(0, 1fr) 140px; }
-  .step__meta { align-items: flex-end; }
-}
-@media (max-width: 639px) {
-  .run-hero { padding: var(--space-5) var(--page-gutter-sm); }
-  .btn--launch { width: 100%; }
-  .modal { width: calc(100% - var(--space-4)); }
-  .modal__head, .modal__body, .modal__foot { padding-left: var(--space-4); padding-right: var(--space-4); }
-  .step { grid-template-columns: 28px minmax(0, 1fr); row-gap: var(--space-1); }
-  .step__meta { grid-column: 2; align-items: flex-start; }
-  .step__msg, .step__time { text-align: left; }
-}
-
-/* ============================================================================
-   响应式（移动 <640 / 平板 640–1023 / 桌面 1024–1439 / 大屏 ≥1440）
-   ========================================================================== */
-@media (max-width: 1023px) {
-  .app { grid-template-columns: 1fr; }
-  .rail {
-    position: static; height: auto; flex-direction: row; flex-wrap: wrap;
-    align-items: center; gap: var(--space-3);
-    padding: var(--space-3) var(--page-gutter);
-  }
-  .rail__brand { flex-direction: row; align-items: baseline; gap: var(--space-2); }
-  .rail__nav { flex-direction: row; flex-wrap: wrap; }
-  .rail__label, .rail__foot { display: none; }
-  .rail__link { border-left: 0; border-bottom: var(--border-thick) solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
-  .rail__link[aria-current="page"] { border-left: 0; border-bottom-color: var(--primary-300); }
-  .metrics { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .metric:nth-child(2) { border-right: 0; }
-  .metric:nth-child(3) { padding-left: 0; }
-  .metric:nth-child(3), .metric:nth-child(4) { border-top: var(--border-hairline) solid var(--line-hairline); }
-  .accounts { grid-template-columns: 1fr; }
-  .account { border-right: 0; border-bottom: var(--border-hairline) solid var(--line-hairline); padding-left: 0; padding-right: 0; }
-  .account:last-child { border-bottom: 0; }
-  .tiers { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .tier:nth-child(2) { border-right: 0; }
-  .tier:nth-child(3), .tier:nth-child(4) { border-top: var(--border-hairline) solid var(--line-hairline); }
-  .order { grid-template-columns: 76px minmax(0,1fr) 64px 84px; }
-  .order > :nth-child(5) { display: none; }
-  .statusrow { grid-template-columns: 140px 96px minmax(0,1fr); }
-  .statusrow > :last-child { display: none; }
-}
-
-@media (max-width: 639px) {
-  .page { padding: var(--space-5) var(--page-gutter-sm) var(--space-12); }
-  .topbar { padding: var(--space-3) var(--page-gutter-sm); }
-  .pagehead__title { font-size: var(--text-xl); }
-  .metrics { grid-template-columns: 1fr; }
-  .metric { border-right: 0; padding-left: 0; border-top: var(--border-hairline) solid var(--line-hairline); }
-  .metric:first-child { border-top: 0; }
-  .funnel__row { grid-template-columns: minmax(0,1fr) 72px; }
-  .funnel__row .funnel__track { display: none; }
-  .order { grid-template-columns: 68px minmax(0, 1fr); row-gap: var(--space-1); }
-  .order > :nth-child(n+3) { display: none; }
-  .order__code, .order > :nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
-  .order__reason { display: block; grid-column: 1 / -1; }
-  .statusrow { grid-template-columns: 1fr auto; row-gap: var(--space-1); }
-  .statusrow > :nth-child(3) { grid-column: 1 / -1; }
-  .todo__item { grid-template-columns: 44px minmax(0,1fr); }
-  .todo__side { grid-column: 2; text-align: left; }
-  .account__total { font-size: var(--text-2xl); }
-  table.data th, table.data td { padding: var(--space-2) var(--space-2); }
-  .pagefoot { flex-direction: column; }
-}
-
 @media (min-width: 1440px) {
   .page { padding-left: var(--space-12); padding-right: var(--space-12); max-width: 1320px; }
   .rail { padding-left: var(--space-6); }

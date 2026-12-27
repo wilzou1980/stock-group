@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# stockgroup UI 原型批量截图（v3.0 三页 + 弹窗四态，自包含）
+# stockgroup UI 原型批量截图（v3.1 纯电脑桌面 Web 端；三页 + 弹窗六态，自包含）
+# 用户 2026-12-11 拍板：只做电脑桌面，不做移动/平板，截图不含 820/390 断点。
 # -----------------------------------------------------------------------------
 # 依赖：Microsoft Edge（本机路径见 EDGE），无需 browser-use（本机未安装）。
 # 注意：必须在 danger-full-access 权限下运行 —— 沙箱下 Edge 无法建立 mojo 命名管道，
@@ -71,20 +72,14 @@ shoot a00.html v3-d00-home-done    1440 2200 '?state=done&phase=done'
 echo "=== 桌面 1440 · 交易情况 / 异常待办 ==="
 shoot a01.html v3-d01-trade        1440 2600
 shoot a02.html v3-d02-alerts       1440 2400
-echo "=== 平板 820 ==="
-shoot a00.html v3-t00-home         820 2400
-echo "=== 移动 390 ==="
-shoot a00.html v3-m00-home         390 2800
-shoot a01.html v3-m01-trade        390 2800
-shoot a02.html v3-m02-alerts       390 2800
-echo "=== 大屏 1600 · 交易情况 ==="
+echo "=== 大屏 1600 · 交易情况（桌面 Web 端；移动/平板已按用户 2026-12-11 拍板移除）==="
 shoot a01.html v3-x01-trade        1600 2600
 
-echo "=== v3 截图产出计数（应 >=11：六态 + 交易 + 异常 + 平板 + 移动2 + 大屏）==="
+echo "=== v3 截图产出计数（应 >=9：桌面六态6 + 交易1 + 异常1 + 大屏1；只做电脑桌面）==="
 count=$(ls -1 "$SHOTS"/v3-*.png 2>/dev/null | wc -l)
 echo "v3-*.png 共 $count 张"
-if [ "$count" -lt 11 ]; then
-  echo "FAIL: v3 截图不足 11 张（实际 $count）" >&2
+if [ "$count" -lt 9 ]; then
+  echo "FAIL: v3 截图不足 9 张（实际 $count）" >&2
   exit 3
 fi
 echo "注意：本脚本在 .design-tmp-shot/ 留临时文件，如不需要可删除该目录。"

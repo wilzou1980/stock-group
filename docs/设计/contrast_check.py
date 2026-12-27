@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 stockgroup UI 对比度实测（WCAG 2.1 相对亮度法）
 用法： python contrast_check.py [tokens.css 路径]
