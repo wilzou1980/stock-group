@@ -443,6 +443,48 @@ def cmd_ingest_hub(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_migrate_history(args: argparse.Namespace) -> int:
+    """`migrate-history`：把外部只读区的历史数据一次性搬进本仓。
+
+    功能：
+        转调 `data/migrate_history.py::run_migrate_history`，四段（`bar` 整表
+        重建 / 派生层复制 + 灌库 / 产物归档 / 账本补齐）由那个模块按顺序执行。
+        本函数只提供一件事：把 `bar` 重建闭包交给它——重建要先临时改写
+        `config.TRADE_DATA_DIR` 指向命令行给的 K 线源根，再调被测试锁死签名的
+        `store.ingest_since(conn, since, rebuild_from=...)`。临时改写的上下文
+        管理器 `_source_root` 留在本文件，是因为 `data/` 下的模块不得出现
+        `TRADE_DATA_DIR` 常量名（`tests/integration/test_no_bot_dependency.py`
+        的 `BOT_CONSTANT_ALLOWLIST` 不含新模块，出现即红）。
+
+    参数：
+        args: 含 `trade_src`、`hub_src`、`group_src`、`sections`、`date_from`、
+            `date_to`、`db`、`hub_db`、`dry_run`、`json_output` 的命名空间。
+
+    返回：进程退出码，0 成功。
+
+    异常：
+        `DataMissingError`: 源目录不存在、库未初始化或缺行情。
+        `UsageError`: 分段名非法或区间倒置。
+        `ContractError`: `bar` 重建后重复组非 0、派生层 meta 不一致，或账本
+            与简报对不上。
+
+    副作用：见 `run_migrate_history`；本函数另在重建期间临时改写并还原
+        `config.TRADE_DATA_DIR`。
+    """
+    from stockgroup.data import migrate_history
+
+    def ingest_bar(conn: sqlite3.Connection) -> None:
+        """在临时源根下把 `bar` 整表重灌。"""
+        with _source_root(Path(args.trade_src)):
+            store.ingest_since(
+                conn,
+                migrate_history.BAR_SINCE.isoformat(),
+                rebuild_from=migrate_history.BAR_REBUILD_FROM,
+            )
+
+    return migrate_history.run_migrate_history(args, ingest_bar)
+
+
 def _resolve_ingest_hub_db(args: argparse.Namespace) -> Path:
     """取 `ingest-hub` 的目标库路径。
 

@@ -62,6 +62,7 @@ SUBCOMMAND_PURPOSE: dict[str, str] = {
     "switches": "查看模块开关状态（只读状态出口）",
     "settle-orders": "执行上一交易日挂单计划（判成交、可选落库与写 carry）",
     "build-hub": "自产派生层数据（build-hub 命令）",
+    "migrate-history": "历史数据全量迁移（K线/派生层/产物/账本一次性搬入）",
 }
 
 
@@ -436,5 +437,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common_options(build_hub_parser)
     build_hub_parser.set_defaults(handler=commands.cmd_build_hub)
+
+    # 历史数据全量迁移：四段可单跑，源目录必填（本仓库不内置外部只读区路径）
+    from stockgroup.data.migrate_history import HUB_FROM, HUB_TO, SECTIONS
+
+    migrate_parser = subparsers.add_parser(
+        "migrate-history", help=SUBCOMMAND_PURPOSE["migrate-history"]
+    )
+    migrate_parser.add_argument(
+        "--trade-src",
+        metavar="DIR",
+        required=True,
+        help="K 线源根（含 daily/etf/index 三子目录）",
+    )
+    migrate_parser.add_argument(
+        "--hub-src", metavar="DIR", required=True, help="派生层源根（data_hub）"
+    )
+    migrate_parser.add_argument(
+        "--group-src", metavar="DIR", required=True, help="股票投资组根目录（复盘/简报/筛选产物）"
+    )
+    migrate_parser.add_argument(
+        "--from",
+        dest="date_from",
+        metavar="<YYYY-MM-DD>",
+        type=parse_date,
+        default=HUB_FROM,
+        help=f"派生层灌库起始日，缺省 {HUB_FROM.isoformat()}",
+    )
+    migrate_parser.add_argument(
+        "--to",
+        dest="date_to",
+        metavar="<YYYY-MM-DD>",
+        type=parse_date,
+        default=HUB_TO,
+        help=f"截止日（派生层/账本），缺省 {HUB_TO.isoformat()}",
+    )
+    migrate_parser.add_argument(
+        "--section",
+        dest="sections",
+        action="append",
+        choices=list(SECTIONS),
+        default=None,
+        help="只跑指定分段，可重复；缺省全跑",
+    )
+    migrate_parser.add_argument(
+        "--dry-run", dest="dry_run", action="store_true", help="只统计不写库不落盘"
+    )
+    migrate_parser.add_argument(
+        "--hub-db", metavar="PATH", default=None, help="派生层库路径，缺省 data/stockgroup_hub.db"
+    )
+    _add_common_options(migrate_parser)
+    migrate_parser.set_defaults(handler=commands.cmd_migrate_history)
 
     return parser
