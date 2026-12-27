@@ -1,0 +1,21 @@
+# 工具配置（开发经理维护，2026-12-27 建立）
+#
+# 只用 TOML 不用 mypy.ini：INI 配置由 configparser 按系统本地编码（cp936）读取，
+# UTF-8 中文注释会直接抛 UnicodeDecodeError，导致 mypy 一条命令都跑不起来；
+# pyproject.toml 按规范恒为 UTF-8，中文注释可安全保留。
+
+[tool.mypy]
+# 类型门禁范围：沿用 2026-12-09 起的口径，只查实现与工具脚本，不查测试。
+files = ["stockgroup", "tools"]
+
+# 消除「Source file found twice under different module names」中止：
+# tests/unit/_hub_sandbox.py 同时被以裸模块名和 tests.unit._hub_sandbox 全限定名引用，
+# mypy 默认按文件所在目录推断包名，两套名字撞车即报错并放弃检查（0 条真实结论）。
+# 打开本项 + mypy_path 指向仓库根后，按仓库根统一解析包名，中止消失。
+explicit_package_bases = true
+mypy_path = "."
+
+# tests/ 暂不纳入门禁：打开后暴露 128 条既有类型错误（30 个文件；arg-type 78、index 13、
+# import-not-found 10、attr-defined 9 等），属历史欠账，须单独立单清偿后再纳入。
+# 这里刻意不用 ignore_errors 掩盖。要临时查看现状（只读，不进门禁）：
+#   PYTHONPATH="vendor" <python> -m mypy --explicit-package-bases stockgroup tools tests
