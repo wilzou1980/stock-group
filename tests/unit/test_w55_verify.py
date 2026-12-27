@@ -25,7 +25,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from _trader_helpers import FakeData, ProbeTrader, bar, holding
+from _trader_helpers import FakeData, ProbeTrader, bar, holding  # type: ignore[import-not-found]  # 同目录测试模块，无包结构
 
 from stockgroup import config
 from stockgroup.account.models import (

@@ -29,7 +29,7 @@ import pytest
 sys.path.insert(0, r"D:\AI文档\软件开发")
 sys.path.insert(0, r"D:\AI文档\软件开发\tests\unit")
 
-import test_add_position as tap  # 只读复用其过五门的 bars/valuation/indicators 构造器
+import test_add_position as tap  # type: ignore[import-not-found]  # 同目录测试模块，无包结构
 
 from stockgroup import config
 from stockgroup.account.models import (
@@ -219,6 +219,7 @@ class _PoolData:
     def moneyflow(self, c: str, a: str) -> None: return None
     def valuation(self, c: str, a: str) -> None: return None
     def hi_lo_52w(self, c: str, a: str) -> None: return None
+    def industry(self, c: str, a: str) -> None: return None
     def close_on(self, c: str, d: str) -> None: return None
 
 

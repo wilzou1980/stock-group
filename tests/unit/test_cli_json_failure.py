@@ -32,6 +32,7 @@ import subprocess
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -421,9 +422,10 @@ def test_data_missing_check_json_and_text(
     assert partial_payload["ok"] is False
     assert partial_payload["code"] == "gate_failure"
     assert partial_payload["exit_code"] == 2
-    assert int(partial_payload["fail"]) >= 1, f"缺当日份必须记 FAIL：{partial_payload!r}"
+    assert int(cast("int", partial_payload["fail"])) >= 1, f"缺当日份必须记 FAIL：{partial_payload!r}"
     details_text = " ".join(
-        str(item.get("message", "")) for item in partial_payload["details"]
+        str(item.get("message", ""))
+        for item in cast("list[dict[str, Any]]", partial_payload["details"])
     )
     # 只在沙箱里造了标的池当日份，故意缺的收盘快照当日份必须被点名
     assert f"snapshot_{compact}.csv" in details_text, (

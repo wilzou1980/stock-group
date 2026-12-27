@@ -29,7 +29,7 @@ import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -180,12 +180,15 @@ def test_k1_src_default_and_source_is_default_follow_switch(
     monkeypatch.setattr(config, "COLLECT_OUT_DIR", collect)
     monkeypatch.setattr(config, "TRADE_DATA_DIR", trade)
     monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw.json", ingest_value="program"))
-    args = SimpleNamespace(src=None)
+    args = cast("Any", SimpleNamespace(src=None))
 
     assert k1._src_path(args) == collect, "program 下 k1 缺省源须为本仓 collect"
     assert k1_ingest.source_is_default(collect) is True
     assert k1_ingest.source_is_default(trade) is False
-    assert k1._src_path(SimpleNamespace(src=str(case_dir / "custom"))) == case_dir / "custom"
+    assert (
+        k1._src_path(cast("Any", SimpleNamespace(src=str(case_dir / "custom"))))
+        == case_dir / "custom"
+    )
 
     monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw2.json", ingest_value="legacy"))
     assert k1._src_path(args) == trade, "legacy 下 k1 缺省源须回落 TRADE_DATA_DIR"
@@ -201,7 +204,7 @@ def test_parser_src_help_mentions_trade_data_root() -> None:
         for action in top._actions
         if action.dest == "command" and getattr(action, "choices", None)
     )
-    k1_parser = subparsers_action.choices["k1"]  # type: ignore[union-attr]
+    k1_parser = cast("Any", subparsers_action).choices["k1"]
     help_text = next(action.help for action in k1_parser._actions if action.dest == "src")
     assert help_text is not None
     assert "缺省 config.TRADE_DATA_DIR" not in help_text

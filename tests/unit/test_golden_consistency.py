@@ -12,7 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
-from conftest import load_golden
+from conftest import load_golden  # type: ignore[import-not-found]  # 仓库根 conftest，无包结构
 
 PRINCIPAL_CENTS = 20000000
 ACCOUNT_IDS = ("rightlong", "leftlong", "right")

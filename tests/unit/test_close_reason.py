@@ -28,7 +28,7 @@ import sqlite3
 from datetime import date
 from pathlib import Path
 
-from _trader_helpers import FakeData, bar, holding
+from _trader_helpers import FakeData, bar, holding  # type: ignore[import-not-found]  # 同目录测试模块，无包结构
 
 from stockgroup.account.models import (
     CLOSE_REASON_ACTIVE_STOP,

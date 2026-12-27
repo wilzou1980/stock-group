@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -26,7 +27,7 @@ _TMP_ROOT = _REPO_ROOT / "data" / "tmp" / "collect_meta_w37"
 
 
 @pytest.fixture(scope="module")
-def work_dir() -> Path:
+def work_dir() -> Iterator[Path]:
     _TMP_ROOT.mkdir(parents=True, exist_ok=True)
     yield _TMP_ROOT
     if _TMP_ROOT.exists():

@@ -15,6 +15,7 @@ import shutil
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -140,11 +141,11 @@ def test_repeat_run_is_idempotent(case_dir: Path) -> None:
     _write_moneyflow(src / f"moneyflow_{DAY}.csv", [_row("000001", wind_main_net_20d="54408.63")])
     _write_moneyflow(dst / f"moneyflow_{DAY}.csv", [_row("000001")])
 
-    first = backfill.run([DAY], src, dst, apply=True)
+    first = cast("dict[str, Any]", backfill.run([DAY], src, dst, apply=True))
     assert first["filled_rows"] == 1, first
     snapshot = (dst / f"moneyflow_{DAY}.csv").read_bytes()
 
-    second = backfill.run([DAY], src, dst, apply=True)
+    second = cast("dict[str, Any]", backfill.run([DAY], src, dst, apply=True))
     assert second["filled_rows"] == 0, second
     assert second["days"][0]["state"] == "no_change", second["days"][0]
     assert (dst / f"moneyflow_{DAY}.csv").read_bytes() == snapshot
@@ -156,7 +157,7 @@ def test_missing_bot_file_is_reported_not_raised(case_dir: Path) -> None:
     dst = case_dir / "dst"
     _write_moneyflow(dst / f"moneyflow_{DAY}.csv", [_row("000001")])
 
-    result = backfill.run([DAY], src, dst, apply=True)
+    result = cast("dict[str, Any]", backfill.run([DAY], src, dst, apply=True))
     assert result["filled_rows"] == 0, result
     skipped = result["skipped_days"]
     assert len(skipped) == 1, result
@@ -168,7 +169,7 @@ def test_missing_bot_file_is_reported_not_raised(case_dir: Path) -> None:
     src_only = case_dir / "src_only"
     dst_only = case_dir / "dst_empty"
     _write_moneyflow(src_only / f"moneyflow_{DAY}.csv", [_row("000001", wind_days_20d="3")])
-    result2 = backfill.run([DAY], src_only, dst_only, apply=True)
+    result2 = cast("dict[str, Any]", backfill.run([DAY], src_only, dst_only, apply=True))
     assert result2["skipped_days"][0]["state"] == "missing_dst", result2
     assert not (dst_only / f"moneyflow_{DAY}.csv").exists(), "目标缺失时不得凭空新建文件"
 

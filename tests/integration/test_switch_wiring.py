@@ -29,6 +29,47 @@ from typing import Any
 
 import pytest
 
+
+def _tap(bucket: list[Any], item: Any, value: Any) -> Any:
+    """先往 `bucket` 记一笔，再把 `value` 原样返回。
+
+    功能：替代 `(bucket.append(x), value)[1]` 与 `bucket.append(x) or v` 的写法，
+        求值顺序与返回值保持不变。
+    参数：
+        bucket: 记录用的列表。
+        item: 要记录的元素。
+        value: 原样返回的值。
+    返回：`value`。
+    异常：无。
+    副作用：向 `bucket` 追加一个元素。
+    """
+    bucket.append(item)
+    return value
+
+
+def _stage_stub(
+    bucket: list[str], call_name: str, progress: Any, name: str, outcome: Any
+) -> bool:
+    """阶段桩：记一笔调用名，写进度与消息，返回 True。
+
+    功能：供 `run` 全流程用例替换各阶段函数，行为与原内联匿名函数一致。
+    参数：
+        bucket: 记录阶段调用名的列表。
+        call_name: 本次调用的阶段名（记入 bucket）。
+        progress: 进度对象。
+        name: 阶段键名。
+        outcome: 结果对象。
+    返回：True（桩恒成功）。
+    异常：无。
+    副作用：写 `bucket`、`progress` 与 `outcome.messages`。
+    """
+    bucket.append(call_name)
+    progress.begin(name, "桩")
+    progress.end(name, "OK", f"桩：{name} 完成")
+    outcome.messages[name] = f"桩：{name} 完成"
+    return True
+
+
 from stockgroup import config
 from stockgroup.cli import commands, report_run, trader_run
 from stockgroup.cli import main as cli_main
@@ -240,7 +281,9 @@ def test_a02_collect_legacy_no_new_files_and_no_source_switch(
     monkeypatch.setattr(
         store,
         "ingest_all",
-        lambda conn: (seen_roots.append(config.TRADE_DATA_DIR), IngestStat(files=0, rows=0))[1],
+        lambda conn: _tap(
+            seen_roots, config.TRADE_DATA_DIR, IngestStat(files=0, rows=0)
+        ),
     )
     before = sorted(p.relative_to(sandbox.collect) for p in sandbox.collect.rglob("*"))
     code = cli_main(["collect", AS_OF_TEXT, "--db", str(sandbox.db), "--json"])
@@ -497,7 +540,7 @@ def test_a10_gate_legacy_in_run_stages(
     args = argparse.Namespace(db=str(sandbox.db), json_output=True, send_mail=False)
     check_calls: list[int] = []
     gates_calls: list[int] = []
-    monkeypatch.setattr(commands, "cmd_check", lambda *a, **k: check_calls.append(1) or 0)
+    monkeypatch.setattr(commands, "cmd_check", lambda *a, **k: _tap(check_calls, 1, 0))
     monkeypatch.setattr(runner, "run_gates", lambda *a, **k: gates_calls.append(1))
 
     assert runner._stage_check(progress, outcome, args, AS_OF) is True
@@ -1283,12 +1326,8 @@ def test_a25_run_program_all_stages(
                 runner,
                 _stage_function_name(stage_name),
                 lambda progress, outcome, *a, _name=stage_name, _call=call_name, **k: (
-                    calls.append(_call),
-                    progress.begin(_name, "桩"),
-                    progress.end(_name, "OK", f"桩：{_name} 完成"),
-                    outcome.messages.__setitem__(_name, f"桩：{_name} 完成"),
-                    True,
-                )[-1],
+                    _stage_stub(calls, _call, progress, _name, outcome)
+                ),
             )
 
     def _stub_recheck(progress: RunProgress, outcome: runner._Outcome, *a: Any, **k: Any) -> bool:

@@ -30,8 +30,27 @@ from collections.abc import Iterator
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+
+
+def _tap(bucket: list[Any], item: Any, value: Any) -> Any:
+    """先往 `bucket` 记一笔，再把 `value` 原样返回。
+
+    功能：替代 `(bucket.append(x), value)[1]` 的写法——类型检查禁止
+        把 `list.append` 当表达式取返回值，而求值顺序必须保持不变。
+    参数：
+        bucket: 记录用的列表。
+        item: 要记录的元素。
+        value: 原样返回的值。
+    返回：`value`。
+    异常：无。
+    副作用：向 `bucket` 追加一个元素。
+    """
+    bucket.append(item)
+    return value
+
 
 from stockgroup.data import contracts
 from stockgroup.data import wind as wind_mod
@@ -563,7 +582,7 @@ def _patch_moneyflow_deps(
             lambda hub_root: [hub / moneyflow_a.MONEYFLOW_SUBDIR],
         )
     monkeypatch.setattr(
-        moneyflow_a, "fetch_tx_rank", lambda: (calls.append("rank"), rank or {})[1]
+        moneyflow_a, "fetch_tx_rank", lambda: _tap(calls, "rank", rank or {})
     )
 
     def _probe(
@@ -576,13 +595,12 @@ def _patch_moneyflow_deps(
     monkeypatch.setattr(
         moneyflow_a,
         "fetch_many",
-        lambda codes, fetcher, **kwargs: (
-            calls.append("fetch_many"),
-            (flows or {}, failures or [], len(codes), 0),
-        )[1],
+        lambda codes, fetcher, **kwargs: _tap(
+            calls, "fetch_many", (flows or {}, failures or [], len(codes), 0)
+        ),
     )
     monkeypatch.setattr(
-        moneyflow_a, "fetch_wind_flow", lambda codes: (calls.append("wind"), ({}, []))[1]
+        moneyflow_a, "fetch_wind_flow", lambda codes: _tap(calls, "wind", ({}, []))
     )
     return calls
 
@@ -635,7 +653,7 @@ def test_valuation_file_path_does_not_call_f10(
     monkeypatch.setattr(valuation_a.fin_a, "fetch_valuation_metrics", _forbidden)
     rows, checks, gaps = valuation_a.load_valuation(case_dir / "collect", DAY, hub)
     assert checks["indicators_source"] == "file"
-    assert checks["indicators_path"].endswith(f"indicators_{COMPACT}.csv")
+    assert cast(str, checks["indicators_path"]).endswith(f"indicators_{COMPACT}.csv")
     assert checks["pe_ttm_nonnull"] == 2
     assert checks["ps_ttm_nonnull"] == 2
     assert {row["code"]: row["pe_ttm"] for row in rows} == {
@@ -698,8 +716,8 @@ def test_moneyflow_fallback_replay_uses_cache_and_flow_last_date(
     rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
     assert checks["fallback_used"] is True
     assert checks["fallback_source_date"] == "20261219"
-    assert checks["fallback_file"].endswith("moneyflow_20261219.csv")
-    assert checks["flow_last_date_source"].startswith("缓存回放行原值")
+    assert cast(str, checks["fallback_file"]).endswith("moneyflow_20261219.csv")
+    assert cast(str, checks["flow_last_date_source"]).startswith("缓存回放行原值")
     for key in (
         "main_net_20d_nonnull",
         "main_net_20d_pct_nonnull",
@@ -748,7 +766,7 @@ def test_moneyflow_realtime_does_not_read_cache(
     monkeypatch.setattr(
         moneyflow_a,
         "_read_replay_file",
-        lambda path: (called_read.append(str(path)), None)[1],
+        lambda path: _tap(called_read, str(path), None),
     )
     monkeypatch.setattr(
         moneyflow_a,
@@ -767,7 +785,7 @@ def test_moneyflow_realtime_does_not_read_cache(
     assert called_read == [], "实时分支不得触碰回放文件"
     assert checks["fallback_used"] is False
     assert checks["fallback_source_date"] == ""
-    assert checks["flow_last_date_source"].startswith("东财日线末根")
+    assert cast(str, checks["flow_last_date_source"]).startswith("东财日线末根")
     assert {row["code"]: row["main_net_20d"] for row in rows} == {
         "000001": "111",
         "600519": "111",
@@ -788,7 +806,7 @@ def test_moneyflow_replay_rejects_future_cache(
     _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
     rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
     assert checks["fallback_source_date"] == "20261219"
-    assert checks["fallback_file"].endswith("moneyflow_20261219.csv")
+    assert cast(str, checks["fallback_file"]).endswith("moneyflow_20261219.csv")
     assert {row["code"]: row["main_net_20d"] for row in rows}["000001"] == "PAST"
 
 
@@ -807,7 +825,7 @@ def test_moneyflow_replay_skips_all_blank_cache(
     _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
     rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
     assert checks["fallback_source_date"] == "20261218"
-    assert checks["fallback_file"].endswith("moneyflow_20261218.csv")
+    assert cast(str, checks["fallback_file"]).endswith("moneyflow_20261218.csv")
     assert {row["code"]: row["main_net_20d"] for row in rows}["000001"] == "OLDER_OK"
 
 

@@ -541,10 +541,9 @@ def test_sector_cap_counts_existing_holdings() -> None:
     codes = ["600930", "601398", "603883"]
     plans = {code: _plan(code) for code in codes}
     trader = FakeTrader("rightlong", plans)
-    port = FakePort(
-        {code: 424 for code in codes},
-        {code: "医药商业" for code in codes} | {"600036": "医药商业"},
-    )
+    industries: dict[str, str | None] = {code: "医药商业" for code in codes}
+    industries["600036"] = "医药商业"
+    port = FakePort({code: 424 for code in codes}, industries)
     orders = _build(
         trader, [_candidate(code) for code in codes], port, holdings=[_holding("600036")]
     )

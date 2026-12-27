@@ -23,7 +23,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from conftest import load_golden
+from conftest import load_golden  # type: ignore[import-not-found]  # 仓库根 conftest，无包结构
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SEED_FILE = Path(__file__).resolve().parents[1] / "fixtures" / "seed_20261204.sql"

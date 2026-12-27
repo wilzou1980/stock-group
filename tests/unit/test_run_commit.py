@@ -32,6 +32,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -187,11 +188,8 @@ def test_run_commit_flag_defaults_false() -> None:
     with_flag = parser.parse_args(["run", AS_OF, "--commit"])
     assert without.commit is False
     assert with_flag.commit is True
-    commit_action = next(
-        action
-        for action in parser._subparsers._group_actions[0].choices["run"]._actions
-        if action.dest == "commit"
-    )
+    run_actions = cast("Any", parser._subparsers)._group_actions[0].choices["run"]._actions
+    commit_action = next(action for action in run_actions if action.dest == "commit")
     assert "默认 false" in commit_action.help
 
 
@@ -342,7 +340,7 @@ def test_commit_failure_fails_stage_and_keeps_partial_totals(
     real = runner._commit_one_trader
     calls = {"count": 0}
 
-    def failing(conn: object, account: object, payload: object, *rest: object) -> object:
+    def failing(conn: Any, account: Any, payload: dict[str, Any], *rest: Any) -> Any:
         """第二位交易员的落库替身：直接抛门禁失败。"""
         calls["count"] += 1
         if calls["count"] == 2:

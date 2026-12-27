@@ -128,6 +128,21 @@ class _ExitData:
         """不提供 52 周高低。"""
         return None
 
+    def industry(self, code: str, as_of: str) -> str | None:
+        """假实现：不提供行业归属。
+
+        功能：满足 `DataPort` 协议（同板块判据按「无行业」处理）。
+        参数：
+            code: 股票代码。
+            as_of: 复盘日。
+        返回：
+            None。
+        异常：无。
+        副作用：无。
+        """
+        del code, as_of
+        return None
+
     def close_on(self, code: str, day: str) -> int | None:
         """按日取收盘价（本文件未使用）。"""
         return None

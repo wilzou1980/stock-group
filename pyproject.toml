@@ -5,8 +5,9 @@
 # pyproject.toml 按规范恒为 UTF-8，中文注释可安全保留。
 
 [tool.mypy]
-# 类型门禁范围：沿用 2026-12-09 起的口径，只查实现与工具脚本，不查测试。
-files = ["stockgroup", "tools"]
+# 类型门禁范围：实现 + 工具脚本 + 测试，全仓 Python 源码一个不漏。
+# tests 于 2026-12-27 纳入（W250 清完 128 条历史类型错误、W251 独立验收复跑 0 错误后）。
+files = ["stockgroup", "tools", "tests"]
 
 # 消除「Source file found twice under different module names」中止：
 # tests/unit/_hub_sandbox.py 同时被以裸模块名和 tests.unit._hub_sandbox 全限定名引用，
@@ -15,7 +16,7 @@ files = ["stockgroup", "tools"]
 explicit_package_bases = true
 mypy_path = "."
 
-# tests/ 暂不纳入门禁：打开后暴露 128 条既有类型错误（30 个文件；arg-type 78、index 13、
-# import-not-found 10、attr-defined 9 等），属历史欠账，须单独立单清偿后再纳入。
-# 这里刻意不用 ignore_errors 掩盖。要临时查看现状（只读，不进门禁）：
+# tests/ 已进本门禁：断言零删改、用例数不变（1176）、错误数 0 是纳入前提，不是结果。
+# 新增测试代码若引入类型错误，门禁直接红——不许用 ignore_errors 或在 files 里摘掉 tests 绕开。
+# 查单点细节时仍可显式指定范围：
 #   PYTHONPATH="vendor" <python> -m mypy --explicit-package-bases stockgroup tools tests

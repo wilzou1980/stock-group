@@ -27,7 +27,7 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-from _trader_helpers import PLUGIN_CLASSES, build_ban_db
+from _trader_helpers import PLUGIN_CLASSES, build_ban_db  # type: ignore[import-not-found]  # 同目录测试模块，无包结构
 
 from stockgroup.traders.rightlong import RightLongTrader
 

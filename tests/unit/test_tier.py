@@ -15,9 +15,10 @@ lite 要求「无 Wind20 **且**有东财 20 日」，两者都没有的归 none
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import cast
 
 import pytest
-from conftest import load_golden
+from conftest import load_golden  # type: ignore[import-not-found]  # 仓库根 conftest，无包结构
 
 # 允许的枚举值（csv-contracts.md §3.5 契约：只允许这三种，出现第四值即 FAIL）
 ALLOWED_M1_MODES: frozenset[str] = frozenset({"full", "lite", "none"})
@@ -232,6 +233,6 @@ def test_pct_use_decimal_not_float() -> None:
     for account_id, account in golden["accounts"].items():
         raw = account["profit_cum_pct"]
         assert Decimal(raw) == Decimal(raw), f"{account_id} 的 profit_cum_pct 无法无损转 Decimal：{raw!r}"
-        assert Decimal(raw).as_tuple().exponent <= -1 or Decimal(raw) == 0, (
+        assert cast(int, Decimal(raw).as_tuple().exponent) <= -1 or Decimal(raw) == 0, (
             f"{account_id} 的 profit_cum_pct 应为带小数的百分数，实得 {raw!r}"
         )

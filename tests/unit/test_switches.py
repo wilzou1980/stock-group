@@ -28,12 +28,13 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import socket
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -163,11 +164,30 @@ def _guard_real_switches_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     monkeypatch.setattr(config, "SWITCHES_FILE", tmp_path / "absent_switches.json")
 
 
-class _Args:
+class _Args(argparse.Namespace):
     """替身命令行参数对象：只带 `run_switches` 会读的 `json_output` 属性。"""
 
     def __init__(self, json_output: bool) -> None:
+        super().__init__()
         self.json_output = json_output
+
+
+def _report_dict() -> dict[str, Any]:
+    """把 `config.switch_report()` 窄化成可下标字典。
+
+    功能：
+        生产侧返回类型是 `dict[str, object]`，逐键访问需先窄化；
+        本函数只做类型收窄，不改任何取值逻辑。
+
+    参数：无。
+
+    返回：`switch_report()` 的同一份字典。
+
+    异常：无（透传 switch_report 的异常）。
+
+    副作用：无（复用同一次读取）。
+    """
+    return cast("dict[str, Any]", config.switch_report())
 
 
 # ---------- 一、九行文本与列值 ----------
@@ -192,7 +212,7 @@ def test_switches_text_nine_lines_fixed_order_columns(
         tmp_path / "switches.json", {"default": "legacy", "modules": {}}
     )
     _point_to(monkeypatch, switches_file)
-    report = config.switch_report()
+    report = _report_dict()
     text = render_text(report)
     lines = text.splitlines()
     assert len(lines) == 9
@@ -244,7 +264,7 @@ def test_switches_json_shape_and_key_order() -> None:
     异常：断言失败即不符合契约。
     副作用：无。
     """
-    report = config.switch_report()
+    report = _report_dict()
     payload = json.dumps(report, ensure_ascii=False)
     parsed: dict[str, Any] = json.loads(payload)
     assert set(parsed) == {"switches", "default_missing", "switches_file"}
@@ -285,7 +305,7 @@ def test_source_of_both_values_per_module(
     )
     _point_to(monkeypatch, switches_file)
     assert config.source_of(module) == value
-    report = config.switch_report()
+    report = _report_dict()
     item = report["switches"][module]
     assert item == {"source": value, "kind": EXPECTED_KIND[module]}
     for other in EXPECTED_ORDER:
@@ -319,7 +339,7 @@ def test_source_of_uses_file_default_when_module_missing(
     )
     _point_to(monkeypatch, switches_file)
     assert config.source_of("gate") == expected
-    report = config.switch_report()
+    report = _report_dict()
     assert report["default_missing"] is False
     assert {item["source"] for item in report["switches"].values()} == {expected}
 
@@ -336,7 +356,7 @@ def test_missing_file_falls_back_to_program_and_marks_missing() -> None:
     异常：断言失败即不符合契约。
     副作用：只读不存在的路径。
     """
-    report = config.switch_report()
+    report = _report_dict()
     assert report["default_missing"] is True
     assert {item["source"] for item in report["switches"].values()} == {"program"}
     text = render_text(report)
@@ -360,7 +380,7 @@ def test_missing_default_key_falls_back_to_program_and_marks_missing(
         tmp_path / "switches.json", {"modules": {"gate": "legacy"}}
     )
     _point_to(monkeypatch, switches_file)
-    report = config.switch_report()
+    report = _report_dict()
     assert report["default_missing"] is True
     assert report["switches"]["gate"]["source"] == "legacy"
     assert report["switches"]["ingest"]["source"] == "program"
@@ -599,7 +619,7 @@ def test_ui_subcommand_registered_with_only_port_and_quiet() -> None:
     subparsers_action = next(
         action for action in top._actions if action.dest == "command"
     )  # type: ignore[attr-defined]
-    ui_choice = subparsers_action.choices["ui"]
+    ui_choice = cast("Any", subparsers_action).choices["ui"]
     option_strings = {
         option
         for action in ui_choice._actions  # type: ignore[attr-defined]

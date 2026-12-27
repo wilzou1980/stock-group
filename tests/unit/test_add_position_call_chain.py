@@ -31,7 +31,7 @@ from typing import Any
 # 复用同目录已有的、能过 L_S 五门的 bars/valuation/indicators 构造器（只读引用）
 sys.path.insert(0, r"D:\AI文档\软件开发\tests\unit")
 
-import test_add_position as tap
+import test_add_position as tap  # type: ignore[import-not-found]  # 同目录测试模块，无包结构
 
 from stockgroup import config
 from stockgroup.account.models import SIDE_BUY, Holding

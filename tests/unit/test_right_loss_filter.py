@@ -240,6 +240,46 @@ class _FakePort:
         rows = self._bars.get(code, [])
         return rows[-count:] if count > 0 else rows
 
+    def industry(self, code: str, as_of: str) -> str | None:
+        """假实现：不提供行业归属。
+
+        功能：满足 `DataPort` 协议（同板块判据按「无行业」处理）。
+        参数：
+            code: 股票代码。
+            as_of: 复盘日。
+        返回：
+            None。
+        异常：无。
+        副作用：无。
+        """
+        del code, as_of
+        return None
+
+    def snapshot(self, code: str, as_of: str) -> dict[str, Any] | None:
+        """假实现：选股段不消费快照。"""
+        del code, as_of
+        return None
+
+    def moneyflow(self, code: str, as_of: str) -> dict[str, Any] | None:
+        """假实现：选股段不消费资金流。"""
+        del code, as_of
+        return None
+
+    def valuation(self, code: str, as_of: str) -> dict[str, Any] | None:
+        """假实现：选股段不消费估值。"""
+        del code, as_of
+        return None
+
+    def hi_lo_52w(self, code: str, as_of: str) -> tuple[int, int] | None:
+        """假实现：选股段不消费 52 周高低。"""
+        del code, as_of
+        return None
+
+    def close_on(self, code: str, day: str) -> int | None:
+        """假实现：选股段不消费历史收盘。"""
+        del code, day
+        return None
+
 
 def _pool_row(code: str, name: str = "", st: int = 0, delist: str = "0") -> dict[str, Any]:
     """造一行标的池记录。
@@ -450,7 +490,7 @@ def test_total_counts_after_st_and_delist() -> None:
         _pool_row("000012", st=1),
         _pool_row("000013", delist="1"),
     ]
-    indicators = {
+    indicators: dict[str, dict[str, Any] | None] = {
         "000010": _ind("1.0", "1.0"),
         "000011": _ind("1.0", "1.0"),
         "000012": _ind("1.0", "1.0"),
@@ -488,7 +528,7 @@ def test_funnel_subtraction_balances() -> None:
         _pool_row("000022"),
         _pool_row("000023"),
     ]
-    indicators = {
+    indicators: dict[str, dict[str, Any] | None] = {
         "000020": _ind("1.0", "1.0"),
         "000021": _ind("-1.0", "1.0"),
         "000022": _ind("1.0", "-1.0"),
@@ -595,7 +635,8 @@ def test_fin_decimal_keeps_sign() -> None:
     副作用：无。
     """
     assert right._fin_decimal("-0.0000001") == Decimal("-0.0000001")
-    assert right._fin_decimal("-0.0000001") < 0
+    tiny = right._fin_decimal("-0.0000001")
+    assert tiny is not None and tiny < 0
     assert right._fin_decimal("1.5") == Decimal("1.5")
 
 

@@ -17,7 +17,7 @@ from __future__ import annotations
 import csv
 import hashlib
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -203,12 +203,12 @@ def test_funnel_reuses_shared_judge(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(gates, "check_funnel", lambda *_a, **_kw: None)
 
-    ok = gates._gate_funnel(config.ACCOUNT_IDS and "2026-12-04", object())
+    ok = gates._gate_funnel(config.ACCOUNT_IDS and "2026-12-04", cast("Any", object()))
     assert ok.status == gates.ITEM_OK
     assert "qual 10" in ok.detail
 
     monkeypatch.setattr(gates, "check_funnel", lambda *_a, **_kw: "漏斗差 1")
-    bad = gates._gate_funnel("2026-12-04", object())
+    bad = gates._gate_funnel("2026-12-04", cast("Any", object()))
     assert bad.status == gates.ITEM_FAIL
     assert "漏斗差 1" in bad.detail
 
@@ -220,7 +220,7 @@ def test_funnel_scan_exception_becomes_one_failure(monkeypatch: pytest.MonkeyPat
         raise RuntimeError("port down")
 
     monkeypatch.setattr(gates, "scan_shape_pool", explode)
-    result = gates._gate_funnel("2026-12-04", object())
+    result = gates._gate_funnel("2026-12-04", cast("Any", object()))
     assert result.status == gates.ITEM_FAIL
     assert "右交全池扫描失败：port down" in result.detail
 
@@ -435,7 +435,7 @@ def test_run_gates_stage5_defers_only_report_items(monkeypatch: pytest.MonkeyPat
         _balanced_payloads(),
         _screen(),
         detail,
-        object(),
+        cast("Any", object()),
         include_report_items=False,
     )
 
@@ -516,7 +516,7 @@ def test_run_gates_propagates_a_single_item_failure(monkeypatch: pytest.MonkeyPa
         _balanced_payloads(),
         _screen(),
         detail,
-        object(),
+        cast("Any", object()),
         include_report_items=True,
     )
 

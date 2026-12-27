@@ -750,6 +750,7 @@ def test_restore_cleans_tmp_residue_in_collect(sandbox: Any) -> None:
     (residue_dir / "inner.csv").write_text("x\n", encoding="utf-8")
 
     snap = rollback.prepare(RUN_DATE, RUN_COMPACT)
+    assert snap.collect_copy is not None, "快照必须带采集副本目录"
     assert (snap.collect_copy / "bars.csv-tmp").is_file(), (
         "前置：残留应被拍进快照，否则本用例验不到清理逻辑"
     )

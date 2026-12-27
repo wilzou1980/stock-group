@@ -39,6 +39,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import date
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -604,7 +605,7 @@ def test_commit_flag_absent_by_default() -> None:
     # help 文案必须写明「默认 false」（契约 §八 防误操作要求）
     commit_action = next(
         action
-        for action in parser._subparsers._group_actions[0].choices["trader"]._actions
+    for action in cast("Any", parser._subparsers)._group_actions[0].choices["trader"]._actions
         if action.dest == "commit"
     )
     assert "默认 false" in commit_action.help
