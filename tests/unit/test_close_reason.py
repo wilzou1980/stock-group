@@ -107,7 +107,9 @@ def _trade_columns(conn: sqlite3.Connection) -> dict[str, str]:
     return {str(row["name"]): str(row["type"]) for row in rows}
 
 
-def _insert_trade(conn: sqlite3.Connection, op_type: str, close_reason: str | None) -> str:
+def _insert_trade(
+    conn: sqlite3.Connection, op_type: str, close_reason: str | None
+) -> str:
     """尝试插入一笔卖出，返回结果字符串而不抛异常。
 
     功能：把「成功 / 被 CHECK 拒绝」两种结果都变成可断言的返回值，
@@ -221,7 +223,9 @@ def test_migration_006_accepts_all_five_reasons() -> None:
     conn = _connect_memory()
     for reason in EXPECTED_REASONS:
         result = _insert_trade(conn, OP_TYPE_STOP_LOSS, reason)
-        assert result == "OK", f"合法枚举 {reason!r} 应插入成功，实得 {result}（Q-36 §3.1）"
+        assert result == "OK", (
+            f"合法枚举 {reason!r} 应插入成功，实得 {result}（Q-36 §3.1）"
+        )
 
 
 def test_migration_006_rejects_lookalike_reason() -> None:
@@ -455,10 +459,14 @@ def test_five_percent_line_marks_active_stop() -> None:
     # 5% 线 = 4750 分；最低价 4700 直接击穿，走乙分支
     hit = [bar(4800, 4850, 4700, 4720)]
 
-    decisions = trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: hit}))
+    decisions = trader.apply_stops(
+        [held], date(2026, 12, 2), FakeData({held.code: hit})
+    )
 
     assert len(decisions) == 1, f"跌破 5% 线应产出 1 条离场判定，实得 {len(decisions)}"
-    assert decisions[0].source == "乙-5%线", f"来源应为乙-5%线，实得 {decisions[0].source!r}"
+    assert decisions[0].source == "乙-5%线", (
+        f"来源应为乙-5%线，实得 {decisions[0].source!r}"
+    )
     assert decisions[0].close_reason == CLOSE_REASON_ACTIVE_STOP, (
         f"乙-5% 线的 close_reason 应为「主动止损」，实得 {decisions[0].close_reason!r}"
         "（Q-36 §3.2）"
@@ -488,10 +496,16 @@ def test_stop_price_line_marks_active_stop() -> None:
         bar(4880, 4890, 4800, 4870),
     ]
 
-    decisions = trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: three_days}))
+    decisions = trader.apply_stops(
+        [held], date(2026, 12, 2), FakeData({held.code: three_days})
+    )
 
-    assert len(decisions) == 1, f"连续 3 日破止损价应产出 1 条判定，实得 {len(decisions)}"
-    assert decisions[0].source == "甲-止损价", f"来源应为甲-止损价，实得 {decisions[0].source!r}"
+    assert len(decisions) == 1, (
+        f"连续 3 日破止损价应产出 1 条判定，实得 {len(decisions)}"
+    )
+    assert decisions[0].source == "甲-止损价", (
+        f"来源应为甲-止损价，实得 {decisions[0].source!r}"
+    )
     assert decisions[0].close_reason == CLOSE_REASON_ACTIVE_STOP, (
         f"甲-止损价线的 close_reason 应为「主动止损」，实得 {decisions[0].close_reason!r}"
     )
@@ -538,10 +552,16 @@ def test_chandelier_line_marks_chandelier_exit_and_stop_loss() -> None:
         bar(5050, 5060, 4900, 5000),
     ]
 
-    decisions = trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: three_days}))
+    decisions = trader.apply_stops(
+        [held], date(2026, 12, 2), FakeData({held.code: three_days})
+    )
 
-    assert len(decisions) == 1, f"连续 3 日收盘低于吊灯线应产出 1 条判定，实得 {len(decisions)}"
-    assert decisions[0].source == "甲-吊灯", f"来源应为甲-吊灯，实得 {decisions[0].source!r}"
+    assert len(decisions) == 1, (
+        f"连续 3 日收盘低于吊灯线应产出 1 条判定，实得 {len(decisions)}"
+    )
+    assert decisions[0].source == "甲-吊灯", (
+        f"来源应为甲-吊灯，实得 {decisions[0].source!r}"
+    )
     assert decisions[0].close_reason == CLOSE_REASON_CHANDELIER, (
         f"甲-吊灯线的 close_reason 应为「吊灯离场」，实得 {decisions[0].close_reason!r}"
         "（Q-36 §3.3：必须与主动止损分开统计）"
@@ -571,6 +591,8 @@ def test_no_decision_yields_no_close_reason() -> None:
     # 收盘全在止损价 4900 之上，最低价在 5% 线 4750 之上
     safe = [bar(5000, 5050, 4950, 5000), bar(5000, 5050, 4950, 5010)]
 
-    decisions = trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: safe}))
+    decisions = trader.apply_stops(
+        [held], date(2026, 12, 2), FakeData({held.code: safe})
+    )
 
     assert decisions == [], f"未触发任何线时不应产出判定，实得 {decisions}"

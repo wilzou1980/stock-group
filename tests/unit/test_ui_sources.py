@@ -92,22 +92,214 @@ BAR_ROWS: tuple[tuple[Any, ...], ...] = (
 
 # 持仓行：order by account_id, code → 002155 / 000001 / 600036 / 601398
 HOLDING_ROWS: tuple[tuple[Any, ...], ...] = (
-    ("leftlong", "002155", "湖南黄金", 3500, 5801240, 1657, 1610, 1593, "2026-11-20", TS, TS),
-    ("rightlong", "000001", "平安银行", 200, 200000, 1000, 900, 950, "2026-12-02", TS, TS),
-    ("rightlong", "600036", "招商银行", 1000, 500000, 500, 480, 470, "2026-11-01", TS, TS),
-    ("rightlong", "601398", "工商银行", 7700, 6492200, 843, 800, 820, "2026-12-01", TS, TS),
+    (
+        "leftlong",
+        "002155",
+        "湖南黄金",
+        3500,
+        5801240,
+        1657,
+        1610,
+        1593,
+        "2026-11-20",
+        TS,
+        TS,
+    ),
+    (
+        "rightlong",
+        "000001",
+        "平安银行",
+        200,
+        200000,
+        1000,
+        900,
+        950,
+        "2026-12-02",
+        TS,
+        TS,
+    ),
+    (
+        "rightlong",
+        "600036",
+        "招商银行",
+        1000,
+        500000,
+        500,
+        480,
+        470,
+        "2026-11-01",
+        TS,
+        TS,
+    ),
+    (
+        "rightlong",
+        "601398",
+        "工商银行",
+        7700,
+        6492200,
+        843,
+        800,
+        820,
+        "2026-12-01",
+        TS,
+        TS,
+    ),
 )
 
 # 成交行：字段顺序即读取器 SELECT 顺序；12-03（超 6 日）与 12-12（未来）都应被排除
 TRADE_ROWS: tuple[tuple[Any, ...], ...] = (
-    (1, "rightlong", "600036", "招商银行", "卖出", 1500, 4224, None, 6330931, 1901, 3168, "2026-12-11", "止盈", "估值分位止盈", "逻辑失效", TS, TS),
-    (2, "leftlong", "002155", "湖南黄金", "买入", 3500, 1657, 5801240, None, 869, 0, "2026-12-10", "买入", "首次建仓", None, TS, TS),
-    (3, "rightlong", "601398", "工商银行", "买入", 7700, 843, 6492200, None, 1950, 0, "2026-12-09", "买入", "计划内建仓", None, TS, TS),
-    (4, "rightlong", "600036", "招商银行", "买入", 1500, 4100, 6150000, None, 1845, 0, "2026-12-08", "买入", "加仓", None, TS, TS),
-    (5, "leftlong", "002155", "湖南黄金", "卖出", 500, 1700, None, 848500, 255, 850, "2026-12-07", "止损", "触发止损线", "主动止损", TS, TS),
-    (6, "right", "000001", "平安银行", "买入", 200, 1000, 200000, None, 60, 0, "2026-12-04", "买入", "试仓", None, TS, TS),
-    (7, "right", "000001", "平安银行", "卖出", 200, 990, None, 197000, 60, 99, "2026-12-03", "止损", "跌破止损", "主动止损", TS, TS),
-    (8, "rightlong", "601398", "工商银行", "买入", 100, 900, 90000, None, 27, 0, "2026-12-12", "买入", "未来单", None, TS, TS),
+    (
+        1,
+        "rightlong",
+        "600036",
+        "招商银行",
+        "卖出",
+        1500,
+        4224,
+        None,
+        6330931,
+        1901,
+        3168,
+        "2026-12-11",
+        "止盈",
+        "估值分位止盈",
+        "逻辑失效",
+        TS,
+        TS,
+    ),
+    (
+        2,
+        "leftlong",
+        "002155",
+        "湖南黄金",
+        "买入",
+        3500,
+        1657,
+        5801240,
+        None,
+        869,
+        0,
+        "2026-12-10",
+        "买入",
+        "首次建仓",
+        None,
+        TS,
+        TS,
+    ),
+    (
+        3,
+        "rightlong",
+        "601398",
+        "工商银行",
+        "买入",
+        7700,
+        843,
+        6492200,
+        None,
+        1950,
+        0,
+        "2026-12-09",
+        "买入",
+        "计划内建仓",
+        None,
+        TS,
+        TS,
+    ),
+    (
+        4,
+        "rightlong",
+        "600036",
+        "招商银行",
+        "买入",
+        1500,
+        4100,
+        6150000,
+        None,
+        1845,
+        0,
+        "2026-12-08",
+        "买入",
+        "加仓",
+        None,
+        TS,
+        TS,
+    ),
+    (
+        5,
+        "leftlong",
+        "002155",
+        "湖南黄金",
+        "卖出",
+        500,
+        1700,
+        None,
+        848500,
+        255,
+        850,
+        "2026-12-07",
+        "止损",
+        "触发止损线",
+        "主动止损",
+        TS,
+        TS,
+    ),
+    (
+        6,
+        "right",
+        "000001",
+        "平安银行",
+        "买入",
+        200,
+        1000,
+        200000,
+        None,
+        60,
+        0,
+        "2026-12-04",
+        "买入",
+        "试仓",
+        None,
+        TS,
+        TS,
+    ),
+    (
+        7,
+        "right",
+        "000001",
+        "平安银行",
+        "卖出",
+        200,
+        990,
+        None,
+        197000,
+        60,
+        99,
+        "2026-12-03",
+        "止损",
+        "跌破止损",
+        "主动止损",
+        TS,
+        TS,
+    ),
+    (
+        8,
+        "rightlong",
+        "601398",
+        "工商银行",
+        "买入",
+        100,
+        900,
+        90000,
+        None,
+        27,
+        0,
+        "2026-12-12",
+        "买入",
+        "未来单",
+        None,
+        TS,
+        TS,
+    ),
 )
 
 
@@ -141,12 +333,14 @@ def _seed_db(db_path: Path) -> None:
         conn.executescript(SCHEMA_SQL)
         conn.executemany(
             "INSERT INTO account (id, trader, principal_cents, cash_cents, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", ACCOUNT_ROWS
+            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            ACCOUNT_ROWS,
         )
         conn.executemany(
             "INSERT INTO bar (code, kind, trade_date, open_cents, high_cents, "
             "low_cents, close_cents, vol, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", BAR_ROWS
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            BAR_ROWS,
         )
         conn.executemany(
             "INSERT INTO holding (account_id, code, name, qty, cost_total_cents, "
@@ -159,7 +353,8 @@ def _seed_db(db_path: Path) -> None:
             "price_raw_cents, cost_total_cents, net_proceeds_cents, fee_cents, "
             "tax_cents, trade_date, op_type, reason, close_reason, "
             "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?, ?)", TRADE_ROWS
+            "?, ?, ?, ?, ?, ?)",
+            TRADE_ROWS,
         )
         conn.commit()
     finally:
@@ -280,13 +475,26 @@ def test_read_holdings_detail_按daily最新日算市值与浮盈亏(env: Any) -
     assert icbc["market_value_cents"] == 6930000
     assert icbc["profit_cents"] == 437800
     assert set(by_code["002155"]) == {
-        "code", "account_id", "account_name", "trader", "name", "qty",
-        "cost_total_cents", "cost_px_cents", "stop_price_cents", "neckline_cents",
-        "buy_date", "last_cents", "market_value_cents", "profit_cents",
+        "code",
+        "account_id",
+        "account_name",
+        "trader",
+        "name",
+        "qty",
+        "cost_total_cents",
+        "cost_px_cents",
+        "stop_price_cents",
+        "neckline_cents",
+        "buy_date",
+        "last_cents",
+        "market_value_cents",
+        "profit_cents",
     }
 
 
-def test_read_holdings_detail_库不存在时返回空态(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_read_holdings_detail_库不存在时返回空态(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """库文件不存在时返回 ok=False 空态且不抛异常。
 
     功能：钉住「数据缺失是正常态」的入口守卫。
@@ -320,8 +528,12 @@ def test_read_trades_取最近六个交易日且排除未来与超窗(env: Any) 
     result = sources.read_trades(AS_OF)
     assert result["ok"] is True and result["error"] is None
     assert result["dates"] == [
-        "2026-12-11", "2026-12-10", "2026-12-09",
-        "2026-12-08", "2026-12-07", "2026-12-04",
+        "2026-12-11",
+        "2026-12-10",
+        "2026-12-09",
+        "2026-12-08",
+        "2026-12-07",
+        "2026-12-04",
     ], result["dates"]
     assert "2026-12-03" not in result["dates"]  # 第 7 个交易日被 LIMIT 6 排除
     assert "2026-12-12" not in result["dates"]  # 未来日被 <= as_of 排除
@@ -329,11 +541,21 @@ def test_read_trades_取最近六个交易日且排除未来与超窗(env: Any) 
 
     first = result["rows"][0]
     assert first == {
-        "id": 1, "account_id": "rightlong", "code": "600036", "name": "招商银行",
-        "side": "卖出", "qty": 1500, "price_raw_cents": 4224,
-        "cost_total_cents": None, "net_proceeds_cents": 6330931,
-        "fee_cents": 1901, "tax_cents": 3168, "trade_date": "2026-12-11",
-        "op_type": "止盈", "reason": "估值分位止盈", "close_reason": "逻辑失效",
+        "id": 1,
+        "account_id": "rightlong",
+        "code": "600036",
+        "name": "招商银行",
+        "side": "卖出",
+        "qty": 1500,
+        "price_raw_cents": 4224,
+        "cost_total_cents": None,
+        "net_proceeds_cents": 6330931,
+        "fee_cents": 1901,
+        "tax_cents": 3168,
+        "trade_date": "2026-12-11",
+        "op_type": "止盈",
+        "reason": "估值分位止盈",
+        "close_reason": "逻辑失效",
     }, first
 
 
@@ -365,32 +587,57 @@ def test_read_screen_逐项取主池与m1_mode且丢弃多余键(env: Any) -> No
     异常：不符即 AssertionError。
     副作用：在临时目录写一个 screen JSON。
     """
-    _write_output(env["outputs"], COMPACT, "screen", {
-        "as_of": AS_OF,
-        "main": {"A": 35, "B": 87, "C": 22, "D": 4278, "sum": 4422, "junk": 999},
-        "m1_mode": {"full": 3965, "lite": 35, "none": 422,
-                    "none_no_source": 420, "none_suspended": 2, "extra": 1},
-        "pool": 4422,
-        "detail_csv": "screen_detail.csv",
-        "funnel": [
-            {"stage": "全池 → 可交易池", "in": 4606, "out": 4422, "dropped": 184,
-             "reasons": {"tradable ≠ 1": 184}, "junk": 999},
-            {"stage": "F 四项全过", "in": 4422, "out": 4380, "dropped": 42,
-             "reasons": {"F1 未过": 30}},
-            "not-a-dict",
-        ],
-    })
+    _write_output(
+        env["outputs"],
+        COMPACT,
+        "screen",
+        {
+            "as_of": AS_OF,
+            "main": {"A": 35, "B": 87, "C": 22, "D": 4278, "sum": 4422, "junk": 999},
+            "m1_mode": {
+                "full": 3965,
+                "lite": 35,
+                "none": 422,
+                "none_no_source": 420,
+                "none_suspended": 2,
+                "extra": 1,
+            },
+            "pool": 4422,
+            "detail_csv": "screen_detail.csv",
+            "funnel": [
+                {
+                    "stage": "全池 → 可交易池",
+                    "in": 4606,
+                    "out": 4422,
+                    "dropped": 184,
+                    "reasons": {"tradable ≠ 1": 184},
+                    "junk": 999,
+                },
+                {
+                    "stage": "F 四项全过",
+                    "in": 4422,
+                    "out": 4380,
+                    "dropped": 42,
+                    "reasons": {"F1 未过": 30},
+                },
+                "not-a-dict",
+            ],
+        },
+    )
     result = sources.read_screen(AS_OF)
     assert result["ok"] is True and result["error"] is None
     assert result["as_of"] == AS_OF
     assert result["main"] == {"A": 35, "B": 87, "C": 22, "D": 4278, "sum": 4422}
-    assert result["m1_mode"] == {"full": 3965, "lite": 35, "none": 422,
-                                 "none_no_source": 420, "none_suspended": 2}
+    assert result["m1_mode"] == {
+        "full": 3965,
+        "lite": 35,
+        "none": 422,
+        "none_no_source": 420,
+        "none_suspended": 2,
+    }
     assert result["pool"] == 4422
     assert len(result["funnel"]) == 2
-    assert set(result["funnel"][0]) == {
-        "stage", "in", "out", "dropped", "reasons"
-    }
+    assert set(result["funnel"][0]) == {"stage", "in", "out", "dropped", "reasons"}
     assert result["funnel"][0]["dropped"] == 184
     assert result["funnel"][1]["reasons"] == {"F1 未过": 30}
 
@@ -405,20 +652,33 @@ def test_read_screen_缺字段留None且文件缺失报错(env: Any) -> None:
     异常：不符即 AssertionError。
     副作用：在临时目录写两个不同日期的 screen JSON。
     """
-    _write_output(env["outputs"], "20261210", "screen", {
-        "main": {"A": 7}, "m1_mode": {"full": 9},
-    })
+    _write_output(
+        env["outputs"],
+        "20261210",
+        "screen",
+        {
+            "main": {"A": 7},
+            "m1_mode": {"full": 9},
+        },
+    )
     partial = sources.read_screen("2026-12-10")
     assert partial["ok"] is True
     assert partial["main"] == {"A": 7, "B": None, "C": None, "D": None, "sum": None}
-    assert partial["m1_mode"] == {"full": 9, "lite": None, "none": None,
-                                  "none_no_source": None, "none_suspended": None}
+    assert partial["m1_mode"] == {
+        "full": 9,
+        "lite": None,
+        "none": None,
+        "none_no_source": None,
+        "none_suspended": None,
+    }
     assert partial["pool"] is None
     assert partial["funnel"] is None
 
     missing = sources.read_screen("2026-12-09")
     assert missing["ok"] is False and missing["as_of"] == "2026-12-09"
-    assert missing["main"] == {} and missing["m1_mode"] == {} and missing["pool"] is None
+    assert (
+        missing["main"] == {} and missing["m1_mode"] == {} and missing["pool"] is None
+    )
     assert missing["funnel"] is None
     assert "文件不存在" in missing["error"]
 
@@ -436,24 +696,52 @@ def test_read_trader_plans_卖买分流且摘要只取契约键(env: Any) -> Non
     异常：不符即 AssertionError。
     副作用：在临时目录写两份 trader JSON（right 故意缺失）。
     """
-    _write_output(env["outputs"], COMPACT, "trader_rightlong", {
-        "trader": "右侧长期持有交易员", "as_of": AS_OF,
-        "total_asset_cents": 20000000, "principal_cents": 20000000,
-        "profit_cum_cents": 0, "profit_cum_pct": 0.0, "profit_day_cents": 12345,
-        "profit_day_pct": 0.0617, "cash_cents": 19987655,
-        "market_value_cents": 12345, "candidate_count": 1,
-        "summary_junk": "不应透传",
-        "orders": [
-            {"side": "卖出", "code": "600036", "name": "招商银行",
-             "op_type": "止盈", "close_reason": "逻辑失效", "qty": 1500,
-             "price_cents": 4224, "exec_date": "2026-12-12", "deferred": False,
-             "reason": "估值分位止盈", "ignored": "X"},
-            {"side": "买入", "code": "002155", "name": "湖南黄金",
-             "plan": "分批建仓", "qty": 500, "price_cents": 1657,
-             "exec_date": "2026-12-12", "deferred": True, "reason": "等待回踩"},
-            {"side": "持有", "code": "601398", "name": "工商银行", "qty": 7700},
-        ],
-    })
+    _write_output(
+        env["outputs"],
+        COMPACT,
+        "trader_rightlong",
+        {
+            "trader": "右侧长期持有交易员",
+            "as_of": AS_OF,
+            "total_asset_cents": 20000000,
+            "principal_cents": 20000000,
+            "profit_cum_cents": 0,
+            "profit_cum_pct": 0.0,
+            "profit_day_cents": 12345,
+            "profit_day_pct": 0.0617,
+            "cash_cents": 19987655,
+            "market_value_cents": 12345,
+            "candidate_count": 1,
+            "summary_junk": "不应透传",
+            "orders": [
+                {
+                    "side": "卖出",
+                    "code": "600036",
+                    "name": "招商银行",
+                    "op_type": "止盈",
+                    "close_reason": "逻辑失效",
+                    "qty": 1500,
+                    "price_cents": 4224,
+                    "exec_date": "2026-12-12",
+                    "deferred": False,
+                    "reason": "估值分位止盈",
+                    "ignored": "X",
+                },
+                {
+                    "side": "买入",
+                    "code": "002155",
+                    "name": "湖南黄金",
+                    "plan": "分批建仓",
+                    "qty": 500,
+                    "price_cents": 1657,
+                    "exec_date": "2026-12-12",
+                    "deferred": True,
+                    "reason": "等待回踩",
+                },
+                {"side": "持有", "code": "601398", "name": "工商银行", "qty": 7700},
+            ],
+        },
+    )
     _write_output(env["outputs"], COMPACT, "trader_leftlong", {"orders": []})
 
     result = sources.read_trader_plans(AS_OF)
@@ -463,22 +751,43 @@ def test_read_trader_plans_卖买分流且摘要只取契约键(env: Any) -> Non
     right = result["traders"][0]
     assert right["ok"] is True
     assert right["summary"] == {
-        "as_of": AS_OF, "total_asset_cents": 20000000, "principal_cents": 20000000,
-        "profit_cum_cents": 0, "profit_cum_pct": 0.0, "profit_day_cents": 12345,
-        "profit_day_pct": 0.0617, "cash_cents": 19987655,
-        "market_value_cents": 12345, "candidate_count": 1,
+        "as_of": AS_OF,
+        "total_asset_cents": 20000000,
+        "principal_cents": 20000000,
+        "profit_cum_cents": 0,
+        "profit_cum_pct": 0.0,
+        "profit_day_cents": 12345,
+        "profit_day_pct": 0.0617,
+        "cash_cents": 19987655,
+        "market_value_cents": 12345,
+        "candidate_count": 1,
     }
     assert "summary_junk" not in right["summary"]
-    assert right["sell_orders"] == [{
-        "code": "600036", "name": "招商银行", "op_type": "止盈",
-        "close_reason": "逻辑失效", "qty": 1500, "price_cents": 4224,
-        "exec_date": "2026-12-12", "deferred": False, "reason": "估值分位止盈",
-    }]
-    assert right["buy_orders"] == [{
-        "code": "002155", "name": "湖南黄金", "plan": "分批建仓", "qty": 500,
-        "price_cents": 1657, "exec_date": "2026-12-12", "deferred": True,
-        "reason": "等待回踩",
-    }]
+    assert right["sell_orders"] == [
+        {
+            "code": "600036",
+            "name": "招商银行",
+            "op_type": "止盈",
+            "close_reason": "逻辑失效",
+            "qty": 1500,
+            "price_cents": 4224,
+            "exec_date": "2026-12-12",
+            "deferred": False,
+            "reason": "估值分位止盈",
+        }
+    ]
+    assert right["buy_orders"] == [
+        {
+            "code": "002155",
+            "name": "湖南黄金",
+            "plan": "分批建仓",
+            "qty": 500,
+            "price_cents": 1657,
+            "exec_date": "2026-12-12",
+            "deferred": True,
+            "reason": "等待回踩",
+        }
+    ]
     assert right["error"] is None
 
     left = result["traders"][1]
@@ -522,14 +831,33 @@ def test_read_gates_原文透传八项明细且保留DEFERRED(env: Any) -> None:
     副作用：在临时目录写一个 gates JSON。
     """
     items = [
-        {"key": "team_equations", "label": "团队四式", "status": "PASS",
-         "message": "四式对齐", "blocks_downstream": False, "stage": "全轮校验"},
-        {"key": "stop_count", "label": "止损计数", "status": "DEFERRED",
-         "message": "本次未要求复核", "blocks_downstream": False, "stage": "全轮校验"},
+        {
+            "key": "team_equations",
+            "label": "团队四式",
+            "status": "PASS",
+            "message": "四式对齐",
+            "blocks_downstream": False,
+            "stage": "全轮校验",
+        },
+        {
+            "key": "stop_count",
+            "label": "止损计数",
+            "status": "DEFERRED",
+            "message": "本次未要求复核",
+            "blocks_downstream": False,
+            "stage": "全轮校验",
+        },
     ]
-    _write_output(env["outputs"], COMPACT, "gates", {
-        "as_of": AS_OF, "generated_at": "2026-12-11 20:30:00", "items": items,
-    })
+    _write_output(
+        env["outputs"],
+        COMPACT,
+        "gates",
+        {
+            "as_of": AS_OF,
+            "generated_at": "2026-12-11 20:30:00",
+            "items": items,
+        },
+    )
     result = sources.read_gates(AS_OF)
     assert result["ok"] is True and result["error"] is None
     assert result["as_of"] == AS_OF
@@ -572,7 +900,9 @@ def test_read_equity_series_固定未落库空态(env: Any) -> None:
     副作用：无（只读临时库）。
     """
     assert sources.read_equity_series() == {
-        "ok": False, "points": [], "error": "净值序列尚未落库",
+        "ok": False,
+        "points": [],
+        "error": "净值序列尚未落库",
     }
 
 

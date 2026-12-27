@@ -79,7 +79,15 @@ def _open_db(rows: list[tuple[str, str, int]]) -> sqlite3.Connection:
         conn.execute(
             "INSERT INTO ratchet (code, account_id, peak_close_cents, peak_date,"
             " chandelier_cents, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (code, account_id, chandelier, "2026-12-04", chandelier, "2026-12-04 00:00:00", "2026-12-04 00:00:00"),
+            (
+                code,
+                account_id,
+                chandelier,
+                "2026-12-04",
+                chandelier,
+                "2026-12-04 00:00:00",
+                "2026-12-04 00:00:00",
+            ),
         )
     conn.commit()
     return conn
@@ -134,7 +142,11 @@ def _five_line(cost_px_cents: int) -> int:
     异常：无。
     副作用：无。
     """
-    return int((Decimal(cost_px_cents) * Decimal("0.95")).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return int(
+        (Decimal(cost_px_cents) * Decimal("0.95")).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
+    )
 
 
 def test_monitors_payload_eight_keys_exact() -> None:
@@ -182,7 +194,11 @@ def test_monitors_payload_row_fields_from_external_expectation() -> None:
     """
     conn = _open_db([("600036", "rightlong", 10500)])
     holding = _holding(
-        "600036", qty=1500, cost_px_cents=10200, stop_price_cents=9800, neckline_cents=10000
+        "600036",
+        qty=1500,
+        cost_px_cents=10200,
+        stop_price_cents=9800,
+        neckline_cents=10000,
     )
     rows = monitors_payload([holding], conn)
     assert rows == [
@@ -278,12 +294,28 @@ def test_monitors_payload_line_type_priority() -> None:
     """
     conn = _open_db([])
     rows = monitors_payload(
-        [_holding("600036", cost_px_cents=9000, stop_price_cents=9800, neckline_cents=10000)], conn
+        [
+            _holding(
+                "600036",
+                cost_px_cents=9000,
+                stop_price_cents=9800,
+                neckline_cents=10000,
+            )
+        ],
+        conn,
     )
     assert rows[0]["line_cents"] == 10000
     assert rows[0]["line_type"] == "颈线"
     rows_tie = monitors_payload(
-        [_holding("600036", cost_px_cents=9000, stop_price_cents=10000, neckline_cents=10000)], conn
+        [
+            _holding(
+                "600036",
+                cost_px_cents=9000,
+                stop_price_cents=10000,
+                neckline_cents=10000,
+            )
+        ],
+        conn,
     )
     assert rows_tie[0]["line_cents"] == 10000
     assert rows_tie[0]["line_type"] == "止损价"

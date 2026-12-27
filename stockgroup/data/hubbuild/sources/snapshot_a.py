@@ -118,7 +118,13 @@ _WIND_BATCH: int = 150
 
 # Wind 五列请求字段串与中文→内部列名映射
 _WIND_IDX: str = "最新成交价,前收盘价,今日开盘价,今日最高价,今日最低价"
-_WIND_IDX_NAMES: tuple[str, ...] = ("最新成交价", "前收盘价", "今日开盘价", "今日最高价", "今日最低价")
+_WIND_IDX_NAMES: tuple[str, ...] = (
+    "最新成交价",
+    "前收盘价",
+    "今日开盘价",
+    "今日最高价",
+    "今日最低价",
+)
 _WIND_NAME_MAP: dict[str, str] = {
     "最新成交价": "last",
     "前收盘价": "prev_close",
@@ -322,7 +328,9 @@ def fetch_snapshot_wind(codes: list[str]) -> dict[str, dict[str, str]]:
             code = wind_code.split(".")[0]
             values: dict[str, str] = {}
             for name, value in zip(_WIND_IDX_NAMES, row[:-1]):
-                values[_WIND_NAME_MAP[name]] = "" if value is None else str(value).strip()
+                values[_WIND_NAME_MAP[name]] = (
+                    "" if value is None else str(value).strip()
+                )
             out[code] = values
     return out
 
@@ -494,9 +502,7 @@ def load_snapshot(
         fallback_cols: list[str] = []
         for column in SNAPSHOT_OUT_COLUMNS[2:-1]:
             value = (
-                _fnum(archived.get(column, ""))
-                if column in ARCHIVE_FIRST_COLS
-                else ""
+                _fnum(archived.get(column, "")) if column in ARCHIVE_FIRST_COLS else ""
             )
             if value == "" and column in WIND_FIRST_COLS:
                 value = _wind_value(remote.get(column, ""))

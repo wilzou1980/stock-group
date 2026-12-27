@@ -411,7 +411,9 @@ def _validate_src(src_dir: Path, day: date) -> None:
     try:
         raw: object = json.loads(meta_path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
-        raise DataMissingError(f"--src 的 meta.json 无法解析：{meta_path}（{exc}）") from exc
+        raise DataMissingError(
+            f"--src 的 meta.json 无法解析：{meta_path}（{exc}）"
+        ) from exc
     if not isinstance(raw, dict):
         raise DataMissingError(f"--src 的 meta.json 顶层不是 JSON 对象：{meta_path}")
     as_of = raw.get("as_of")
@@ -467,12 +469,12 @@ def _read_gaps_payload(path: Path) -> list[dict[str, str]]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ContractError(f"当日 gaps 文件读不出或 JSON 非法：{path}（{exc}）") from exc
+        raise ContractError(
+            f"当日 gaps 文件读不出或 JSON 非法：{path}（{exc}）"
+        ) from exc
     items = raw.get("gaps") if isinstance(raw, dict) else raw
     if not isinstance(items, list):
-        raise ContractError(
-            f"当日 gaps 文件根既不是对象形也没有 gaps 数组：{path}"
-        )
+        raise ContractError(f"当日 gaps 文件根既不是对象形也没有 gaps 数组：{path}")
     existing: list[dict[str, str]] = []
     for item in items:
         if not isinstance(item, dict):
@@ -711,7 +713,9 @@ def build(
     src_dir = Path(src_root) if src_root is not None else config.COLLECT_OUT_DIR
     resolved_workers = DEFAULT_WORKERS if workers is None else workers
     if resolved_workers <= 0:
-        raise UsageError(f"build-hub 的 --workers 必须为正整数，收到 {resolved_workers}")
+        raise UsageError(
+            f"build-hub 的 --workers 必须为正整数，收到 {resolved_workers}"
+        )
     _reject_readonly(out_dir, "--out")
     _reject_readonly(src_dir, "--src")
     _reject_out_in_src(out_dir, src_dir)
@@ -720,9 +724,9 @@ def build(
 
     results: list[BuildResult] = []
     all_gaps: list[dict[str, str]] = []
-    universe_cache: tuple[
-        list[dict[str, str]], dict[str, object], list[dict[str, str]]
-    ] | None = None
+    universe_cache: (
+        tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]] | None
+    ) = None
 
     for key in selected:
         started = time.perf_counter()

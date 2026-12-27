@@ -41,11 +41,17 @@ def _to_cents(value: object) -> int:
         ArithmeticError: 无法换算时抛出。
     副作用：无。
     """
-    return int((Decimal(str(value)) * Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return int(
+        (Decimal(str(value)) * Decimal(100)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
+    )
 
 
 @pytest.mark.parametrize(("total_asset", "expected"), POSITION_CASES)
-def test_position_size_is_one_third_of_total_asset(total_asset: str, expected: str) -> None:
+def test_position_size_is_one_third_of_total_asset(
+    total_asset: str, expected: str
+) -> None:
     """单笔开仓上限恒为总资产的三分之一。
 
     功能：逐例校验上限数值（按分比较，容忍 1 分取整差）。
@@ -56,7 +62,9 @@ def test_position_size_is_one_third_of_total_asset(total_asset: str, expected: s
     异常：超出 1 分容差即断言失败。
     副作用：无。
     """
-    actual = TraderBase.calc_position_size(cast("Any", TraderBase), Decimal(total_asset))
+    actual = TraderBase.calc_position_size(
+        cast("Any", TraderBase), Decimal(total_asset)
+    )
     assert abs(_to_cents(actual) - _to_cents(expected)) <= 1, (
         f"总资产 {total_asset} 的开仓上限 {actual}，期望 {expected}"
     )
@@ -72,7 +80,9 @@ def test_position_size_matches_contract_acceptance_value() -> None:
     副作用：无。
     """
     actual = TraderBase.calc_position_size(cast("Any", TraderBase), Decimal(600000))
-    assert _to_cents(actual) == 20000000, f"calc_position_size(600000) = {actual}，期望 200000.00"
+    assert _to_cents(actual) == 20000000, (
+        f"calc_position_size(600000) = {actual}，期望 200000.00"
+    )
 
 
 def test_position_size_is_cap_not_cash_threshold() -> None:
@@ -103,8 +113,12 @@ def test_position_size_scales_linearly_with_total_asset() -> None:
     异常：比例不符即断言失败。
     副作用：无。
     """
-    one_x = _to_cents(TraderBase.calc_position_size(cast("Any", TraderBase), Decimal(300000)))
-    two_x = _to_cents(TraderBase.calc_position_size(cast("Any", TraderBase), Decimal(600000)))
+    one_x = _to_cents(
+        TraderBase.calc_position_size(cast("Any", TraderBase), Decimal(300000))
+    )
+    two_x = _to_cents(
+        TraderBase.calc_position_size(cast("Any", TraderBase), Decimal(600000))
+    )
     assert two_x == one_x * 2, f"总资产翻倍后上限未翻倍：{one_x} → {two_x}"
 
 

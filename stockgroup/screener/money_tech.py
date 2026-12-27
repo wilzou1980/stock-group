@@ -318,8 +318,10 @@ def judge_tech(
     p2 = ma_long is not None and Decimal(closes[-1]) > ma_long
 
     # P3：距 52 周最高价的跌幅不超过阈值（负数比较，越接近 0 越强势）
-    hi52 = hi_lo[0] if hi_lo is not None else max(
-        (int(bar["high_cents"]) for bar in bars), default=0
+    hi52 = (
+        hi_lo[0]
+        if hi_lo is not None
+        else max((int(bar["high_cents"]) for bar in bars), default=0)
     )
     if hi52 <= 0 or not closes:
         missing.append("hi52")
@@ -363,7 +365,12 @@ def judge_limit(
     prev_close_cents = snap.get("prev_close_cents")
     high_cents = snap.get("high_cents")
     low_cents = snap.get("low_cents")
-    if last_cents is None or prev_close_cents is None or high_cents is None or low_cents is None:
+    if (
+        last_cents is None
+        or prev_close_cents is None
+        or high_cents is None
+        or low_cents is None
+    ):
         return False, False, ("limit_prices",)
 
     # 用「分/100」拼元字符串入参：精确，且不引入额外一次舍入

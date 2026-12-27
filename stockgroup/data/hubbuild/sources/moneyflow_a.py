@@ -406,7 +406,8 @@ def fetch_many(
     if not breaker:
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
             futures: dict[Future[Any], str] = {
-                pool.submit(fetch_one, code): code for code in codes  # type: ignore[arg-type]
+                pool.submit(fetch_one, code): code  # type: ignore[arg-type]
+                for code in codes
             }
             for future in as_completed(futures):
                 code = futures[future]
@@ -425,7 +426,8 @@ def fetch_many(
         before = len(failures)
         with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
             futures = {
-                pool.submit(fetch_one, code): code for code in chunk  # type: ignore[arg-type]
+                pool.submit(fetch_one, code): code  # type: ignore[arg-type]
+                for code in chunk
             }
             for future in as_completed(futures):
                 code = futures[future]
@@ -476,9 +478,10 @@ def window_columns(
         total = sum((value for _day, value in window), Decimal(0)) / WAN
         net = total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         out[key] = decimal_text(net, NET_DECIMALS)
-        denominator = sum(
-            (amounts.get(day, Decimal(0)) for day, _value in window), Decimal(0)
-        ) / WAN
+        denominator = (
+            sum((amounts.get(day, Decimal(0)) for day, _value in window), Decimal(0))
+            / WAN
+        )
         if denominator > 0:
             percent = (net / denominator * 100).quantize(
                 Decimal("0.0001"), rounding=ROUND_HALF_UP
@@ -722,7 +725,9 @@ def _load_suspension(hub_root: Path | None, day: date) -> dict[str, str]:
     """
     if hub_root is None:
         return {}
-    path = hub_root / SNAPSHOT_SUBDIR / f"{SNAPSHOT_PREFIX}_{day.strftime('%Y%m%d')}.csv"
+    path = (
+        hub_root / SNAPSHOT_SUBDIR / f"{SNAPSHOT_PREFIX}_{day.strftime('%Y%m%d')}.csv"
+    )
     if not path.is_file():
         return {}
     try:
@@ -792,7 +797,9 @@ class _FlowSources:
     rank: dict[str, dict[str, str]]  # 腾讯排行榜：代码→条目
     flows: dict[str, list[tuple[str, Decimal]]]  # 东财逐日净额（元，升序）：代码→序列
     amounts: dict[str, dict[str, Decimal]]  # 同花顺成交额（元）：代码→日期→成交额
-    replay: dict[str, dict[str, str]] | None  # 缓存回放行：代码→缓存整行（未回放为 None）
+    replay: (
+        dict[str, dict[str, str]] | None
+    )  # 缓存回放行：代码→缓存整行（未回放为 None）
     replay_date: str  # 回放缓存文件名里的日期（YYYYMMDD，未回放为空串）
     replay_file: Path | None  # 回放缓存文件路径（未回放为 None）
     em_ok: bool  # 东财 fflow 是否可用
@@ -973,7 +980,9 @@ def _collect_em(
         codes, fetch_em_flow, breaker=True
     )
     flows: dict[str, list[tuple[str, Decimal]]] = {
-        code: value for code, value in raw.items() if value  # type: ignore[misc]
+        code: value  # type: ignore[misc]
+        for code, value in raw.items()
+        if value
     }
     return flows, True, em_probed, em_failures, "", em_cut, em_trip_at
 
@@ -1015,7 +1024,9 @@ def _collect_ths(
         list(flows), fetch_ths_amount
     )
     amounts: dict[str, dict[str, Decimal]] = {
-        code: value for code, value in raw_amounts.items() if value  # type: ignore[misc]
+        code: value  # type: ignore[misc]
+        for code, value in raw_amounts.items()
+        if value
     }
     if ths_failures:
         gaps.append(
@@ -1071,11 +1082,7 @@ def _collect_replay(
         return None, "", None
     replay, stamp, path = found
     dated = f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:]}"
-    filled = sum(
-        1
-        for code in codes
-        if any(_replay_columns(replay.get(code)).values())
-    )
+    filled = sum(1 for code in codes if any(_replay_columns(replay.get(code)).values()))
     gaps.append(
         {
             "code": f"ALL({len(codes)})",
@@ -1133,7 +1140,9 @@ def _assemble_row(
     )
     if sources.replay is not None:
         cache_row = sources.replay.get(code) or {}
-        flow_last = cache_row.get("flow_last_date") or last_days.get(code) or day.isoformat()
+        flow_last = (
+            cache_row.get("flow_last_date") or last_days.get(code) or day.isoformat()
+        )
     else:
         flow_last = flow[-1][0] if flow else (last_days.get(code) or day.isoformat())
     row: dict[str, str] = {col: "" for col in MONEYFLOW_OUT_COLUMNS}
@@ -1243,9 +1252,13 @@ def _build_checks(
         "fallback_file": str(sources.replay_file) if sources.replay_file else "",
         "main_net_nonnull": sum(1 for row in rows if row["main_net"] != ""),
         "main_net_20d_nonnull": sum(1 for row in rows if row["main_net_20d"] != ""),
-        "main_net_20d_pct_nonnull": sum(1 for row in rows if row["main_net_20d_pct"] != ""),
+        "main_net_20d_pct_nonnull": sum(
+            1 for row in rows if row["main_net_20d_pct"] != ""
+        ),
         "main_net_60d_nonnull": sum(1 for row in rows if row["main_net_60d"] != ""),
-        "main_net_60d_pct_nonnull": sum(1 for row in rows if row["main_net_60d_pct"] != ""),
+        "main_net_60d_pct_nonnull": sum(
+            1 for row in rows if row["main_net_60d_pct"] != ""
+        ),
         "wind_nonnull": sum(1 for row in rows if row["wind_main_net_20d"] != ""),
         "wind_blank": wind_blank,
         "wind_placeholder_zero": placeholder_zero,
@@ -1401,9 +1414,7 @@ def _collect_sources(
     replay_file: Path | None = None
     if not em_ok:
         probe_detail = f"；首例原文：{em_probe_error}" if em_probe_error else ""
-        cause = (
-            f"东财 fflow 整源不可达（探样 {em_probed} 只全失败{probe_detail}）"
-        )
+        cause = f"东财 fflow 整源不可达（探样 {em_probed} 只全失败{probe_detail}）"
         replay, replay_date, replay_file = _collect_replay(
             codes, hub_root, day, gaps, cause
         )

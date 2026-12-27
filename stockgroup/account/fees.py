@@ -49,7 +49,9 @@ def compute_fees(side: str, amount: Decimal) -> tuple[Decimal, Decimal]:
     """
     # 方向必须严格命中两个中文字面之一，任何别的写法都算调用方传错
     if side not in (SIDE_BUY, SIDE_SELL):
-        raise ValueError(f"买卖方向只能是「{SIDE_BUY}」或「{SIDE_SELL}」，收到 {side!r}")
+        raise ValueError(
+            f"买卖方向只能是「{SIDE_BUY}」或「{SIDE_SELL}」，收到 {side!r}"
+        )
     if amount < 0:
         raise ValueError(f"成交金额不能为负，收到 {amount}")
     if amount == 0:

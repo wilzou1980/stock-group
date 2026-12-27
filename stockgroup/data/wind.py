@@ -205,7 +205,9 @@ class _McpClient:
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
         body = json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request(self.url, data=body, headers=headers, method="POST")
+        request = urllib.request.Request(
+            self.url, data=body, headers=headers, method="POST"
+        )
         with urllib.request.urlopen(request, timeout=_WIND_TIMEOUT) as response:
             sid = response.headers.get("Mcp-Session-Id")
             if sid:
@@ -283,7 +285,9 @@ class _McpClient:
             if message.get("id") != self._seq:
                 continue
             if "error" in message:
-                raise RuntimeError(f"MCP error: {json.dumps(message['error'], ensure_ascii=False)[:300]}")
+                raise RuntimeError(
+                    f"MCP error: {json.dumps(message['error'], ensure_ascii=False)[:300]}"
+                )
             return message.get("result")
         raise RuntimeError(f"no matching response: {body[:200]}")
 
@@ -423,7 +427,9 @@ def fetch_wind_quotes(
                 payload = json.loads(text)
                 data = payload.get("data") or {}
                 rows = list(data.get("rows") or [])
-                columns = [str(col.get("name") or "") for col in data.get("columns") or []]
+                columns = [
+                    str(col.get("name") or "") for col in data.get("columns") or []
+                ]
                 if payload.get("error") or not rows:
                     raise RuntimeError(f"data empty err={payload.get('error')!r}")
                 break
@@ -437,7 +443,9 @@ def fetch_wind_quotes(
             batch_fail.append((batch_no, last_error[:90]))
             continue
         # Wind 代码列的位置：有「Wind代码」就用它，否则按原脚本约定取最后一列
-        code_index = columns.index("Wind代码") if "Wind代码" in columns else len(columns) - 1
+        code_index = (
+            columns.index("Wind代码") if "Wind代码" in columns else len(columns) - 1
+        )
         column_index = {name: pos for pos, name in enumerate(columns)}
         for row in rows:
             raw_code = _as_text(row[code_index]) if code_index < len(row) else ""

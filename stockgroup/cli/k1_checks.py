@@ -62,7 +62,13 @@ SAMPLE_FORCED = ("002731",)
 SAMPLE_EXCEPTIONS = ("002717", "301139", "603213", "603778")
 
 # K1-8 五列名称，顺序与 CSV 的 open/high/low/close/vol 一致
-BAR_FIELDS: tuple[str, ...] = ("open_cents", "high_cents", "low_cents", "close_cents", "vol")
+BAR_FIELDS: tuple[str, ...] = (
+    "open_cents",
+    "high_cents",
+    "low_cents",
+    "close_cents",
+    "vol",
+)
 
 # 四个全库值哨兵：SQL 里写死，与判据表 §3.1 的四条逐字对应
 SENTINEL_SQL: tuple[tuple[str, str], ...] = (
@@ -130,7 +136,9 @@ class K1Result:
         return self.state == STATE_FAIL
 
 
-def _result(label: str, name: str, bad: int, message: str, detail: dict[str, Any]) -> K1Result:
+def _result(
+    label: str, name: str, bad: int, message: str, detail: dict[str, Any]
+) -> K1Result:
     """按「违规计数是否为 0」给出 PASS 或 FAIL。
 
     功能：
@@ -179,7 +187,9 @@ def _join(items: list[str]) -> str:
 
 
 def _per_code_diff(
-    index: SourceIndex, db_rows: dict[tuple[str, str], int], db_days: dict[tuple[str, str], frozenset[int]]
+    index: SourceIndex,
+    db_rows: dict[tuple[str, str], int],
+    db_days: dict[tuple[str, str], frozenset[int]],
 ) -> list[dict[str, Any]]:
     """逐只比对源与库的行数、交易日集合，只返回不一致的那些。
 
@@ -330,7 +340,9 @@ def check_unique(conn: sqlite3.Connection, db_total: int) -> K1Result:
         ).fetchone()[0]
     )
     distinct_rows = int(
-        conn.execute("SELECT COUNT(*) FROM (SELECT DISTINCT code, kind, trade_date FROM bar)").fetchone()[0]
+        conn.execute(
+            "SELECT COUNT(*) FROM (SELECT DISTINCT code, kind, trade_date FROM bar)"
+        ).fetchone()[0]
     )
     bad = dup_groups + (db_total - distinct_rows)
     return _result(
@@ -338,7 +350,11 @@ def check_unique(conn: sqlite3.Connection, db_total: int) -> K1Result:
         "unique_key",
         bad,
         f"重复组 {dup_groups} = 0；去重行 {distinct_rows}、总行 {db_total}",
-        {"duplicate_groups": dup_groups, "distinct_rows": distinct_rows, "db_total": db_total},
+        {
+            "duplicate_groups": dup_groups,
+            "distinct_rows": distinct_rows,
+            "db_total": db_total,
+        },
     )
 
 
@@ -512,7 +528,9 @@ def _compare_bars(
     return problems
 
 
-def _read_db_bars(conn: sqlite3.Connection, kind: str, code: str) -> dict[str, tuple[int, ...]]:
+def _read_db_bars(
+    conn: sqlite3.Connection, kind: str, code: str
+) -> dict[str, tuple[int, ...]]:
     """读库里单只证券的全部 K 线五列。
 
     功能：
@@ -650,7 +668,14 @@ def _compare_sample(
         total_rows += len(want)
         bad_rows += len(problems)
         if problems:
-            per_code.append({"kind": kind, "code": code, "bad_rows": len(problems), "examples": problems[:3]})
+            per_code.append(
+                {
+                    "kind": kind,
+                    "code": code,
+                    "bad_rows": len(problems),
+                    "examples": problems[:3],
+                }
+            )
     return total_rows, bad_rows, per_code
 
 
@@ -687,7 +712,9 @@ def _sample_message(
         f"哨兵违规 {sentinel_bad} 行 = 0"
     )
     if bad_rows:
-        shown = [f"{item['kind']}/{item['code']} {item['bad_rows']} 根" for item in per_code]
+        shown = [
+            f"{item['kind']}/{item['code']} {item['bad_rows']} 根" for item in per_code
+        ]
         message = f"{message}；值不符：{_join(shown)}"
     if sentinel_bad:
         fired = [f"{name} {count} 行" for name, count in sentinels.items() if count]
@@ -747,7 +774,9 @@ def check_idempotent(probe: IngestProbe | None, skip_reason: str | None) -> K1Re
     )
 
 
-def check_performance(probe: IngestProbe | None, db_mb: float, skip_reason: str | None) -> K1Result:
+def check_performance(
+    probe: IngestProbe | None, db_mb: float, skip_reason: str | None
+) -> K1Result:
     """K1-7：性能上限——灌库耗时与库体积。
 
     功能：
@@ -773,7 +802,11 @@ def check_performance(probe: IngestProbe | None, db_mb: float, skip_reason: str 
     """
     size_ok = db_mb < MAX_DB_MB
     size_text = f"库 {db_mb:.1f} MB < {MAX_DB_MB:.0f} MB（{size_ok}）"
-    detail: dict[str, Any] = {"db_mb": db_mb, "size_ok": size_ok, "max_db_mb": MAX_DB_MB}
+    detail: dict[str, Any] = {
+        "db_mb": db_mb,
+        "size_ok": size_ok,
+        "max_db_mb": MAX_DB_MB,
+    }
     if probe is None:
         state = STATE_FAIL if not size_ok else STATE_WARN
         return K1Result(
@@ -793,4 +826,6 @@ def check_performance(probe: IngestProbe | None, db_mb: float, skip_reason: str 
         }
     )
     message = f"耗时 {probe.elapsed_sec:.2f} s < {MAX_INGEST_SEC:.0f} s（{elapsed_ok}）；{size_text}"
-    return _result("K1-7", "performance", 0 if (size_ok and elapsed_ok) else 1, message, detail)
+    return _result(
+        "K1-7", "performance", 0 if (size_ok and elapsed_ok) else 1, message, detail
+    )

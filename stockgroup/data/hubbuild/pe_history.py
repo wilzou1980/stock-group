@@ -266,11 +266,15 @@ def fetch_day(day: date) -> list[tuple[str, str]]:
     rows = _parse_rows(result.get("data") or [], day_text)
     for page in range(2, pages + 1):
         more = _get_page(day_text, page)
-        rows.extend(_parse_rows(((more.get("result") or {}).get("data")) or [], day_text))
+        rows.extend(
+            _parse_rows(((more.get("result") or {}).get("data")) or [], day_text)
+        )
     return rows
 
 
-def upsert_day(conn: sqlite3.Connection, day_text: str, rows: Sequence[tuple[str, str]]) -> int:
+def upsert_day(
+    conn: sqlite3.Connection, day_text: str, rows: Sequence[tuple[str, str]]
+) -> int:
     """把某交易日全市场行整批写库（`INSERT OR REPLACE`，`BEGIN IMMEDIATE`）。
 
     功能：一日一个事务；同 `(code, trade_date)` 重复写只覆盖不报错，故回填可
@@ -410,7 +414,12 @@ def _read_progress(progress_path: Path) -> dict[str, Any]:
 
     副作用：只读文件。
     """
-    empty: dict[str, Any] = {"days_done": [], "days_failed": {}, "rows": 0, "requests": 0}
+    empty: dict[str, Any] = {
+        "days_done": [],
+        "days_failed": {},
+        "rows": 0,
+        "requests": 0,
+    }
     if not progress_path.is_file():
         return empty
     try:
@@ -451,7 +460,9 @@ def _write_progress(progress_path: Path, state: dict[str, Any]) -> None:
     temp.replace(progress_path)
 
 
-def db_stats(conn: sqlite3.Connection, min_points: int | None = None) -> dict[str, object]:
+def db_stats(
+    conn: sqlite3.Connection, min_points: int | None = None
+) -> dict[str, object]:
     """统计库体量：总行数、代码数、窗口点数低于采信下限的票数。
 
     参数：
@@ -470,8 +481,13 @@ def db_stats(conn: sqlite3.Connection, min_points: int | None = None) -> dict[st
 
     limit = MIN_POINTS if min_points is None else min_points
     total = int(conn.execute("SELECT COUNT(*) FROM pe_series").fetchone()[0])
-    codes = [str(row[0]) for row in conn.execute("SELECT DISTINCT code FROM pe_series ORDER BY code")]
-    first_day, last_day = conn.execute("SELECT MIN(trade_date), MAX(trade_date) FROM pe_series").fetchone()
+    codes = [
+        str(row[0])
+        for row in conn.execute("SELECT DISTINCT code FROM pe_series ORDER BY code")
+    ]
+    first_day, last_day = conn.execute(
+        "SELECT MIN(trade_date), MAX(trade_date) FROM pe_series"
+    ).fetchone()
     below = 0
     if last_day:
         start_text = window_start(date_cls.fromisoformat(str(last_day))).isoformat()
@@ -537,7 +553,10 @@ def backfill(
         rows_written = int(state["rows"])
         finished = 0
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(fetch_day, date_cls.fromisoformat(day)): day for day in pending}
+            futures = {
+                pool.submit(fetch_day, date_cls.fromisoformat(day)): day
+                for day in pending
+            }
             for future in as_completed(futures):
                 day_text = futures[future]
                 try:
@@ -595,10 +614,16 @@ def _build_parser() -> Any:
         prog="python -m stockgroup.data.hubbuild.pe_history",
         description="增量 PE 历史库：一次性回填 / 库体量统计",
     )
-    parser.add_argument("--backfill", action="store_true", help="执行（或续跑）5 年回填")
+    parser.add_argument(
+        "--backfill", action="store_true", help="执行（或续跑）5 年回填"
+    )
     parser.add_argument("--stats", action="store_true", help="只打印库体量统计")
-    parser.add_argument("--db", default=None, help="库路径（缺省 data/pe/pe_history.db）")
-    parser.add_argument("--workers", type=int, default=BACKFILL_WORKERS, help="回填并发")
+    parser.add_argument(
+        "--db", default=None, help="库路径（缺省 data/pe/pe_history.db）"
+    )
+    parser.add_argument(
+        "--workers", type=int, default=BACKFILL_WORKERS, help="回填并发"
+    )
     return parser
 
 

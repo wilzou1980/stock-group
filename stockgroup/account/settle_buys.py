@@ -92,7 +92,9 @@ def _plan_int(value: Any, key: str, index: int) -> int:
     try:
         return int(value)
     except (TypeError, ValueError) as err:
-        raise GateFailure(f"--plan 第 {index + 1} 个元素的 {key} 转不成整数：{value!r}") from err
+        raise GateFailure(
+            f"--plan 第 {index + 1} 个元素的 {key} 转不成整数：{value!r}"
+        ) from err
 
 
 def is_add_position(plan: dict[str, Any]) -> bool:
@@ -134,12 +136,18 @@ def validate_plan(plan: Any, index: int) -> None:
     副作用：无。
     """
     if not isinstance(plan, dict):
-        raise GateFailure(f"--plan 第 {index + 1} 个元素不是 JSON 对象：{type(plan).__name__}")
+        raise GateFailure(
+            f"--plan 第 {index + 1} 个元素不是 JSON 对象：{type(plan).__name__}"
+        )
     missing = [key for key in REQUIRED_PLAN_KEYS if key not in plan]
     if missing:
-        raise GateFailure(f"--plan 第 {index + 1} 个元素缺必填键 {missing}（契约 §2.3.2）")
+        raise GateFailure(
+            f"--plan 第 {index + 1} 个元素缺必填键 {missing}（契约 §2.3.2）"
+        )
     if _plan_int(plan["qty"], "qty", index) <= 0:
-        raise GateFailure(f"--plan 第 {index + 1} 个元素的 qty 必须为正（ck_trade_qty 要求 > 0）")
+        raise GateFailure(
+            f"--plan 第 {index + 1} 个元素的 qty 必须为正（ck_trade_qty 要求 > 0）"
+        )
     if not is_add_position(plan):
         return
     missing = [key for key in ADD_POSITION_KEYS if key not in plan]
@@ -167,7 +175,9 @@ def cost_px_cents(cost_total_cents: int, qty: int) -> int:
     if qty <= 0:
         raise GateFailure(f"股数必须为正才算成本价，收到 {qty}")
     return int(
-        (Decimal(cost_total_cents) / Decimal(qty)).quantize(_CENT_STEP, rounding=ROUND_HALF_UP)
+        (Decimal(cost_total_cents) / Decimal(qty)).quantize(
+            _CENT_STEP, rounding=ROUND_HALF_UP
+        )
     )
 
 
@@ -330,7 +340,9 @@ def _insert_buy_trade(
         head = f"加仓第{batch_no}批"
     else:
         head = "建仓"
-    reason = f"{display_name} {head}：{int(plan['qty'])} 股 @{int(plan['price_cents'])} 分"
+    reason = (
+        f"{display_name} {head}：{int(plan['qty'])} 股 @{int(plan['price_cents'])} 分"
+    )
     conn.execute(
         "INSERT INTO trade (account_id, code, name, side, qty, price_raw_cents,"
         " cost_total_cents, net_proceeds_cents, fee_cents, tax_cents, trade_date,"
@@ -487,7 +499,9 @@ def _insert_ratchet(
         raise GateFailure(
             f"{plan['code']} 买入日 {plan['trade_date']} 没有有效收盘价，棘轮初值无从建立"
         )
-    line_cents = 0 if atr_cents <= 0 else _ratchet.chandelier_cents(peak_close_cents, atr_cents)
+    line_cents = (
+        0 if atr_cents <= 0 else _ratchet.chandelier_cents(peak_close_cents, atr_cents)
+    )
     conn.execute(
         "INSERT INTO ratchet (code, account_id, peak_close_cents, peak_date, chandelier_cents,"
         " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -591,7 +605,12 @@ def plan_receipts(
     head = "inserted" if applied else "pending "
     tail = "已写入" if applied else "拟写入（未加 --commit）"
     items: list[dict[str, Any]] = [
-        {"table": "trade", "action": "insert", "key": key, "line": f"{head}  trade  {key} {tail}"}
+        {
+            "table": "trade",
+            "action": "insert",
+            "key": key,
+            "line": f"{head}  trade  {key} {tail}",
+        }
     ]
     qty = int(plan["qty"])
     cost_total = int(plan["cost_total_cents"])
@@ -601,14 +620,22 @@ def plan_receipts(
         return items
     items.append(
         _settle._line_result(
-            "holding", "insert", account_id, plan, f"建仓 {qty} 股，成本 {cost_total} 分"
+            "holding",
+            "insert",
+            account_id,
+            plan,
+            f"建仓 {qty} 股，成本 {cost_total} 分",
         )
     )
     items.append(
-        _settle._line_result("ratchet", "insert", account_id, plan, f"峰值与吊灯线初值{tail}")
+        _settle._line_result(
+            "ratchet", "insert", account_id, plan, f"峰值与吊灯线初值{tail}"
+        )
     )
     items.append(
-        _settle._line_result("stopcount", "insert", account_id, plan, f"三线计数行各一行{tail}")
+        _settle._line_result(
+            "stopcount", "insert", account_id, plan, f"三线计数行各一行{tail}"
+        )
     )
     return items
 

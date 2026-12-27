@@ -77,7 +77,9 @@ def chandelier_cents(peak_close_cents: int, atr_cents: int) -> int:
     """
     if peak_close_cents <= 0:
         raise ValueError(f"峰值收盘价必须为正，收到 {peak_close_cents} 分")
-    line = Decimal(peak_close_cents) - Decimal(atr_cents) * config.CHANDELIER_ATR_MULTIPLE
+    line = (
+        Decimal(peak_close_cents) - Decimal(atr_cents) * config.CHANDELIER_ATR_MULTIPLE
+    )
     rounded = line.quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
     if rounded <= 0:
         return 0

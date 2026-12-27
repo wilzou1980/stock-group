@@ -105,7 +105,9 @@ def build_dataset_meta(
         payload["note"] = note
     payload["checks"] = checks
     payload["gaps"] = gaps
-    payload["generated_at"] = generated_at if generated_at is not None else now_iso_local()
+    payload["generated_at"] = (
+        generated_at if generated_at is not None else now_iso_local()
+    )
     return payload
 
 
@@ -127,7 +129,11 @@ def gaps_payload(day: date, gaps: Sequence[dict[str, str]]) -> dict[str, object]
 
     副作用：无（纯函数）。
     """
-    return {"as_of": day.isoformat(), "count": len(gaps), "gaps": [dict(item) for item in gaps]}
+    return {
+        "as_of": day.isoformat(),
+        "count": len(gaps),
+        "gaps": [dict(item) for item in gaps],
+    }
 
 
 def write_json(path: Path, payload: object) -> None:

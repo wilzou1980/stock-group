@@ -123,7 +123,9 @@ def run_trader(args: argparse.Namespace) -> int:
     """
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
-        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+        raise DataMissingError(
+            f"数据库文件不存在：{_display_path(db_path)}，请先执行 init"
+        )
 
     conn = db.connect(db_path)
     port: HubDataPort | None = None
@@ -189,7 +191,9 @@ def load_plan_file(path: Path) -> list[dict[str, Any]]:
     try:
         data = json.loads(text)
     except json.JSONDecodeError as err:
-        raise UsageError(f"--plan 文件不是合法 JSON：{_display_path(path)}（{err}）") from err
+        raise UsageError(
+            f"--plan 文件不是合法 JSON：{_display_path(path)}（{err}）"
+        ) from err
     if not isinstance(data, list):
         raise UsageError(
             f"--plan 顶层必须是数组，实际是 {type(data).__name__}"
@@ -267,7 +271,9 @@ def settle_buys_run(args: argparse.Namespace) -> int:
     """
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
-        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+        raise DataMissingError(
+            f"数据库文件不存在：{_display_path(db_path)}，请先执行 init"
+        )
     plans = load_plan_file(Path(args.plan))
     commit = bool(getattr(args, "commit", False))
     payload, receipts = _settle_buys_in_db(db_path, plans, args, commit)
@@ -492,7 +498,9 @@ def require_tables(conn: Any, db_path: Path) -> None:
 
     副作用：只读 `sqlite_master`。
     """
-    rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    ).fetchall()
     existing = {str(row[0]) for row in rows}
     missing = [name for name in _REQUIRED_TABLES if name not in existing]
     if missing:
@@ -934,7 +942,9 @@ def build_payload(
     profit_day_pct = ledger.daily_return_pct(profit_day_cents, prev_total_cents)
 
     # 式②的两个分项：放在 report() 之前算，让它能真正参与「总盈亏 = 已实现 + 浮盈」校验
-    realized_cents, unrealized_cents = _profit_breakdown(port, trade_rows, today_held, as_of_text)
+    realized_cents, unrealized_cents = _profit_breakdown(
+        port, trade_rows, today_held, as_of_text
+    )
     trader.report(
         {
             "total_asset_cents": total_asset_cents,
@@ -947,12 +957,14 @@ def build_payload(
             "buys_cents": [
                 int(row["cost_total_cents"])
                 for row in trade_rows
-                if str(row["side"]) == "买入" and row.get("cost_total_cents") is not None
+                if str(row["side"]) == "买入"
+                and row.get("cost_total_cents") is not None
             ],
             "sells_cents": [
                 int(row["net_proceeds_cents"])
                 for row in trade_rows
-                if str(row["side"]) == "卖出" and row.get("net_proceeds_cents") is not None
+                if str(row["side"]) == "卖出"
+                and row.get("net_proceeds_cents") is not None
             ],
         }
     )
@@ -973,7 +985,10 @@ def build_payload(
         next_date_text=next_day or "",
         conn=conn,
     )
-    prices = {holding.code: last_close_cents(port, holding.code, as_of_text) for holding in holdings}
+    prices = {
+        holding.code: last_close_cents(port, holding.code, as_of_text)
+        for holding in holdings
+    }
     return {
         "trader_id": account.account_id,
         "trader": account.trader,

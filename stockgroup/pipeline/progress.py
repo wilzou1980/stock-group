@@ -300,7 +300,9 @@ class RunProgress:
         if isinstance(done, bool) or isinstance(total, bool):
             raise TypeError("set_progress() 的 done/total 必须是整数，不能是 bool")
         if not isinstance(done, int) or not isinstance(total, int):
-            raise TypeError(f"set_progress() 的 done/total 必须是整数，收到 {done!r}/{total!r}")
+            raise TypeError(
+                f"set_progress() 的 done/total 必须是整数，收到 {done!r}/{total!r}"
+            )
         if total < 1 or done < 0 or done > total:
             raise ValueError(f"set_progress() 计数越界：done={done}, total={total}")
         stage["progress"] = {"done": done, "total": total}
@@ -333,7 +335,10 @@ class RunProgress:
         stage["elapsed_sec"] = self._elapsed(stage["started_at"])
         stage["message"] = message
         # 结案即真实计数做满（W300）
-        stage["progress"] = {"done": stage["progress"]["total"], "total": stage["progress"]["total"]}
+        stage["progress"] = {
+            "done": stage["progress"]["total"],
+            "total": stage["progress"]["total"],
+        }
         self.state["current_stage"] = None
         self.flush()
 
@@ -363,7 +368,10 @@ class RunProgress:
         stage["elapsed_sec"] = None
         stage["message"] = message
         # 跳过也算结案，真实计数做满（W300）
-        stage["progress"] = {"done": stage["progress"]["total"], "total": stage["progress"]["total"]}
+        stage["progress"] = {
+            "done": stage["progress"]["total"],
+            "total": stage["progress"]["total"],
+        }
         self.state["current_stage"] = None
         self.flush()
 

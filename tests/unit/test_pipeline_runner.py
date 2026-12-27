@@ -123,7 +123,9 @@ def _install_ok_stages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _read_progress(sandbox: SimpleNamespace) -> dict[str, Any]:
     """读落盘的进度 JSON，文件不存在时直接抛错，不放宽断言。"""
-    return json.loads((sandbox.out_dir / PROGRESS_FILE_NAME).read_text(encoding="utf-8"))
+    return json.loads(
+        (sandbox.out_dir / PROGRESS_FILE_NAME).read_text(encoding="utf-8")
+    )
 
 
 def _flag_path(sandbox: SimpleNamespace) -> Path:
@@ -133,7 +135,9 @@ def _flag_path(sandbox: SimpleNamespace) -> Path:
 # ---------------------------------------------------------------- A: 取锁与当日完成
 
 
-def test_skip_flag_blocks_without_force(sandbox: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+def test_skip_flag_blocks_without_force(
+    sandbox: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A-1：当日 skip flag 存在且未给 --force → 退 1，不写进度、不删 flag、不取锁。"""
     sandbox.tmp_dir.mkdir(parents=True, exist_ok=True)
     flag = _flag_path(sandbox)
@@ -148,7 +152,9 @@ def test_skip_flag_blocks_without_force(sandbox: SimpleNamespace, capsys: pytest
     assert "当日已完成" in capsys.readouterr().err
 
 
-def test_force_bypasses_skip_flag(sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_force_bypasses_skip_flag(
+    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A-2：给 --force → 越过 flag 检查，真正跑完阶段并写进度（退 0，不是退 1）。"""
     _install_ok_stages(monkeypatch)
     sandbox.tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -165,7 +171,9 @@ def test_force_bypasses_skip_flag(sandbox: SimpleNamespace, monkeypatch: pytest.
     assert "seed flag" not in flag.read_text(encoding="utf-8"), "flag 未被当日结果覆盖"
 
 
-def test_lock_contention_writes_nothing(sandbox: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+def test_lock_contention_writes_nothing(
+    sandbox: SimpleNamespace, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A-3：预置 .lock → 退 2，产物目录里一个对象都不新增/变更。"""
     sandbox.out_dir.mkdir(parents=True, exist_ok=True)
     lock = sandbox.out_dir / runner.LOCK_FILE_NAME
@@ -180,7 +188,9 @@ def test_lock_contention_writes_nothing(sandbox: SimpleNamespace, capsys: pytest
     ], "取锁失败后不应新增任何文件"
     assert lock.read_bytes() == seed, "预置的 .lock 被改动"
     assert not (sandbox.out_dir / PROGRESS_FILE_NAME).exists(), "取锁失败竟写了进度文件"
-    assert not (sandbox.out_dir / runner.FAILED_FILE_NAME).exists(), "取锁失败竟写了 FAILED.json"
+    assert not (sandbox.out_dir / runner.FAILED_FILE_NAME).exists(), (
+        "取锁失败竟写了 FAILED.json"
+    )
     assert "取锁失败" in capsys.readouterr().err
 
 
@@ -211,7 +221,9 @@ def test_midstage_failure_leaves_downstream_pending_and_writes_failed_json(
 
     def fail_check(progress: Any, outcome: Any, *_a: Any, **_kw: Any) -> bool:
         progress.begin(STAGE_CHECK, "stub check begin")
-        runner._mark_failure(progress, outcome, STAGE_CHECK, "gate_failure", "stub gate fail", 2)
+        runner._mark_failure(
+            progress, outcome, STAGE_CHECK, "gate_failure", "stub gate fail", 2
+        )
         return False
 
     monkeypatch.setattr(runner, "_stage_check", fail_check)
@@ -230,7 +242,9 @@ def test_midstage_failure_leaves_downstream_pending_and_writes_failed_json(
     assert statuses[STAGE_COLLECT] == "OK"
     assert statuses[STAGE_CHECK] == "FAIL"
     for name in (STAGE_SCREEN, STAGE_TRADERS, STAGE_GATES, STAGE_REPORT, STAGE_MAIL):
-        assert statuses[name] == "PENDING", f"{name} 应为 PENDING，实得 {statuses[name]}"
+        assert statuses[name] == "PENDING", (
+            f"{name} 应为 PENDING，实得 {statuses[name]}"
+        )
 
     failed = json.loads(
         (sandbox.out_dir / runner.FAILED_FILE_NAME).read_text(encoding="utf-8")
@@ -252,7 +266,9 @@ def test_midstage_failure_leaves_downstream_pending_and_writes_failed_json(
 
 
 def test_json_stdout_is_exactly_one_line_and_human_log_goes_stderr(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """B-2：--json → stdout 恰好一行合法 JSON，人读摘要走 stderr。"""
     _install_ok_stages(monkeypatch)
@@ -284,7 +300,9 @@ def test_stage_names_and_order_match_contract(
 
 
 def test_skip_is_independent_state_not_failure(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """C-2（runner 侧）：未给 --send-mail 的邮件段记 SKIP，与 FAIL 并列、不算失败。"""
     _install_ok_stages(monkeypatch)
@@ -296,7 +314,9 @@ def test_skip_is_independent_state_not_failure(
 
     assert code == 0
     assert statuses[STAGE_MAIL] == "SKIP", f"邮件应为 SKIP，实得 {statuses[STAGE_MAIL]}"
-    assert "SKIP" in captured.out, f"非 --json 模式人读日志应走 stdout，实得 {captured!r}"
+    assert "SKIP" in captured.out, (
+        f"非 --json 模式人读日志应走 stdout，实得 {captured!r}"
+    )
     assert progress["overall_status"] == "SUCCESS", "SKIP 不应把整轮判失败"
     assert not (sandbox.out_dir / runner.FAILED_FILE_NAME).exists()
     assert _flag_path(sandbox).is_file(), "全 OK/SKIP 应写 skip flag"

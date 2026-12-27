@@ -63,7 +63,9 @@ def _open_db() -> sqlite3.Connection:
     return conn
 
 
-def _seed_stopcount(conn: sqlite3.Connection, code: str, lines: tuple[str, ...]) -> None:
+def _seed_stopcount(
+    conn: sqlite3.Connection, code: str, lines: tuple[str, ...]
+) -> None:
     """给某票 seed 若干条线的计数行（初值 below_days=0、last_date=12-04）。
 
     功能：给用例准备已知起点，只有 seed 过的线才参与刷新（行缺失跳过不新建）。
@@ -79,7 +81,13 @@ def _seed_stopcount(conn: sqlite3.Connection, code: str, lines: tuple[str, ...])
         conn.execute(
             "INSERT INTO stopcount (code, account_id, line_type, below_days, last_date,"
             " created_at, updated_at) VALUES (?, ?, ?, 0, '2026-12-04', ?, ?)",
-            (code, "rightlong", line_type, "2026-12-04 00:00:00", "2026-12-04 00:00:00"),
+            (
+                code,
+                "rightlong",
+                line_type,
+                "2026-12-04 00:00:00",
+                "2026-12-04 00:00:00",
+            ),
         )
     conn.commit()
 
@@ -99,7 +107,13 @@ def _seed_ratchet(conn: sqlite3.Connection, code: str, chandelier_cents: int) ->
     conn.execute(
         "INSERT INTO ratchet (code, account_id, peak_close_cents, peak_date,"
         " chandelier_cents, created_at, updated_at) VALUES (?, ?, 0, '2026-12-01', ?, ?, ?)",
-        (code, "rightlong", chandelier_cents, "2026-12-01 00:00:00", "2026-12-01 00:00:00"),
+        (
+            code,
+            "rightlong",
+            chandelier_cents,
+            "2026-12-01 00:00:00",
+            "2026-12-01 00:00:00",
+        ),
     )
     conn.commit()
 
@@ -146,9 +160,15 @@ def _holding(
     副作用：无。
     """
     return Holding(
-        account_id="rightlong", code=code, name="测试股", qty=1000,
-        cost_total_cents=cost_px_cents * 1000, cost_px_cents=cost_px_cents,
-        stop_price_cents=stop_price_cents, neckline_cents=neckline_cents, buy_date=buy_date,
+        account_id="rightlong",
+        code=code,
+        name="测试股",
+        qty=1000,
+        cost_total_cents=cost_px_cents * 1000,
+        cost_px_cents=cost_px_cents,
+        stop_price_cents=stop_price_cents,
+        neckline_cents=neckline_cents,
+        buy_date=buy_date,
     )
 
 
@@ -183,10 +203,15 @@ class DayPort:
         if as_of not in self._close_by_day:
             return []
         close = self._close_by_day[as_of]
-        return [{
-            "trade_date": as_of, "open_cents": close,
-            "high_cents": close + 10, "low_cents": close - 10, "close_cents": close,
-        }]
+        return [
+            {
+                "trade_date": as_of,
+                "open_cents": close,
+                "high_cents": close + 10,
+                "low_cents": close - 10,
+                "close_cents": close,
+            }
+        ]
 
 
 class StopsData:
@@ -325,16 +350,24 @@ def test_below_days_accumulate_then_reset() -> None:
     h = _holding(code, cost_px_cents=500, stop_price_cents=1000, neckline_cents=1100)
 
     r1 = refresh_stopcount(
-        conn, "rightlong", [h], DayPort({"2026-12-11": 900}),
-        "2026-12-11", "2026-12-11 12:00:00",
+        conn,
+        "rightlong",
+        [h],
+        DayPort({"2026-12-11": 900}),
+        "2026-12-11",
+        "2026-12-11 12:00:00",
     )
     assert len(r1) == 3
     for line in ("止损价", "颈线", "吊灯"):
         assert _below(conn, code, line) == (1, "2026-12-11")
 
     r2 = refresh_stopcount(
-        conn, "rightlong", [h], DayPort({"2026-12-12": 1200}),
-        "2026-12-12", "2026-12-12 12:00:00",
+        conn,
+        "rightlong",
+        [h],
+        DayPort({"2026-12-12": 1200}),
+        "2026-12-12",
+        "2026-12-12 12:00:00",
     )
     assert len(r2) == 3
     for line in ("止损价", "颈线", "吊灯"):
@@ -362,8 +395,12 @@ def test_three_lines_count_independently() -> None:
     h = _holding(code, cost_px_cents=900, stop_price_cents=1100, neckline_cents=1000)
 
     receipts = refresh_stopcount(
-        conn, "rightlong", [h], DayPort({"2026-12-11": 1050}),
-        "2026-12-11", "2026-12-11 12:00:00",
+        conn,
+        "rightlong",
+        [h],
+        DayPort({"2026-12-11": 1050}),
+        "2026-12-11",
+        "2026-12-11 12:00:00",
     )
     assert len(receipts) == 2
     assert {item["line_type"] for item in receipts} == {"止损价", "颈线"}
@@ -371,9 +408,13 @@ def test_three_lines_count_independently() -> None:
     assert _below(conn, code, "颈线") == (0, "2026-12-11")
     # 吊灯线不设（ratchet 无行 → chandelier_line_cents=0）→ 走「该线不设」分支，
     # 不判定、不出回执、不新建行（missing 回执只在「线值>0 但 stopcount 无行」时出现）
-    assert conn.execute(
-        "SELECT count(*) FROM stopcount WHERE code = ? AND line_type = '吊灯'", (code,)
-    ).fetchone()[0] == 0
+    assert (
+        conn.execute(
+            "SELECT count(*) FROM stopcount WHERE code = ? AND line_type = '吊灯'",
+            (code,),
+        ).fetchone()[0]
+        == 0
+    )
 
 
 def test_three_days_matches_pending_stop_line() -> None:
@@ -396,14 +437,22 @@ def test_three_days_matches_pending_stop_line() -> None:
     # 3 根连续跌破 K 线：low=960 > 5% 线 950（乙不触发），close=980 < 1000
     bars: list[dict[str, Any]] = [
         {
-            "trade_date": day, "open_cents": 1000, "high_cents": 1100,
-            "low_cents": 960, "close_cents": 980,
+            "trade_date": day,
+            "open_cents": 1000,
+            "high_cents": 1100,
+            "low_cents": 960,
+            "close_cents": 980,
         }
         for day in ("2026-12-09", "2026-12-10", "2026-12-11")
     ]
     for day in ("2026-12-09", "2026-12-10", "2026-12-11"):
         refresh_stopcount(
-            conn, "rightlong", [h], DayPort({day: 980}), day, f"{day} 12:00:00",
+            conn,
+            "rightlong",
+            [h],
+            DayPort({day: 980}),
+            day,
+            f"{day} 12:00:00",
         )
     assert _below(conn, code, "止损价") == (3, "2026-12-11")
 
@@ -430,13 +479,19 @@ def test_suspended_day_does_not_advance_last_date() -> None:
     code = "600004"
     _seed_stopcount(conn, code, ("止损价",))
     conn.execute(
-        "UPDATE stopcount SET below_days = 2 WHERE code = ? AND line_type = '止损价'", (code,)
+        "UPDATE stopcount SET below_days = 2 WHERE code = ? AND line_type = '止损价'",
+        (code,),
     )
     conn.commit()
     h = _holding(code, cost_px_cents=1000, stop_price_cents=1000)
 
     receipts = refresh_stopcount(
-        conn, "rightlong", [h], DayPort({}), "2026-12-11", "2026-12-11 12:00:00",
+        conn,
+        "rightlong",
+        [h],
+        DayPort({}),
+        "2026-12-11",
+        "2026-12-11 12:00:00",
     )
     assert receipts == []
     assert _below(conn, code, "止损价") == (2, "2026-12-04")

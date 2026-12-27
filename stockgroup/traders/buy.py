@@ -129,7 +129,9 @@ def plan_buy(
     # 仓位上限是金额上限：先把总资产分换算成元，再除以 3
     limit_yuan = position_limit(Decimal(total_asset_cents) / Decimal(_CENTS_PER_YUAN))
     limit_cents = int(
-        (limit_yuan * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        (limit_yuan * Decimal(_CENTS_PER_YUAN)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
     )
     # 左长的首批只投预算的 40%（Q-35 拍板）：左长现状只走备选路径（纯左侧分批建仓），
     # 首批 40%、其后每批 ≤ 前批 80%（见 `addposition.per_batch_cap_cents`）。
@@ -144,8 +146,12 @@ def plan_buy(
         return None
     amount = Decimal(price_cents) * Decimal(qty) / Decimal(_CENTS_PER_YUAN)
     fee, tax = trader.compute_fees(SIDE_BUY, amount)
-    fee_cents = int((fee * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-    tax_cents = int((tax * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    fee_cents = int(
+        (fee * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    )
+    tax_cents = int(
+        (tax * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    )
     return {
         "code": candidate.code,
         "name": candidate.name,

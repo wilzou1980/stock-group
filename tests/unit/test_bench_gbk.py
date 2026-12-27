@@ -77,9 +77,7 @@ def _sample_checks() -> list[Any]:
     return checks
 
 
-def _capture(
-    encoding: str, write: Callable[[], None]
-) -> tuple[bytes, bytes]:
+def _capture(encoding: str, write: Callable[[], None]) -> tuple[bytes, bytes]:
     """把一段打印动作捕获成指定编码的 (stdout 字节, stderr 字节)。
 
     功能：

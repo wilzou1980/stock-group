@@ -139,7 +139,9 @@ def _home_html(port: int) -> str:
     return payload.decode("utf-8")
 
 
-def test_home_has_exactly_one_run_launch_button(running_server: tuple[str, int]) -> None:
+def test_home_has_exactly_one_run_launch_button(
+    running_server: tuple[str, int],
+) -> None:
     """首页只出现一个 `#run-launch`，按钮可见文案逐字等于「更新数据」。
 
     三条断言都对着「用户看到的那个按钮」：
@@ -150,10 +152,9 @@ def test_home_has_exactly_one_run_launch_button(running_server: tuple[str, int])
     _host, port = running_server
     text = _home_html(port)
 
-    assert text.count('id="run-launch"') == 1, (
-        f"首页必须恰好有 1 个 #run-launch，实际 {text.count('id='
-        '\"run-launch\"')} 个"
-    )
+    assert text.count('id="run-launch"') == 1, f"首页必须恰好有 1 个 #run-launch，实际 {
+        text.count('id="run-launch"')
+    } 个"
     match = re.search(
         r'<button[^>]*id="run-launch"[^>]*>(.*?)</button>', text, re.DOTALL
     )
@@ -262,10 +263,8 @@ def _main_body(text: str) -> str:
     异常：找不到正文容器时 AssertionError。
     副作用：无。
     """
-    match = re.search(
-        r'<main class="page" id="main">(.*?)</main>', text, re.DOTALL
-    )
-    assert match is not None, "首页缺少 <main class=\"page\" id=\"main\"> 容器"
+    match = re.search(r'<main class="page" id="main">(.*?)</main>', text, re.DOTALL)
+    assert match is not None, '首页缺少 <main class="page" id="main"> 容器'
     return match.group(1)
 
 
@@ -318,7 +317,9 @@ def test_data_day_chip_lives_in_topbar_not_body(
     )
     assert chip is not None, "顶栏缺数据日短标签（#dataChip）"
     chip_count = text.count('id="dataChip"')
-    assert chip_count == 1, f"顶栏数据日短标签 #dataChip 应有且仅有 1 个，实际 {chip_count} 个"
+    assert chip_count == 1, (
+        f"顶栏数据日短标签 #dataChip 应有且仅有 1 个，实际 {chip_count} 个"
+    )
     assert text.count("数据日") == 1, (
         f"「数据日」应只在顶栏 chip 出现 1 处，实际 {text.count('数据日')} 处"
     )
@@ -347,7 +348,9 @@ def test_dialog_completed_state_shows_one_line_and_close_only(
     assert 'id="runDone"' in html, "弹窗缺完成态容器 #runDone"
     assert 'id="runDoneText"' in html, "弹窗缺完成态文案节点 #runDoneText"
     assert "completed === true" in js, "脚本必须区分 completed=true 的完成态回包"
-    assert '"已完成 " + day + " 的数据更新"' in js, "完成态文案须为「已完成 <日期> 的数据更新」"
+    assert '"已完成 " + day + " 的数据更新"' in js, (
+        "完成态文案须为「已完成 <日期> 的数据更新」"
+    )
     assert 'show(byId("launchInDlg"), false)' in js, "完成态必须隐藏二次启动按钮"
     assert 'show(byId("abortBtn"), false)' in js, "完成态必须隐藏终止按钮"
     assert "--force" not in js, "脚本不得回显后端 reason 里的 --force 命令原文"

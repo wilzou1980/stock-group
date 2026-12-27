@@ -148,7 +148,9 @@ def _judge_one(
     if not is_settleable(order):
         open_cents = int(bar["open_cents"])
         plan_price = open_cents if side == SIDE_BUY else None
-        return _judge_filled(order, plan, code, side, open_cents, as_of_text, plan_price)
+        return _judge_filled(
+            order, plan, code, side, open_cents, as_of_text, plan_price
+        )
     price_cents = int(order["price_cents"])
     touched = (
         int(bar["low_cents"]) <= price_cents
@@ -198,7 +200,9 @@ def _judge_filled(
     if side == SIDE_BUY:
         # A 类买单（挂单价为空、未顺延）执行日按开盘价成交，费用与含费成本必须按
         # 开盘价重算（裁定 Q-2）：旧值是按挂单日参考价算的，成交价一变就不能沿用
-        is_open_market = order.get("price_cents") is None and order.get("deferred") is False
+        is_open_market = (
+            order.get("price_cents") is None and order.get("deferred") is False
+        )
         day_plan = _plan_for_day(
             plan or _buy_plan(order),
             as_of_text,
@@ -292,8 +296,12 @@ def _plan_for_day(
         # 金额（元）= 价（分）× 股数 ÷ 100；费用按元算、再乘 100 取整到分
         amount = Decimal(price_cents) * Decimal(qty) / Decimal(100)
         fee, tax = compute_fees(SIDE_BUY, amount)
-        fee_cents = int((fee * Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-        tax_cents = int((tax * Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        fee_cents = int(
+            (fee * Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        )
+        tax_cents = int(
+            (tax * Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        )
         day_plan["fee_cents"] = fee_cents
         day_plan["tax_cents"] = tax_cents
         day_plan["cost_total_cents"] = price_cents * qty + fee_cents + tax_cents
@@ -480,7 +488,14 @@ def _commit_buys(
     quotes = trader_run.buy_quotes(port, plans, as_of_text)
     display_name = str(get_trader_class(trader_id)().display_name)
     settle_buys(
-        conn, account, plans, display_name, as_of_text, now_utc_text(), quotes, commit=True
+        conn,
+        account,
+        plans,
+        display_name,
+        as_of_text,
+        now_utc_text(),
+        quotes,
+        commit=True,
     )
     filled: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []

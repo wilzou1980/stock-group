@@ -83,7 +83,9 @@ def test_close_while_pending_prompts_and_not_started_reports_no_rollback() -> No
     assert out["afterStay"] == {"confirmHidden": True, "dialogOpen": True}, (
         "点「继续运行」后确认条应收起、弹窗保持打开、更新继续"
     )
-    assert out["labelWhilePending"] == "正在终止…", "请求尚未返回时确认终止应进入「正在终止…」"
+    assert out["labelWhilePending"] == "正在终止…", (
+        "请求尚未返回时确认终止应进入「正在终止…」"
+    )
     notice = out["noticeAfterNotStarted"]
     assert notice["title"] == "还没有开始更新，无需回滚", (
         f"未启动时须如实提示「还没有开始更新，无需回滚」，实际 {notice['title']!r}"
@@ -100,7 +102,9 @@ def test_abort_confirmed_while_pending_then_started_rolls_back() -> None:
     """A-04：请求未返回时确认终止，若 /api/run 回 started=true → 立刻 abort 并提示已回滚。"""
     out = _run("D")
     assert out["abortCalled"] is True, "服务端确认已启动后必须立刻调用 /api/run/abort"
-    assert out["noticeTitle"] == "已回滚", f"应提示「已回滚」，实际 {out['noticeTitle']!r}"
+    assert out["noticeTitle"] == "已回滚", (
+        f"应提示「已回滚」，实际 {out['noticeTitle']!r}"
+    )
     assert out["stateLabel"] == "已终止"
 
 
@@ -108,7 +112,9 @@ def test_step_progress_reads_done_total_and_old_file_falls_back_to_0_1() -> None
     """A-03：第二根进度条读 stages[].progress.done/total；缺字段按 0 / 1 且不崩。"""
     new_shape = _run("B1")
     assert new_shape["name"] == "采集行情", "当前步骤名应取 RUNNING 阶段的中文标签"
-    assert new_shape["count"] == "已完成 3 / 10", f"应显示真实计数，实际 {new_shape['count']!r}"
+    assert new_shape["count"] == "已完成 3 / 10", (
+        f"应显示真实计数，实际 {new_shape['count']!r}"
+    )
     assert new_shape["pct"] == "30%", f"步骤内百分比应为 30%，实际 {new_shape['pct']!r}"
     assert new_shape["barAttrs"]["aria-valuenow"] == "3"
     assert new_shape["barAttrs"]["aria-valuemax"] == "10"
@@ -140,7 +146,9 @@ def test_abort_409_reports_no_rollback_instead_of_pretending_running() -> None:
         f"409 时须回「还没有开始更新，无需回滚」，实际 {after['noticeTitle']!r}"
     )
     assert after["noticeHidden"] is False, "提示必须可见"
-    assert after["stateLabel"] == "未运行", "收到 409 后状态文案应回「未运行」，不得仍显示进行中"
+    assert after["stateLabel"] == "未运行", (
+        "收到 409 后状态文案应回「未运行」，不得仍显示进行中"
+    )
     assert after["errorHidden"] is True, "这不是失败态，不应弹错误区"
     # W184：阶段明细行已不再渲染（DOM 里也不建行），409 后 naturally 没有残留
     assert after["rows"] == [], (
@@ -241,9 +249,13 @@ def test_w184_not_updated_shows_only_progress_bars_without_stage_rows() -> None:
     assert running["progressText"] == "第 3 / 8 阶段", (
         f"总体进度按已完成阶段折算：实际 {running['progressText']!r}"
     )
-    assert running["overallPct"] == "38%", f"总体百分比应为 38%，实际 {running['overallPct']!r}"
+    assert running["overallPct"] == "38%", (
+        f"总体百分比应为 38%，实际 {running['overallPct']!r}"
+    )
     assert running["stepName"] == "数据门禁", "步骤进度条取 RUNNING 阶段的名称"
-    assert running["stepCount"] == "已完成 3 / 10", "步骤内计数取真实 progress.done/total"
+    assert running["stepCount"] == "已完成 3 / 10", (
+        "步骤内计数取真实 progress.done/total"
+    )
     assert running["rows"] == [], "运行态不得在 DOM 里渲染任何阶段明细行"
     assert running["abortBtnHidden"] is False, "运行态保留终止按钮"
     assert running["launchInDlgHidden"] is True, "运行态不显示底部「开始更新」"

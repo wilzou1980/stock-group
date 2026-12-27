@@ -230,7 +230,9 @@ def load_snapshot_etf(
         local = quotes.get(code)
         if local is None:
             missing.append(code)
-            gaps.append({"code": code, "field": "snapshot_etf", "error": missing_reason})
+            gaps.append(
+                {"code": code, "field": "snapshot_etf", "error": missing_reason}
+            )
             continue
         record: dict[str, str] = {
             "code": code,
@@ -238,8 +240,12 @@ def load_snapshot_etf(
         }
         for column in contracts.SNAPSHOT_COLUMNS[2:-1]:
             record[column] = _fnum(local.get(column, ""))
-        record["is_suspended"] = _is_suspended(record.get("last", ""), record.get("vol", ""))
-        record["pct_chg"] = _pct_change(record.get("last", ""), record.get("prev_close", ""))
+        record["is_suspended"] = _is_suspended(
+            record.get("last", ""), record.get("vol", "")
+        )
+        record["pct_chg"] = _pct_change(
+            record.get("last", ""), record.get("prev_close", "")
+        )
         record["as_of"] = as_of_text
         rows.append(record)
 

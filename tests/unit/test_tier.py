@@ -50,14 +50,59 @@ def compute_m1_mode(
     return "none", "none"
 
 
-@pytest.mark.parametrize(("kwargs", "expected"), [
-    ({"is_suspended": False, "base_ok": True, "has_wind_20d": True, "has_east_20d": True}, ("full", "wind")),
-    ({"is_suspended": False, "base_ok": True, "has_wind_20d": False, "has_east_20d": True}, ("lite", "east_fallback")),
-    ({"is_suspended": False, "base_ok": True, "has_wind_20d": False, "has_east_20d": False}, ("none", "none")),
-    ({"is_suspended": True, "base_ok": True, "has_wind_20d": True, "has_east_20d": True}, ("none", "none")),
-    ({"is_suspended": False, "base_ok": False, "has_wind_20d": True, "has_east_20d": True}, ("none", "none")),
-])
-def test_m1_mode_decision_table(kwargs: dict[str, bool], expected: tuple[str, str]) -> None:
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        (
+            {
+                "is_suspended": False,
+                "base_ok": True,
+                "has_wind_20d": True,
+                "has_east_20d": True,
+            },
+            ("full", "wind"),
+        ),
+        (
+            {
+                "is_suspended": False,
+                "base_ok": True,
+                "has_wind_20d": False,
+                "has_east_20d": True,
+            },
+            ("lite", "east_fallback"),
+        ),
+        (
+            {
+                "is_suspended": False,
+                "base_ok": True,
+                "has_wind_20d": False,
+                "has_east_20d": False,
+            },
+            ("none", "none"),
+        ),
+        (
+            {
+                "is_suspended": True,
+                "base_ok": True,
+                "has_wind_20d": True,
+                "has_east_20d": True,
+            },
+            ("none", "none"),
+        ),
+        (
+            {
+                "is_suspended": False,
+                "base_ok": False,
+                "has_wind_20d": True,
+                "has_east_20d": True,
+            },
+            ("none", "none"),
+        ),
+    ],
+)
+def test_m1_mode_decision_table(
+    kwargs: dict[str, bool], expected: tuple[str, str]
+) -> None:
     """m1_mode 判定表逐行验证（含停牌优先与 base_ok 优先）。
 
     功能：证明停牌优先于 Wind20 有值——停牌即使有两套资金也归 none。
@@ -131,7 +176,9 @@ def test_tier_sum_equals_tradable_pool(caliber: str) -> None:
     assert total == golden["tradable_pool"], (
         f"{caliber} 口径分档之和 {total} != 可交易池 {golden['tradable_pool']}，明细 {tier}"
     )
-    assert tier["sum"] == total, f"{caliber}.sum 字段 {tier['sum']} 与实际求和 {total} 不一致"
+    assert tier["sum"] == total, (
+        f"{caliber}.sum 字段 {tier['sum']} 与实际求和 {total} 不一致"
+    )
 
 
 def test_tier_calibers_are_different() -> None:
@@ -146,9 +193,12 @@ def test_tier_calibers_are_different() -> None:
     golden = load_golden("2026-12-04")
     main = golden["tier"]["main"]
     east = golden["tier"]["east"]
-    assert (main["A"], main["B"], main["C"], main["D"]) != (east["A"], east["B"], east["C"], east["D"]), (
-        f"两套口径分档完全相同 {main}，说明对照口径没有真跑"
-    )
+    assert (main["A"], main["B"], main["C"], main["D"]) != (
+        east["A"],
+        east["B"],
+        east["C"],
+        east["D"],
+    ), f"两套口径分档完全相同 {main}，说明对照口径没有真跑"
 
 
 def test_tier_letters_are_monotone_graded() -> None:
@@ -163,7 +213,9 @@ def test_tier_letters_are_monotone_graded() -> None:
     golden = load_golden("2026-12-04")
     for caliber in ("main", "east"):
         tier = golden["tier"][caliber]
-        assert tier["A"] < tier["D"], f"{caliber} 口径 A={tier['A']} 不应不少于 D={tier['D']}"
+        assert tier["A"] < tier["D"], (
+            f"{caliber} 口径 A={tier['A']} 不应不少于 D={tier['D']}"
+        )
 
 
 def test_funnel_closes_to_zero_1203() -> None:
@@ -182,11 +234,16 @@ def test_funnel_closes_to_zero_1203() -> None:
     detail: list[str] = []
     for step in funnel:
         remaining -= step["removed"]
-        detail.append(f"{step['step']} −{step['removed']} → {remaining}（契约 {step['remain']}）")
-        assert remaining == step["remain"], (
-            f"漏斗第「{step['step']}」级后应为 {step['remain']}，实得 {remaining}。逐级明细：" + " | ".join(detail)
+        detail.append(
+            f"{step['step']} −{step['removed']} → {remaining}（契约 {step['remain']}）"
         )
-    assert remaining == 0, f"漏斗终值应归零，实得 {remaining}。逐级明细：" + " | ".join(detail)
+        assert remaining == step["remain"], (
+            f"漏斗第「{step['step']}」级后应为 {step['remain']}，实得 {remaining}。逐级明细："
+            + " | ".join(detail)
+        )
+    assert remaining == 0, f"漏斗终值应归零，实得 {remaining}。逐级明细：" + " | ".join(
+        detail
+    )
 
 
 def test_funnel_shape_tier_matches_shape_total() -> None:
@@ -202,7 +259,9 @@ def test_funnel_shape_tier_matches_shape_total() -> None:
     shape = golden["right_shape"]
     tier = shape["tier_shape"]
     total = tier["A"] + tier["B"] + tier["C"] + tier["D"]
-    assert total == shape["total"], f"形态分级之和 {total} != 形态池 {shape['total']}，明细 {tier}"
+    assert total == shape["total"], (
+        f"形态分级之和 {total} != 形态池 {shape['total']}，明细 {tier}"
+    )
     assert tier["A"] == 0, f"12-03 形态池无 A 档，实得 A={tier['A']}"
 
 
@@ -217,7 +276,9 @@ def test_pool_exclusion_steps_are_non_negative() -> None:
     """
     golden = load_golden("2026-12-03")
     for step in golden["right_shape"]["funnel"]:
-        assert step["removed"] >= 0, f"漏斗「{step['step']}」剔除数为负：{step['removed']}"
+        assert step["removed"] >= 0, (
+            f"漏斗「{step['step']}」剔除数为负：{step['removed']}"
+        )
 
 
 def test_pct_use_decimal_not_float() -> None:
@@ -232,7 +293,9 @@ def test_pct_use_decimal_not_float() -> None:
     golden = load_golden("2026-12-04")
     for account_id, account in golden["accounts"].items():
         raw = account["profit_cum_pct"]
-        assert Decimal(raw) == Decimal(raw), f"{account_id} 的 profit_cum_pct 无法无损转 Decimal：{raw!r}"
+        assert Decimal(raw) == Decimal(raw), (
+            f"{account_id} 的 profit_cum_pct 无法无损转 Decimal：{raw!r}"
+        )
         assert cast(int, Decimal(raw).as_tuple().exponent) <= -1 or Decimal(raw) == 0, (
             f"{account_id} 的 profit_cum_pct 应为带小数的百分数，实得 {raw!r}"
         )

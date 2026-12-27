@@ -48,7 +48,9 @@ REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 VENDOR_DIR: Path = REPO_ROOT / "vendor"
 
 # 项目解释器（3.12.14）：裸 python 是 3.15.2，vendor 轮子是 cp312，必须用这个
-PY_EXE: str = "D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+PY_EXE: str = (
+    "D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+)
 
 # 临时用例根目录：放仓库 data/tmp 下（已 gitignore），避开系统临时区 ACL 限制
 CASE_ROOT: Path = REPO_ROOT / "data" / "tmp" / "test_cli_json_failure"
@@ -153,7 +155,9 @@ def _single_line_json(stdout: str) -> dict[str, object]:
     lines = [line for line in stdout.splitlines() if line.strip()]
     assert len(lines) == 1, f"stdout 应恰好一行，实际 {len(lines)} 行：{stdout!r}"
     payload = json.loads(lines[0])
-    assert isinstance(payload, dict), f"stdout 应是 JSON 对象，实际 {type(payload).__name__}"
+    assert isinstance(payload, dict), (
+        f"stdout 应是 JSON 对象，实际 {type(payload).__name__}"
+    )
     return payload
 
 
@@ -181,14 +185,20 @@ def _assert_failure_json(
         f"退出码应为 {exit_code}，实际 {result.returncode}；stderr={result.stderr!r}"
     )
     payload = _single_line_json(result.stdout)
-    assert list(payload) == list(FAILURE_KEYS), f"四字段键序应为 {list(FAILURE_KEYS)}，实际 {list(payload)}"
+    assert list(payload) == list(FAILURE_KEYS), (
+        f"四字段键序应为 {list(FAILURE_KEYS)}，实际 {list(payload)}"
+    )
     assert payload["ok"] is False, f"ok 应为 false，实际 {payload['ok']!r}"
     assert payload["code"] == code, f"code 应为 {code}，实际 {payload['code']!r}"
-    assert isinstance(payload["message"], str) and payload["message"].startswith(message_prefix), (
-        f"message 应以 {message_prefix!r} 开头，实际 {payload['message']!r}"
+    assert isinstance(payload["message"], str) and payload["message"].startswith(
+        message_prefix
+    ), f"message 应以 {message_prefix!r} 开头，实际 {payload['message']!r}"
+    assert payload["exit_code"] == exit_code, (
+        f"exit_code 应为 {exit_code}，实际 {payload['exit_code']!r}"
     )
-    assert payload["exit_code"] == exit_code, f"exit_code 应为 {exit_code}，实际 {payload['exit_code']!r}"
-    assert payload["exit_code"] == result.returncode, "JSON 的 exit_code 与进程退出码必须相等"
+    assert payload["exit_code"] == result.returncode, (
+        "JSON 的 exit_code 与进程退出码必须相等"
+    )
     assert result.stderr == "", f"json 模式下 stderr 必须为空，实际 {result.stderr!r}"
     return payload
 
@@ -212,8 +222,12 @@ def _assert_text_failure(
     )
     assert result.stdout == "", f"文本模式 stdout 必须 0 字节，实际 {result.stdout!r}"
     lines = result.stderr.splitlines()
-    assert len(lines) == 1, f"文本模式 stderr 应恰好一行，实际 {len(lines)} 行：{result.stderr!r}"
-    assert lines[0].startswith(stderr_prefix), f"stderr 应以 {stderr_prefix!r} 开头，实际 {lines[0]!r}"
+    assert len(lines) == 1, (
+        f"文本模式 stderr 应恰好一行，实际 {len(lines)} 行：{result.stderr!r}"
+    )
+    assert lines[0].startswith(stderr_prefix), (
+        f"stderr 应以 {stderr_prefix!r} 开头，实际 {lines[0]!r}"
+    )
 
 
 def _build_seed(db_path: Path) -> None:
@@ -297,8 +311,12 @@ def test_usage_error_settle_buys_missing_plan_json_and_text(case_dir: Path) -> N
     json_result = _run_cli(
         ["settle-buys", "right", AS_OF, "--plan", str(missing), "--json"]
     )
-    payload = _assert_failure_json(json_result, "usage_error", 1, "用法错误：--plan 文件不存在：")
-    assert payload["message"] == expected_message, f"message 应为 {expected_message!r}，实际 {payload['message']!r}"
+    payload = _assert_failure_json(
+        json_result, "usage_error", 1, "用法错误：--plan 文件不存在："
+    )
+    assert payload["message"] == expected_message, (
+        f"message 应为 {expected_message!r}，实际 {payload['message']!r}"
+    )
 
     text_result = _run_cli(["settle-buys", "right", AS_OF, "--plan", str(missing)])
     _assert_text_failure(text_result, 1, "用法错误：--plan 文件不存在：")
@@ -323,13 +341,27 @@ def test_data_missing_k1_json_and_text(case_dir: Path) -> None:
     副作用：起两个子进程；只读 `data/collect` 的目录存在性，不写它。
     """
     missing_db = case_dir / "none.db"
-    expected_message = f"数据缺失：数据库文件不存在：{_relative_text(missing_db)}，请先执行 init"
+    expected_message = (
+        f"数据缺失：数据库文件不存在：{_relative_text(missing_db)}，请先执行 init"
+    )
 
     json_result = _run_cli(
-        ["k1", "--db", str(missing_db), "--src", "data/collect", "--no-ingest", "--json"]
+        [
+            "k1",
+            "--db",
+            str(missing_db),
+            "--src",
+            "data/collect",
+            "--no-ingest",
+            "--json",
+        ]
     )
-    payload = _assert_failure_json(json_result, "data_missing", 3, "数据缺失：数据库文件不存在：")
-    assert payload["message"] == expected_message, f"message 应为 {expected_message!r}，实际 {payload['message']!r}"
+    payload = _assert_failure_json(
+        json_result, "data_missing", 3, "数据缺失：数据库文件不存在："
+    )
+    assert payload["message"] == expected_message, (
+        f"message 应为 {expected_message!r}，实际 {payload['message']!r}"
+    )
 
     text_result = _run_cli(
         ["k1", "--db", str(missing_db), "--src", "data/collect", "--no-ingest"]
@@ -359,7 +391,9 @@ def test_data_missing_trader_json_and_text(case_dir: Path) -> None:
     )
     _assert_failure_json(json_result, "data_missing", 3, "数据缺失：数据库文件不存在：")
 
-    text_result = _run_cli(["trader", "rightlong", "2026-12-11", "--db", str(missing_db)])
+    text_result = _run_cli(
+        ["trader", "rightlong", "2026-12-11", "--db", str(missing_db)]
+    )
     _assert_text_failure(text_result, 3, "数据缺失：数据库文件不存在：")
     assert not missing_db.exists(), "缺库路径不得被顺手建出来"
 
@@ -395,14 +429,18 @@ def test_data_missing_check_json_and_text(
     assert list(payload) == list(FAILURE_KEYS), f"四字段键序不符：{list(payload)}"
     assert payload["ok"] is False
     assert payload["code"] == "data_missing"
-    assert payload["message"] == expected_message, f"message 应为 {expected_message!r}，实际 {payload['message']!r}"
+    assert payload["message"] == expected_message, (
+        f"message 应为 {expected_message!r}，实际 {payload['message']!r}"
+    )
     assert payload["exit_code"] == 3
     assert captured.err == "", f"json 模式下 stderr 必须为空，实际 {captured.err!r}"
 
     assert cli_main(["check", AS_OF]) == 3
     captured = capsys.readouterr()
     assert captured.out == "", f"文本模式 stdout 必须 0 字节，实际 {captured.out!r}"
-    assert captured.err.rstrip("\n") == expected_message, f"文本模式 stderr 不符：{captured.err!r}"
+    assert captured.err.rstrip("\n") == expected_message, (
+        f"文本模式 stderr 不符：{captured.err!r}"
+    )
 
     # 第二段：目录在、当日份没造齐——属「数据在但不对」，退 2 而不是退 3
     partial_hub = case_dir / "partial_hub"
@@ -410,7 +448,9 @@ def test_data_missing_check_json_and_text(
     pool_dir = partial_hub / "标的池"
     pool_dir.mkdir(parents=True)
     (pool_dir / f"universe_{compact}.csv").write_text(
-        ",".join(contracts.UNIVERSE_DAILY_COLUMNS) + "\n", encoding="utf-8", newline="\n"
+        ",".join(contracts.UNIVERSE_DAILY_COLUMNS) + "\n",
+        encoding="utf-8",
+        newline="\n",
     )
     monkeypatch.setattr(config, "DATA_HUB_DIR", partial_hub)
     monkeypatch.setattr(config, "DATA_HUB_BUILT_DIR", partial_hub)
@@ -422,7 +462,9 @@ def test_data_missing_check_json_and_text(
     assert partial_payload["ok"] is False
     assert partial_payload["code"] == "gate_failure"
     assert partial_payload["exit_code"] == 2
-    assert int(cast("int", partial_payload["fail"])) >= 1, f"缺当日份必须记 FAIL：{partial_payload!r}"
+    assert int(cast("int", partial_payload["fail"])) >= 1, (
+        f"缺当日份必须记 FAIL：{partial_payload!r}"
+    )
     details_text = " ".join(
         str(item.get("message", ""))
         for item in cast("list[dict[str, Any]]", partial_payload["details"])
@@ -454,11 +496,26 @@ def test_gate_failure_settle_buys_bad_plan_json_and_text(case_dir: Path) -> None
     before = _snapshot(db_path)
 
     json_result = _run_cli(
-        ["settle-buys", "right", AS_OF, "--plan", str(bad_plan), "--db", str(db_path), "--json"]
+        [
+            "settle-buys",
+            "right",
+            AS_OF,
+            "--plan",
+            str(bad_plan),
+            "--db",
+            str(db_path),
+            "--json",
+        ]
     )
-    payload = _assert_failure_json(json_result, "gate_failure", 2, "门禁失败：--plan 第 1 个元素缺必填键")
-    assert payload["message"] == BAD_PLAN_MESSAGE, f"message 应为 {BAD_PLAN_MESSAGE!r}，实际 {payload['message']!r}"
-    assert _snapshot(db_path) == before, f"json 失败路径写了库：跑前 {before} 跑后 {_snapshot(db_path)}"
+    payload = _assert_failure_json(
+        json_result, "gate_failure", 2, "门禁失败：--plan 第 1 个元素缺必填键"
+    )
+    assert payload["message"] == BAD_PLAN_MESSAGE, (
+        f"message 应为 {BAD_PLAN_MESSAGE!r}，实际 {payload['message']!r}"
+    )
+    assert _snapshot(db_path) == before, (
+        f"json 失败路径写了库：跑前 {before} 跑后 {_snapshot(db_path)}"
+    )
 
     text_result = _run_cli(
         ["settle-buys", "right", AS_OF, "--plan", str(bad_plan), "--db", str(db_path)]
@@ -467,7 +524,9 @@ def test_gate_failure_settle_buys_bad_plan_json_and_text(case_dir: Path) -> None
     assert text_result.stderr.rstrip("\n") == BAD_PLAN_MESSAGE, (
         f"文本模式 stderr 应为 {BAD_PLAN_MESSAGE!r}，实际 {text_result.stderr!r}"
     )
-    assert _snapshot(db_path) == before, f"文本失败路径写了库：跑前 {before} 跑后 {_snapshot(db_path)}"
+    assert _snapshot(db_path) == before, (
+        f"文本失败路径写了库：跑前 {before} 跑后 {_snapshot(db_path)}"
+    )
 
 
 # --------------------------------------------------------- MigrationError（退 2）
@@ -495,12 +554,19 @@ def test_migration_error_init_json_and_text(case_dir: Path) -> None:
 
     json_result = _run_cli(["init", "--db", str(db_path), "--json"])
     payload = _assert_failure_json(
-        json_result, "migration_error", 2, "迁移失败：库内存在契约之外的用户表：t_residue"
+        json_result,
+        "migration_error",
+        2,
+        "迁移失败：库内存在契约之外的用户表：t_residue",
     )
-    assert "（期望只有" in str(payload["message"]), f"message 应带期望表清单，实际 {payload['message']!r}"
+    assert "（期望只有" in str(payload["message"]), (
+        f"message 应带期望表清单，实际 {payload['message']!r}"
+    )
 
     text_result = _run_cli(["init", "--db", str(db_path)])
-    _assert_text_failure(text_result, 2, "迁移失败：库内存在契约之外的用户表：t_residue")
+    _assert_text_failure(
+        text_result, 2, "迁移失败：库内存在契约之外的用户表：t_residue"
+    )
 
 
 # ------------------------------------------------------- NotImplementedError（退 1）
@@ -542,7 +608,9 @@ def test_not_implemented_switches_json_and_text(
     assert cli_main(["switches"]) == 1
     captured = capsys.readouterr()
     assert captured.out == "", f"文本模式 stdout 必须 0 字节，实际 {captured.out!r}"
-    assert captured.err == "尚未实现：W247 注入未实现\n", f"文本模式 stderr 不符：{captured.err!r}"
+    assert captured.err == "尚未实现：W247 注入未实现\n", (
+        f"文本模式 stderr 不符：{captured.err!r}"
+    )
 
 
 # ------------------------------------------------ collect 自带失败路径不得回退
@@ -562,7 +630,9 @@ def test_collect_json_failure_path_unchanged() -> None:
     readonly_out = str(config.BOT_ROOT)
 
     json_result = _run_cli(["collect", AS_OF, "--out", readonly_out, "--json"])
-    payload = _assert_failure_json(json_result, "usage_error", 1, "落盘目录不得指向只读区")
+    payload = _assert_failure_json(
+        json_result, "usage_error", 1, "落盘目录不得指向只读区"
+    )
     assert "请用本仓库 data/ 下的路径" in str(payload["message"])
 
     text_result = _run_cli(["collect", AS_OF, "--out", readonly_out])

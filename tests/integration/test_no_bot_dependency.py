@@ -305,7 +305,9 @@ def _plant_bot_files(paths: SimpleNamespace) -> None:
     ):
         target_dir = paths.bot_group / directory / "output"
         target_dir.mkdir(parents=True, exist_ok=True)
-        (target_dir / file_name).write_text("假复盘稿\n", encoding="utf-8", newline="\n")
+        (target_dir / file_name).write_text(
+            "假复盘稿\n", encoding="utf-8", newline="\n"
+        )
 
 
 def test_read_paths_do_not_touch_bot_in_program(sandbox: SimpleNamespace) -> None:
@@ -410,12 +412,17 @@ def test_moneyflow_replay_secondary_dir_only_under_legacy(
     _write_switches(sandbox, hub="legacy")
     assert moneyflow_a._replay_dirs(None) == [replay_dir]
     assert moneyflow_a._replay_candidates(None, AS_OF) == [replay_file]
-    with pytest.raises(PermissionError, match="只读区"), BotProbe(sandbox.bot) as legacy_probe:
+    with (
+        pytest.raises(PermissionError, match="只读区"),
+        BotProbe(sandbox.bot) as legacy_probe,
+    ):
         moneyflow_a._replay_candidates(None, AS_OF)
     assert legacy_probe.touched, "legacy 下探针没命中，反向对照失效"
 
 
-def test_legacy_control_reads_bot_so_probe_is_not_blind(sandbox: SimpleNamespace) -> None:
+def test_legacy_control_reads_bot_so_probe_is_not_blind(
+    sandbox: SimpleNamespace,
+) -> None:
     """反向对照：trader=legacy 时探针必须能记到只读区那三份复盘稿。
 
     功能：
@@ -606,6 +613,8 @@ def test_bot_path_literal_is_confined_to_config() -> None:
             ):
                 constant_files.add(relative)
 
-    assert literal_files == {BOT_LITERAL_OWNER}, f"只读区字面量外泄：{sorted(literal_files)}"
+    assert literal_files == {BOT_LITERAL_OWNER}, (
+        f"只读区字面量外泄：{sorted(literal_files)}"
+    )
     unexpected = sorted(constant_files - BOT_CONSTANT_ALLOWLIST)
     assert unexpected == [], f"新增了只读区常量引用：{unexpected}"

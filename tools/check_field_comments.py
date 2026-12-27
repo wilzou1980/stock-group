@@ -145,7 +145,7 @@ def _inline_comment_of(source_lines: list[str], line_no: int) -> str:
         if position == -1:
             return ""
         if position == 0 or line[position - 1] in " \t":
-            return line[position + 1:].strip()
+            return line[position + 1 :].strip()
         cursor = position + 1
 
 

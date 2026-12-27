@@ -144,13 +144,19 @@ def compare_dataset(produced_csv: Path, baseline_csv: Path) -> list[str]:
     produced_map = {row[produced_code_col]: row for row in produced_rows}
     baseline_map = {row[baseline_code_col]: row for row in baseline_rows}
     if len(produced_rows) != len(baseline_rows):
-        diffs.append(f"行数不一致：produced={len(produced_rows)} baseline={len(baseline_rows)}")
+        diffs.append(
+            f"行数不一致：produced={len(produced_rows)} baseline={len(baseline_rows)}"
+        )
     missing_codes = sorted(set(baseline_map) - set(produced_map))
     extra_codes = sorted(set(produced_map) - set(baseline_map))
     if missing_codes:
-        diffs.append(f"produced 缺代码 {len(missing_codes)} 个：{','.join(missing_codes[:10])}")
+        diffs.append(
+            f"produced 缺代码 {len(missing_codes)} 个：{','.join(missing_codes[:10])}"
+        )
     if extra_codes:
-        diffs.append(f"produced 多代码 {len(extra_codes)} 个：{','.join(extra_codes[:10])}")
+        diffs.append(
+            f"produced 多代码 {len(extra_codes)} 个：{','.join(extra_codes[:10])}"
+        )
     shared_columns = [col for col in baseline_header if col in produced_header]
     for code in sorted(set(produced_map) & set(baseline_map)):
         produced_row = produced_map[code]
@@ -220,7 +226,11 @@ def compare_dirs(
         location = DATASET_LOCATIONS.get(key)
         if location is None:
             records.append(
-                {"dataset": key, "kind": "missing", "detail": f"未知数据集键，无布局：{key}"}
+                {
+                    "dataset": key,
+                    "kind": "missing",
+                    "detail": f"未知数据集键，无布局：{key}",
+                }
             )
             continue
         subdir, prefix = location

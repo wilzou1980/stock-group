@@ -66,7 +66,9 @@ _API_URL: str = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 _HEADERS: dict[str, str] = {"Referer": "https://data.eastmoney.com/"}
 
 # 利润表报表字段（利润总额、所得税）
-_INCOME_FIELDS: str = "SECURITY_CODE,REPORT_DATE,TOTAL_PROFIT,INCOME_TAX,REPORT_TYPE_CODE"
+_INCOME_FIELDS: str = (
+    "SECURITY_CODE,REPORT_DATE,TOTAL_PROFIT,INCOME_TAX,REPORT_TYPE_CODE"
+)
 
 # 现金流量表报表字段（经营活动现金流净额）
 _CASHFLOW_FIELDS: str = "SECURITY_CODE,REPORT_DATE,NETCASH_OPERATE,REPORT_TYPE_CODE"
@@ -137,7 +139,9 @@ def _fetch_report(report: str, fields: str, period: str) -> list[dict[str, str]]
             _report_url(report, fields, period, page), _HEADERS, timeout=60, retries=2
         )
         if payload.get("success") is not True:
-            raise ValueError(f"东财 {report} 返回失败：{str(payload.get('message'))[:80]}")
+            raise ValueError(
+                f"东财 {report} 返回失败：{str(payload.get('message'))[:80]}"
+            )
         result = payload.get("result") or {}
         data = result.get("data") or []
         if not isinstance(data, list):
@@ -145,7 +149,10 @@ def _fetch_report(report: str, fields: str, period: str) -> list[dict[str, str]]
         for item in data:
             if isinstance(item, dict):
                 rows.append(
-                    {str(key): ("" if value is None else str(value)) for key, value in item.items()}
+                    {
+                        str(key): ("" if value is None else str(value))
+                        for key, value in item.items()
+                    }
                 )
         total = int(result.get("count") or 0)
         if not data or len(rows) >= total:
@@ -267,7 +274,9 @@ def _ttm_values(series: list[dict[str, str]]) -> dict[str, Decimal | None]:
     }
 
 
-def _ratio_text(numerator: Decimal | None, denominator: Decimal | None, places: int) -> str:
+def _ratio_text(
+    numerator: Decimal | None, denominator: Decimal | None, places: int
+) -> str:
     """算两个 Decimal 的比值文本（分母缺失或 ≤0 返回空串）。
 
     参数：
@@ -431,12 +440,16 @@ def _build_row(
         "eps_kcf": decimal_text(latest.get("EPSKCJB"), 4),
         "bps": decimal_text(latest.get("BPS"), 4),
         "np_ytd": _yi_text(to_decimal(latest.get("PARENTNETPROFIT"))),
-        "np_ly": _yi_text(to_decimal(last_year.get("PARENTNETPROFIT")) if last_year else None),
+        "np_ly": _yi_text(
+            to_decimal(last_year.get("PARENTNETPROFIT")) if last_year else None
+        ),
         "np_ttm": np_ttm_text,
         "np_kcf_ytd": _yi_text(to_decimal(latest.get("KCFJCXSYJLR"))),
         "np_kcf_ttm": _yi_text(ttm["kcf"]),
         "rev_ytd": _yi_text(to_decimal(latest.get("TOTALOPERATEREVE"))),
-        "rev_ly": _yi_text(to_decimal(last_year.get("TOTALOPERATEREVE")) if last_year else None),
+        "rev_ly": _yi_text(
+            to_decimal(last_year.get("TOTALOPERATEREVE")) if last_year else None
+        ),
         "rev_ttm": _yi_text(ttm["rev"]),
         "rev_yoy": decimal_text(latest.get("TOTALOPERATEREVETZ"), 2),
         "np_yoy": decimal_text(latest.get("PARENTNETPROFITTZ"), 2),
@@ -556,13 +569,17 @@ def _cf_maps(
     副作用：发起 HTTPS 请求。
     """
     if not period:
-        return {}, {}, [
-            {
-                "code": "ALL",
-                "field": "np_total/cf_to_np",
-                "error": "F10 报表期序列为空，无法确定报告期；两列留空",
-            }
-        ]
+        return (
+            {},
+            {},
+            [
+                {
+                    "code": "ALL",
+                    "field": "np_total/cf_to_np",
+                    "error": "F10 报表期序列为空，无法确定报告期；两列留空",
+                }
+            ],
+        )
     gaps: list[dict[str, str]] = []
     income: dict[str, dict[str, str]] = {}
     cash: dict[str, dict[str, str]] = {}
@@ -578,7 +595,9 @@ def _cf_maps(
                     "code": "ALL",
                     "field": "np_total/cf_to_np",
                     "error": (
-                        f"东财 {report}（{period}）取数失败：{type(err).__name__}: {err}"[:240]
+                        f"东财 {report}（{period}）取数失败：{type(err).__name__}: {err}"[
+                            :240
+                        ]
                     ),
                 }
             )

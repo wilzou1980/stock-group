@@ -280,18 +280,26 @@ def _shrink_ratio_pair(
     before_bars = bars[before_start:top_index]
     if not before_bars:
         return None
-    before_avg = Decimal(sum(int(bar["vol"]) for bar in before_bars)) / Decimal(len(before_bars))
+    before_avg = Decimal(sum(int(bar["vol"]) for bar in before_bars)) / Decimal(
+        len(before_bars)
+    )
     if before_avg <= 0:
         return None
     around_span = config.LEFTLONG_SHRINK_AROUND_TOP
     around_bars = bars[max(0, top_index - around_span) : top_index + around_span]
     if not around_bars:
         return None
-    around_avg = Decimal(sum(int(bar["vol"]) for bar in around_bars)) / Decimal(len(around_bars))
+    around_avg = Decimal(sum(int(bar["vol"]) for bar in around_bars)) / Decimal(
+        len(around_bars)
+    )
     if around_avg <= 0:
         return None
-    s4a = (Decimal(1) - current_avg / before_avg).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
-    s4b = (Decimal(1) - current_avg / around_avg).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
+    s4a = (Decimal(1) - current_avg / before_avg).quantize(
+        _RATIO_STEP, rounding=ROUND_HALF_UP
+    )
+    s4b = (Decimal(1) - current_avg / around_avg).quantize(
+        _RATIO_STEP, rounding=ROUND_HALF_UP
+    )
     return s4a, s4b
 
 
@@ -380,10 +388,14 @@ def _left_lines(bars: list[dict[str, Any]]) -> tuple[int | None, int | None]:
     min_close = min(int(bar["close_cents"]) for bar in history)
     min_low = min(int(bar["low_cents"]) for bar in history)
     neckline = int(
-        (Decimal(min_close) * _NECKLINE_RATIO).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
+        (Decimal(min_close) * _NECKLINE_RATIO).quantize(
+            _PRICE_STEP, rounding=ROUND_HALF_UP
+        )
     )
     structure = int(
-        (Decimal(min_low) * _STRUCTURE_RATIO).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
+        (Decimal(min_low) * _STRUCTURE_RATIO).quantize(
+            _PRICE_STEP, rounding=ROUND_HALF_UP
+        )
     )
     atr_cents = _atr14(bars)
     if atr_cents <= 0:
@@ -465,7 +477,10 @@ def recheck_five_gates(
         return False, f"门①估值分位 {min_pct}% 高于 {config.LEFTLONG_PCT_LIMIT}%"
     # 根数不足时后续门全部无法判定，按不过处理而不是硬算
     if len(bars) < config.LEFTLONG_SHRINK_BEFORE_TOP * 2:
-        return False, f"门②日 K 仅 {len(bars)} 根，不足 {config.LEFTLONG_SHRINK_BEFORE_TOP * 2} 根"
+        return (
+            False,
+            f"门②日 K 仅 {len(bars)} 根，不足 {config.LEFTLONG_SHRINK_BEFORE_TOP * 2} 根",
+        )
     # ②回撤幅度：相对历史最高收盘价，≤ −30% 才过
     drop = _drop_from_top(bars)
     if drop is None or drop > Decimal(str(config.LEFTLONG_DROP_LIMIT)):
@@ -473,7 +488,10 @@ def recheck_five_gates(
     # ③距最高收盘日至少 90 个自然日
     days = _days_since_top(bars)
     if days < config.LEFTLONG_MIN_DAYS_FROM_TOP:
-        return False, f"门③距顶 {days} 个自然日少于 {config.LEFTLONG_MIN_DAYS_FROM_TOP} 日"
+        return (
+            False,
+            f"门③距顶 {days} 个自然日少于 {config.LEFTLONG_MIN_DAYS_FROM_TOP} 日",
+        )
     # ④缩量两套双通过：两个比值都 ≥ 0.40
     top_index = max(range(len(bars)), key=lambda i: int(bars[i]["close_cents"]))
     shrink = _shrink_ratio_pair(bars, top_index)
@@ -566,7 +584,9 @@ class LeftLongTrader(TraderBase):
         rows.sort(key=lambda triple: (triple[0], triple[1]))
         return [candidate for _, _, candidate in rows]
 
-    def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
+    def should_exit(
+        self, holding: Holding, as_of: date, data: DataPort
+    ) -> ExitDecision | None:
         """左长 8.4 时间止损（持仓满 12 个月浮亏减半 / 满 15 个月浮亏清仓）。
 
         功能：

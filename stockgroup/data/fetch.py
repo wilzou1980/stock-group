@@ -132,7 +132,14 @@ COLLIDE: dict[str, str] = {
 ETF_CODES: tuple[str, ...] = ("512480", "515880", "159915", "510300", "588000")
 
 # 指数六只固定清单。不含 000688（科创50）：复盘与筛选范围不含科创板
-INDEX_CODES: tuple[str, ...] = ("000001", "399001", "399006", "000300", "000905", "000852")
+INDEX_CODES: tuple[str, ...] = (
+    "000001",
+    "399001",
+    "399006",
+    "000300",
+    "000905",
+    "000852",
+)
 
 # 指数代码 → 腾讯前缀。与上面的 COLLIDE 是同一次同码重叠的两侧，改动必须成对：
 # 000001/000300/000905/000852 是上交所指数走 sh，399001/399006 是深交所指数走 sz。
@@ -391,8 +398,10 @@ def fetch_kline(prefix_code: str, days: int = KLINE_DAYS) -> list[dict[str, str]
             last_error = err
             payload = None
     if payload is None:
-        raise last_error if last_error is not None else OSError(
-            f"kline failed for {prefix_code}"
+        raise (
+            last_error
+            if last_error is not None
+            else OSError(f"kline failed for {prefix_code}")
         )
     node = (payload.get("data") or {}).get(prefix_code) or {}
     bars = node.get("qfqday") or node.get("day") or []
@@ -619,13 +628,19 @@ def collect_all(
     _write_group(out_dir, "daily", codes, bars_map, stat, first_days, last_days)
 
     etf_bars, etf_failed = fetch_bars(
-        list(ETF_CODES), effective_workers, etf_tx_prefix, on_progress=_relay(len(codes))
+        list(ETF_CODES),
+        effective_workers,
+        etf_tx_prefix,
+        on_progress=_relay(len(codes)),
     )
     stat.fail += len(etf_failed)
     _write_group(out_dir, "etf", ETF_CODES, etf_bars, stat, first_days, last_days)
 
     index_bars, index_failed = fetch_bars(
-        list(INDEX_CODES), effective_workers, index_tx_prefix, on_progress=_relay(len(codes) + len(ETF_CODES))
+        list(INDEX_CODES),
+        effective_workers,
+        index_tx_prefix,
+        on_progress=_relay(len(codes) + len(ETF_CODES)),
     )
     stat.fail += len(index_failed)
     _write_group(out_dir, "index", INDEX_CODES, index_bars, stat, first_days, last_days)

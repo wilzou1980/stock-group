@@ -79,8 +79,15 @@ def _seed_ratchet(
     conn.execute(
         "INSERT INTO ratchet (code, account_id, peak_close_cents, peak_date,"
         " chandelier_cents, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (code, "rightlong", peak_cents, peak_date, chand,
-         "2026-12-01 00:00:00", "2026-12-01 00:00:00"),
+        (
+            code,
+            "rightlong",
+            peak_cents,
+            peak_date,
+            chand,
+            "2026-12-01 00:00:00",
+            "2026-12-01 00:00:00",
+        ),
     )
     conn.commit()
 
@@ -192,8 +199,12 @@ def test_new_high_updates_peak_and_chandelier() -> None:
     _seed_ratchet(conn, "600001", 1000)
     bars = _rising_bars("600001", "2026-12-11", 1100)
     receipts = refresh_ratchet(
-        conn, "rightlong", [holding("600001", cost_px_cents=1000)],
-        FakePort({"600001": bars}), "2026-12-11", "2026-12-11 12:00:00",
+        conn,
+        "rightlong",
+        [holding("600001", cost_px_cents=1000)],
+        FakePort({"600001": bars}),
+        "2026-12-11",
+        "2026-12-11 12:00:00",
     )
     assert len(receipts) == 1
     receipt = receipts[0]
@@ -203,7 +214,12 @@ def test_new_high_updates_peak_and_chandelier() -> None:
     assert receipt["chandelier_cents"] == 1034
     assert receipt["peak_date"] == "2026-12-11"
     peak, peak_date, chand, updated = _row(conn, "600001")
-    assert (peak, peak_date, chand, updated) == (1100, "2026-12-11", 1034, "2026-12-11 12:00:00")
+    assert (peak, peak_date, chand, updated) == (
+        1100,
+        "2026-12-11",
+        1034,
+        "2026-12-11 12:00:00",
+    )
 
 
 def test_no_new_high_keeps_all_four_columns() -> None:
@@ -220,8 +236,12 @@ def test_no_new_high_keeps_all_four_columns() -> None:
     _seed_ratchet(conn, "600002", 1000)
     bars = _rising_bars("600002", "2026-12-11", 900)
     receipts = refresh_ratchet(
-        conn, "rightlong", [holding("600002", cost_px_cents=1000)],
-        FakePort({"600002": bars}), "2026-12-11", "2026-12-11 12:00:00",
+        conn,
+        "rightlong",
+        [holding("600002", cost_px_cents=1000)],
+        FakePort({"600002": bars}),
+        "2026-12-11",
+        "2026-12-11 12:00:00",
     )
     assert receipts == []
     assert _row(conn, "600002") == (1000, "2026-12-01", 800, "2026-12-01 00:00:00")
@@ -241,8 +261,12 @@ def test_suspended_holding_skipped() -> None:
     _seed_ratchet(conn, "600003", 1000)
     bars = _rising_bars("600003", "2026-12-10", 1100)
     receipts = refresh_ratchet(
-        conn, "rightlong", [holding("600003", cost_px_cents=1000)],
-        FakePort({"600003": bars}), "2026-12-11", "2026-12-11 12:00:00",
+        conn,
+        "rightlong",
+        [holding("600003", cost_px_cents=1000)],
+        FakePort({"600003": bars}),
+        "2026-12-11",
+        "2026-12-11 12:00:00",
     )
     assert receipts == []
     assert _row(conn, "600003") == (1000, "2026-12-01", 800, "2026-12-01 00:00:00")
@@ -260,8 +284,12 @@ def test_missing_ratchet_row_skipped_no_create() -> None:
     conn = _open_db()
     bars = _rising_bars("600004", "2026-12-11", 1100)
     receipts = refresh_ratchet(
-        conn, "rightlong", [holding("600004", cost_px_cents=1000)],
-        FakePort({"600004": bars}), "2026-12-11", "2026-12-11 12:00:00",
+        conn,
+        "rightlong",
+        [holding("600004", cost_px_cents=1000)],
+        FakePort({"600004": bars}),
+        "2026-12-11",
+        "2026-12-11 12:00:00",
     )
     assert receipts == []
     assert conn.execute("SELECT count(*) FROM ratchet").fetchone()[0] == 0
@@ -282,8 +310,12 @@ def test_only_up_never_down_idempotent() -> None:
     _seed_ratchet(conn, "600005", 1000)
     port_first = FakePort({"600005": _rising_bars("600005", "2026-12-11", 1100)})
     receipts1 = refresh_ratchet(
-        conn, "rightlong", [holding("600005", cost_px_cents=1000)],
-        port_first, "2026-12-11", "2026-12-11 12:00:00",
+        conn,
+        "rightlong",
+        [holding("600005", cost_px_cents=1000)],
+        port_first,
+        "2026-12-11",
+        "2026-12-11 12:00:00",
     )
     assert len(receipts1) == 1
     after_first = _row(conn, "600005")
@@ -292,8 +324,12 @@ def test_only_up_never_down_idempotent() -> None:
     # 第二次：close 低于当前 peak → 不写
     port_lower = FakePort({"600005": _rising_bars("600005", "2026-12-12", 1050)})
     receipts2 = refresh_ratchet(
-        conn, "rightlong", [holding("600005", cost_px_cents=1000)],
-        port_lower, "2026-12-12", "2026-12-12 12:00:00",
+        conn,
+        "rightlong",
+        [holding("600005", cost_px_cents=1000)],
+        port_lower,
+        "2026-12-12",
+        "2026-12-12 12:00:00",
     )
     assert receipts2 == []
     assert _row(conn, "600005") == after_first
@@ -301,8 +337,12 @@ def test_only_up_never_down_idempotent() -> None:
     # 第三次：close 等于当前 peak → gap=0，也不写
     port_equal = FakePort({"600005": _rising_bars("600005", "2026-12-13", 1100)})
     receipts3 = refresh_ratchet(
-        conn, "rightlong", [holding("600005", cost_px_cents=1000)],
-        port_equal, "2026-12-13", "2026-12-13 12:00:00",
+        conn,
+        "rightlong",
+        [holding("600005", cost_px_cents=1000)],
+        port_equal,
+        "2026-12-13",
+        "2026-12-13 12:00:00",
     )
     assert receipts3 == []
     assert _row(conn, "600005") == after_first

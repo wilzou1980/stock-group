@@ -206,6 +206,7 @@ def _get(port: int, path: str) -> tuple[int, str]:
 
 # ============ 一、接口三条 ============
 
+
 def test_default_date_is_latest_and_lists_three_accounts(
     portfolio_db: Path, running_server: tuple[str, int]
 ) -> None:
@@ -237,7 +238,9 @@ def test_historical_date_returns_replay_numbers(
     # 20 万本金扣掉 100 股 @7.50 的含费成本 750.23 元
     assert right["cash_cents"] == 20000000 - 75023
     assert right["market_value_cents"] == 100 * 750
-    assert right["total_asset_cents"] == right["cash_cents"] + right["market_value_cents"]
+    assert (
+        right["total_asset_cents"] == right["cash_cents"] + right["market_value_cents"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -263,6 +266,7 @@ def test_rejected_dates_return_400(
 
 
 # ============ 二、渲染三条 ============
+
 
 def test_snapshot_day_blocks_match_api_numbers(portfolio_db: Path) -> None:
     """快照日：三块数字与接口值逐一相等，且来源标记是「快照」。"""

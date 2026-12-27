@@ -43,7 +43,9 @@ from stockgroup.errors import GateFailure
 from stockgroup.pipeline import runner
 
 # 临时用例根目录：放仓库 data/tmp 下（已 gitignore），避开系统临时区 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_run_commit"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_run_commit"
+)
 
 # 种子 SQL 与交易日
 SEED_FILE: Path = Path(__file__).resolve().parents[1] / "fixtures" / "seed_20261204.sql"
@@ -188,7 +190,9 @@ def test_run_commit_flag_defaults_false() -> None:
     with_flag = parser.parse_args(["run", AS_OF, "--commit"])
     assert without.commit is False
     assert with_flag.commit is True
-    run_actions = cast("Any", parser._subparsers)._group_actions[0].choices["run"]._actions
+    run_actions = (
+        cast("Any", parser._subparsers)._group_actions[0].choices["run"]._actions
+    )
     commit_action = next(action for action in run_actions if action.dest == "commit")
     assert "默认 false" in commit_action.help
 

@@ -9,6 +9,7 @@ clone 后必然 ERROR。现改为自己构造 `CollectStat`、走真实的
 真抓数耗时（snapshot_elapsed 真值）只能靠实跑观察，本测试不负责，见
 test_snapshot_elapsed_field_is_written_as_number 的注释。
 """
+
 from __future__ import annotations
 
 import json
@@ -72,7 +73,9 @@ def _tencent_ratio(snapshot: dict) -> float:
     return snapshot["tencent_fallback"] / total
 
 
-def test_snapshot_elapsed_field_is_written_as_number(work_dir: Path, typical_stat: CollectStat) -> None:
+def test_snapshot_elapsed_field_is_written_as_number(
+    work_dir: Path, typical_stat: CollectStat
+) -> None:
     """第 4 项：snapshot_elapsed 字段存在、类型是数值、非负。
 
     刻意不断言 >0：真值来自真实抓数耗时，造 stat 时填多少就断言多少属自说自话。
@@ -82,19 +85,27 @@ def test_snapshot_elapsed_field_is_written_as_number(work_dir: Path, typical_sta
     snap = _make_meta(work_dir, "snap", typical_stat)["snapshot"]
     assert "snapshot_elapsed" in snap, "快照耗时字段缺失"
     value = snap["snapshot_elapsed"]
-    assert isinstance(value, (int, float)) and not isinstance(value, bool), f"耗时必须是数值：{value!r}"
+    assert isinstance(value, (int, float)) and not isinstance(value, bool), (
+        f"耗时必须是数值：{value!r}"
+    )
     assert value >= 0, f"耗时不应为负：{value}"
 
 
-def test_batch_fail_is_array_not_missing(work_dir: Path, typical_stat: CollectStat) -> None:
+def test_batch_fail_is_array_not_missing(
+    work_dir: Path, typical_stat: CollectStat
+) -> None:
     """第 5 项：batch_fail 字段存在且是数组，空实现为 []。"""
     snap = _make_meta(work_dir, "batch_empty", typical_stat)["snapshot"]
     assert "batch_fail" in snap, "batch_fail 字段缺失"
-    assert isinstance(snap["batch_fail"], list), f"batch_fail 必须是数组：{type(snap['batch_fail'])}"
+    assert isinstance(snap["batch_fail"], list), (
+        f"batch_fail 必须是数组：{type(snap['batch_fail'])}"
+    )
     assert snap["batch_fail"] == [], "全成功时应为空数组，不是 null/缺字段"
 
 
-def test_batch_fail_nonempty_serialized_as_list_of_lists(work_dir: Path, typical_stat: CollectStat) -> None:
+def test_batch_fail_nonempty_serialized_as_list_of_lists(
+    work_dir: Path, typical_stat: CollectStat
+) -> None:
     """第 5 项补充：失败批次的元组要序列化成数组，且保留序号与摘要。"""
     stat = replace(typical_stat, batch_fail=[(2, "timeout after retry")])
     snap = _make_meta(work_dir, "batch_full", stat)["snapshot"]
@@ -114,10 +125,14 @@ def test_tencent_fallback_ratio_judgement_is_pure() -> None:
     healthy = {"wind_got": 4602, "tencent_fallback": 4}
     degraded = {"wind_got": 4152, "tencent_fallback": 454}
     assert _tencent_ratio(healthy) < 0.01, "0.1% 量级的健康形态必须判通过"
-    assert _tencent_ratio(degraded) >= 0.01, "W35 的 9.9% 退化形态必须被判据拒绝（证明判据有失败能力）"
+    assert _tencent_ratio(degraded) >= 0.01, (
+        "W35 的 9.9% 退化形态必须被判据拒绝（证明判据有失败能力）"
+    )
 
 
-def test_meta_exposes_required_contract_fields(work_dir: Path, typical_stat: CollectStat) -> None:
+def test_meta_exposes_required_contract_fields(
+    work_dir: Path, typical_stat: CollectStat
+) -> None:
     """第 7 项：§3.4 必备字段齐全；as_of 取 last_day 而非命令行日期。
 
     elapsed_sec 不在 §3.4 必备表（仅出现于实测样本全文），故其有无都不影响合规，
@@ -127,4 +142,6 @@ def test_meta_exposes_required_contract_fields(work_dir: Path, typical_stat: Col
     for key in ("as_of", "generated_at", "stocks", "source"):
         assert key in meta, f"§3.4 必备字段缺失：{key}"
     assert "gaps" in meta.get("snapshot", {}), "§3.4 必备字段 snapshot.gaps 缺失"
-    assert meta["as_of"] == typical_stat.last_day, "as_of 应如实反映落盘截面（last_day）"
+    assert meta["as_of"] == typical_stat.last_day, (
+        "as_of 应如实反映落盘截面（last_day）"
+    )

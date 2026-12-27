@@ -66,7 +66,9 @@ def _write_csv(
             writer.writerow(list(row))
 
 
-def _payload(data: list[dict[str, Any]], count: int | None = None, success: bool = True) -> dict[str, Any]:
+def _payload(
+    data: list[dict[str, Any]], count: int | None = None, success: bool = True
+) -> dict[str, Any]:
     """构造东财 datacenter 风格的返回体。"""
     return {
         "success": success,
@@ -85,7 +87,20 @@ def _write_universe(src: Path, codes: tuple[str, ...] = ("000001", "000002")) ->
     _write_csv(
         src / "quotes_latest.csv",
         contracts.QUOTES_LATEST_COLUMNS,
-        [(code, f"名{code}", "10.00", "10.00", "10.00", "10.00", "10.00", "100", "1.00") for code in codes],
+        [
+            (
+                code,
+                f"名{code}",
+                "10.00",
+                "10.00",
+                "10.00",
+                "10.00",
+                "10.00",
+                "100",
+                "1.00",
+            )
+            for code in codes
+        ],
     )
 
 
@@ -106,22 +121,51 @@ def test_f10_concept_whitelist_and_dedup() -> None:
     label = min(f10_concepts.CONCEPT_WHITELIST)
     other = "非白名单概念XYZ"
     theme_rows = [
-        {"SECURITY_CODE": "000001", "BOARD_TYPE": "行业", "BOARD_NAME": label, "BOARD_RANK": "1"},
-        {"SECURITY_CODE": "000001", "BOARD_TYPE": "板块", "BOARD_NAME": label, "BOARD_RANK": "2"},
-        {"SECURITY_CODE": "000001", "BOARD_TYPE": "概念", "BOARD_NAME": other, "BOARD_RANK": "3"},
-        {"SECURITY_CODE": "000001", "BOARD_TYPE": "概念", "BOARD_NAME": label, "BOARD_RANK": "5"},
-        {"SECURITY_CODE": "000001", "BOARD_TYPE": "概念", "BOARD_NAME": label, "BOARD_RANK": "5"},
+        {
+            "SECURITY_CODE": "000001",
+            "BOARD_TYPE": "行业",
+            "BOARD_NAME": label,
+            "BOARD_RANK": "1",
+        },
+        {
+            "SECURITY_CODE": "000001",
+            "BOARD_TYPE": "板块",
+            "BOARD_NAME": label,
+            "BOARD_RANK": "2",
+        },
+        {
+            "SECURITY_CODE": "000001",
+            "BOARD_TYPE": "概念",
+            "BOARD_NAME": other,
+            "BOARD_RANK": "3",
+        },
+        {
+            "SECURITY_CODE": "000001",
+            "BOARD_TYPE": "概念",
+            "BOARD_NAME": label,
+            "BOARD_RANK": "5",
+        },
+        {
+            "SECURITY_CODE": "000001",
+            "BOARD_TYPE": "概念",
+            "BOARD_NAME": label,
+            "BOARD_RANK": "5",
+        },
     ]
     assert f10_a._concept_map(theme_rows) == {"000001": [label]}
     assert f10_a._industry("电子-半导体-芯片") == "半导体"
     assert f10_a._industry("电子") == "电子"
 
 
-def test_f10_report_last_page_uses_count_not_page_size(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_f10_report_last_page_uses_count_not_page_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """f10 两接口按 len(rows) >= count 判末页：单页不足 pageSize 也继续翻页。"""
     calls: list[int] = []
 
-    def fake_get_json(url: str, headers: Any, timeout: int, retries: int) -> dict[str, Any]:
+    def fake_get_json(
+        url: str, headers: Any, timeout: int, retries: int
+    ) -> dict[str, Any]:
         page = int(url.split("pageNumber=")[1].split("&")[0])
         calls.append(page)
         if page == 1:
@@ -129,7 +173,9 @@ def test_f10_report_last_page_uses_count_not_page_size(monkeypatch: pytest.Monke
         return _payload([{"SECURITY_CODE": "000002"}], count=2)
 
     monkeypatch.setattr(f10_a, "get_json", fake_get_json)
-    rows = f10_a._fetch_report("RPT_F10_BASIC_ORGINFO", "SECURITY_CODE", ("SECURITY_CODE", "1"))
+    rows = f10_a._fetch_report(
+        "RPT_F10_BASIC_ORGINFO", "SECURITY_CODE", ("SECURITY_CODE", "1")
+    )
     assert calls == [1, 2]
     assert len(rows) == 2
     assert {row["SECURITY_CODE"] for row in rows} == {"000001", "000002"}
@@ -187,7 +233,9 @@ def test_indicators_report_last_page_uses_count_not_page_size(
     """indicators 报表按 len(rows) >= count 判末页，单页少于 pageSize 时继续翻页。"""
     calls: list[int] = []
 
-    def fake_get_json(url: str, headers: Any, timeout: int, retries: int) -> dict[str, Any]:
+    def fake_get_json(
+        url: str, headers: Any, timeout: int, retries: int
+    ) -> dict[str, Any]:
         page = int(url.split("pageNumber=")[1].split("&")[0])
         calls.append(page)
         if page == 1:
@@ -195,7 +243,9 @@ def test_indicators_report_last_page_uses_count_not_page_size(
         return _payload([{"SECURITY_CODE": "000002"}], count=2)
 
     monkeypatch.setattr(indicators_a, "get_json", fake_get_json)
-    rows = indicators_a._fetch_report("RPT_DMSK_FN_MAINFINADATA", "SECURITY_CODE", "2026-09-30")
+    rows = indicators_a._fetch_report(
+        "RPT_DMSK_FN_MAINFINADATA", "SECURITY_CODE", "2026-09-30"
+    )
     assert calls == [1, 2]
     assert len(rows) == 2
 
@@ -255,7 +305,9 @@ def test_indicators_np_total_and_cf_to_np_formula() -> None:
     assert indicators_a._cf_columns(income, None) == ("1.50", "", "缺现金流")
 
 
-def test_events_last_page_uses_count_not_page_size(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_events_last_page_uses_count_not_page_size(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """lhb/block 两接口按 len(rows) >= count 判末页，span 跨页时不停在 pageSize。"""
     calls: list[int] = []
 

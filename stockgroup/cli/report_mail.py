@@ -117,7 +117,11 @@ def deliver_mail(
             status=status,
         ),
     )
-    return {"sent": status == "SENT", "log": _display_path(log_path), "brief_md5": brief_md5}
+    return {
+        "sent": status == "SENT",
+        "log": _display_path(log_path),
+        "brief_md5": brief_md5,
+    }
 
 
 def send_html_mail(

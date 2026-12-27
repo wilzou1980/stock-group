@@ -106,7 +106,9 @@ def test_three_accounts_registered() -> None:
         f"三账户标识与顺序应为 (rightlong, leftlong, right)，实得 {config.ACCOUNT_IDS}"
     )
     for account_id in config.ACCOUNT_IDS:
-        assert account_id in config.ACCOUNT_TRADER_NAMES, f"{account_id} 未在 ACCOUNT_TRADER_NAMES 登记中文名"
+        assert account_id in config.ACCOUNT_TRADER_NAMES, (
+            f"{account_id} 未在 ACCOUNT_TRADER_NAMES 登记中文名"
+        )
         name = config.ACCOUNT_TRADER_NAMES[account_id]
         assert name and any("\u4e00" <= ch <= "\u9fff" for ch in name), (
             f"{account_id} 的中文名必须是中文，实得 {name!r}"
@@ -173,7 +175,9 @@ def test_buy_cost_total_adds_fee_only() -> None:
     # 买入的税额必须是 0
     fee, tax = compute_fees("买入", amount)
     assert tax == 0, f"买入印花税必须为 0，实得 {tax}（契约 :80）"
-    assert _cents(fee) == 300, f"10,000 元买入手续费应为 3.00 元=300 分，实得 {_cents(fee)} 分"
+    assert _cents(fee) == 300, (
+        f"10,000 元买入手续费应为 3.00 元=300 分，实得 {_cents(fee)} 分"
+    )
 
 
 def test_sell_net_proceeds_subtracts_fee_and_tax() -> None:
@@ -228,7 +232,10 @@ def test_cash_after_trades_balances() -> None:
     副作用：无。
     """
     principal = config.PRINCIPAL_CENTS
-    buys = [_cents(buy_cost_total(Decimal("68391.09"))), _cents(buy_cost_total(Decimal(50000)))]
+    buys = [
+        _cents(buy_cost_total(Decimal("68391.09"))),
+        _cents(buy_cost_total(Decimal(50000))),
+    ]
     sells = [_cents(sell_net_proceeds(Decimal(60200)))]
     actual = cash_after_trades(principal, buys, sells)
     expected = principal - sum(buys) + sum(sells)
@@ -412,12 +419,18 @@ def test_equation_one_violation_raises_with_both_sides() -> None:
     异常：不抛、或消息里缺任一侧数字时断言失败。
     副作用：无。
     """
-    payload = {"total_asset_cents": 17_962_075, "cash_cents": 81_175, "market_value_cents": 17_800_000}
+    payload = {
+        "total_asset_cents": 17_962_075,
+        "cash_cents": 81_175,
+        "market_value_cents": 17_800_000,
+    }
     with pytest.raises(GateFailure) as excinfo:
         check_equations(payload)
     message = str(excinfo.value)
     assert "17962075" in message, f"报错消息必须含总资产原值 17962075，实得 {message!r}"
-    assert "17881175" in message, f"报错消息必须含现金+市值之和 17881175，实得 {message!r}"
+    assert "17881175" in message, (
+        f"报错消息必须含现金+市值之和 17881175，实得 {message!r}"
+    )
     assert "80900" in message, f"报错消息必须含差额 80900，实得 {message!r}"
 
 
@@ -449,9 +462,11 @@ def test_equation_three_uses_fixed_principal() -> None:
     副作用：无。
     """
     pct = cumulative_return_pct(20_517_327)
-    expected = (Decimal(20_517_327 - config.PRINCIPAL_CENTS) / Decimal(config.PRINCIPAL_CENTS) * 100).quantize(
-        _RATIO_STEP, rounding=ROUND_HALF_UP
-    )
+    expected = (
+        Decimal(20_517_327 - config.PRINCIPAL_CENTS)
+        / Decimal(config.PRINCIPAL_CENTS)
+        * 100
+    ).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
     assert pct == expected, (
         f"累计收益率应为 {expected}%（分母 本金 {config.PRINCIPAL_CENTS} 分），实得 {pct}%"
     )
@@ -469,7 +484,9 @@ def test_daily_return_denominator_is_previous_total_asset() -> None:
     profit_day = -12_000  # −120.00 元
     prev_total = 20_529_327
     pct = daily_return_pct(profit_day, prev_total)
-    expected = (Decimal(profit_day) / Decimal(prev_total) * 100).quantize(_RATIO_STEP, rounding=ROUND_HALF_UP)
+    expected = (Decimal(profit_day) / Decimal(prev_total) * 100).quantize(
+        _RATIO_STEP, rounding=ROUND_HALF_UP
+    )
     assert pct == expected, (
         f"当日盈亏率应以 前一日总资产 {prev_total} 分 为分母，应为 {expected}%，实得 {pct}%"
         "（FR-142；若得 −0.0600 说明误用了本金）"

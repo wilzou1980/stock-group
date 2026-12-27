@@ -47,7 +47,9 @@ DEFAULT_CODES: tuple[str, ...] = ("000001", "000002", "000003")
 DEFAULT_DATES: tuple[str, ...] = ("2026-10-01", "2026-11-02")
 
 # 临时用例根目录：放仓库 data/tmp 下（已 gitignore），避开系统临时区的 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_ingest_store"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_ingest_store"
+)
 
 
 def _build_source(
@@ -377,7 +379,9 @@ def test_full_rebuild_refreshes_prices(source_tree: Path, workdir: Path) -> None
     ]
 
 
-def test_ingest_without_init_raises_data_missing(source_tree: Path, workdir: Path) -> None:
+def test_ingest_without_init_raises_data_missing(
+    source_tree: Path, workdir: Path
+) -> None:
     """未 `init` 就 `ingest` 必须按「数据缺失」退 3，不许崩 traceback。
 
     功能：W31 报的 P1-a——原实现在缺 `bar` 表时抛裸 `sqlite3.OperationalError`，
@@ -430,7 +434,9 @@ def test_all_and_full_together_exits_usage_error() -> None:
     异常：AssertionError —— 退出码不是 1 即失败。
     副作用：无（校验早于任何 IO）。
     """
-    assert cli_main(["ingest", "--all", "--full", "--db", "data/tmp/_unused_w34.db"]) == 1
+    assert (
+        cli_main(["ingest", "--all", "--full", "--db", "data/tmp/_unused_w34.db"]) == 1
+    )
 
 
 def test_ingest_requires_date_or_all() -> None:
@@ -455,7 +461,8 @@ def test_ingest_rejects_date_together_with_all() -> None:
     副作用：无。
     """
     assert (
-        cli_main(["ingest", "2026-12-04", "--all", "--db", "data/tmp/_unused_w34.db"]) == 1
+        cli_main(["ingest", "2026-12-04", "--all", "--db", "data/tmp/_unused_w34.db"])
+        == 1
     )
 
 

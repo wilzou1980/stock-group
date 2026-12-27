@@ -47,13 +47,22 @@ WORK_ROOT: Path = PROJECT_ROOT / "data" / "tmp" / "test_backfill_ledger"
 SEED_COUNTS: dict[str, int] = {"trade": 24, "holding": 6, "ratchet": 6, "stopcount": 18}
 
 # 回填终态四表行数
-FINAL_COUNTS: dict[str, int] = {"trade": 25, "holding": 5, "ratchet": 5, "stopcount": 15}
+FINAL_COUNTS: dict[str, int] = {
+    "trade": 25,
+    "holding": 5,
+    "ratchet": 5,
+    "stopcount": 15,
+}
 
 # 阶段 1 基线现金
 SEED_CASH: dict[str, int] = {"leftlong": 81175, "right": 20000000, "rightlong": 926527}
 
 # 回填终态现金
-FINAL_CASH: dict[str, int] = {"leftlong": 81175, "right": 20000000, "rightlong": 7257458}
+FINAL_CASH: dict[str, int] = {
+    "leftlong": 81175,
+    "right": 20000000,
+    "rightlong": 7257458,
+}
 
 
 @pytest.fixture()
@@ -163,7 +172,10 @@ def _snapshot(db_path: Path) -> dict[str, Any]:
     try:
         snapshot: dict[str, Any] = {}
         for table in ("trade", "holding", "ratchet", "stopcount"):
-            rows = [tuple(row) for row in conn.execute(f"SELECT * FROM {table} ORDER BY 1,2,3")]
+            rows = [
+                tuple(row)
+                for row in conn.execute(f"SELECT * FROM {table} ORDER BY 1,2,3")
+            ]
             snapshot[table] = rows
         snapshot["account"] = [
             tuple(row)
@@ -194,7 +206,9 @@ def _load_script_module() -> ModuleType:
     """
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
-    spec = importlib.util.spec_from_file_location("backfill_ledger_under_test", SCRIPT_PATH)
+    spec = importlib.util.spec_from_file_location(
+        "backfill_ledger_under_test", SCRIPT_PATH
+    )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -218,11 +232,22 @@ def test_first_run_applies_seed_and_sell_to_final_state(work_dir: Path) -> None:
     before = _snapshot(db_path)
     result = _run_script(db_path)
 
-    assert result.returncode == 0, f"首跑应退 0，实际 {result.returncode}: {result.stderr}"
-    assert "phase1 seed applied: {'trade': 24, 'holding': 6, 'ratchet': 6, 'stopcount': 18}" in result.stdout
+    assert result.returncode == 0, (
+        f"首跑应退 0，实际 {result.returncode}: {result.stderr}"
+    )
+    assert (
+        "phase1 seed applied: {'trade': 24, 'holding': 6, 'ratchet': 6, 'stopcount': 18}"
+        in result.stdout
+    )
     assert "phase2 trade receipts: ['insert']" in result.stdout
-    assert "after: {'trade': 25, 'holding': 5, 'ratchet': 5, 'stopcount': 15}" in result.stdout
-    assert "cash: {'leftlong': 81175, 'right': 20000000, 'rightlong': 7257458}" in result.stdout
+    assert (
+        "after: {'trade': 25, 'holding': 5, 'ratchet': 5, 'stopcount': 15}"
+        in result.stdout
+    )
+    assert (
+        "cash: {'leftlong': 81175, 'right': 20000000, 'rightlong': 7257458}"
+        in result.stdout
+    )
     assert result.stderr == ""
 
     conn = sqlite3.connect(str(db_path))
@@ -245,7 +270,18 @@ def test_first_run_applies_seed_and_sell_to_final_state(work_dir: Path) -> None:
             " WHERE trade_date = '2026-12-07'"
         ).fetchall()
         assert len(row) == 1
-        assert tuple(row[0]) == (1500, 4224, 6330931, 1901, 3168, "止损", "卖出", None, "rightlong", "600036")
+        assert tuple(row[0]) == (
+            1500,
+            4224,
+            6330931,
+            1901,
+            3168,
+            "止损",
+            "卖出",
+            None,
+            "rightlong",
+            "600036",
+        )
         # A-5：七元组无重复
         dup = conn.execute(
             "SELECT 1 FROM trade GROUP BY account_id, code, trade_date, side, qty,"
@@ -255,10 +291,18 @@ def test_first_run_applies_seed_and_sell_to_final_state(work_dir: Path) -> None:
         # B-6：新行 id = seed 最大 id + 1（117）
         assert conn.execute("SELECT max(id) FROM trade").fetchone()[0] == 117
         # holding/ratchet 只剩 5 只，stopcount 15 行 below_days=0、last_date='2026-12-04'
-        assert conn.execute("SELECT count(*) FROM stopcount WHERE below_days = 0 AND last_date = '2026-12-04'").fetchone()[0] == 15
-        assert conn.execute(
-            "SELECT count(*) FROM holding WHERE code = '600036' OR (account_id = 'rightlong' AND code IN ('600941','601398'))"
-        ).fetchone()[0] == 2
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM stopcount WHERE below_days = 0 AND last_date = '2026-12-04'"
+            ).fetchone()[0]
+            == 15
+        )
+        assert (
+            conn.execute(
+                "SELECT count(*) FROM holding WHERE code = '600036' OR (account_id = 'rightlong' AND code IN ('600941','601398'))"
+            ).fetchone()[0]
+            == 2
+        )
         # 基线的空账本确实被原地回填（不是新建另一个库）
         assert before["trade"] == []
     finally:
@@ -283,11 +327,22 @@ def test_second_run_is_idempotent_skip(work_dir: Path) -> None:
     after_first = _snapshot(db_path)
 
     second = _run_script(db_path)
-    assert second.returncode == 0, f"二跑应退 0，实际 {second.returncode}: {second.stderr}"
-    assert "phase1 skipped (ledger already populated): {'trade': 25, 'holding': 5, 'ratchet': 5, 'stopcount': 15}" in second.stdout
-    assert "skipped  trade  rightlong 600036 2026-12-07 卖出 1500 股 @4224 已存在，未重复写入" in second.stdout
+    assert second.returncode == 0, (
+        f"二跑应退 0，实际 {second.returncode}: {second.stderr}"
+    )
+    assert (
+        "phase1 skipped (ledger already populated): {'trade': 25, 'holding': 5, 'ratchet': 5, 'stopcount': 15}"
+        in second.stdout
+    )
+    assert (
+        "skipped  trade  rightlong 600036 2026-12-07 卖出 1500 股 @4224 已存在，未重复写入"
+        in second.stdout
+    )
     assert "phase2 trade receipts: ['skip']" in second.stdout
-    assert "cash: {'leftlong': 81175, 'right': 20000000, 'rightlong': 7257458}" in second.stdout
+    assert (
+        "cash: {'leftlong': 81175, 'right': 20000000, 'rightlong': 7257458}"
+        in second.stdout
+    )
     assert second.stderr == ""
     assert _snapshot(db_path) == after_first, "二跑后库状态必须与首跑后逐项相同"
 
@@ -362,7 +417,12 @@ def test_tampered_seed_hash_fails_closed_zero_write(work_dir: Path) -> None:
 
     module = _load_script_module()
     tampered = work_dir / "seed_tampered.sql"
-    tampered.write_bytes(SCRIPT_PATH.parent.parent.joinpath("tests", "fixtures", "seed_20261204.sql").read_bytes() + b"\n-- tampered\n")
+    tampered.write_bytes(
+        SCRIPT_PATH.parent.parent.joinpath(
+            "tests", "fixtures", "seed_20261204.sql"
+        ).read_bytes()
+        + b"\n-- tampered\n"
+    )
     module.SEED_PATH = tampered  # type: ignore[attr-defined]
 
     with pytest.raises(Exception) as excinfo:
@@ -386,7 +446,9 @@ def test_tampered_golden_hash_fails_closed_zero_write(work_dir: Path) -> None:
     before = _snapshot(db_path)
 
     module = _load_script_module()
-    golden_bytes = PROJECT_ROOT.joinpath("tests", "golden", "golden_week_20261207_11.json").read_bytes()
+    golden_bytes = PROJECT_ROOT.joinpath(
+        "tests", "golden", "golden_week_20261207_11.json"
+    ).read_bytes()
     tampered = work_dir / "golden_tampered.json"
     tampered.write_bytes(golden_bytes + b" ")
     module.GOLDEN_PATH = tampered  # type: ignore[attr-defined]
@@ -461,7 +523,9 @@ def test_non_empty_non_baseline_ledger_fails_closed(work_dir: Path) -> None:
     assert _snapshot(db_path) == before
 
 
-def test_target_trade_exists_but_other_tables_not_final_fails_closed(work_dir: Path) -> None:
+def test_target_trade_exists_but_other_tables_not_final_fails_closed(
+    work_dir: Path,
+) -> None:
     """12-07 目标成交已存在但持仓/棘轮/计数不是终态时退 2 且零写入。
 
     功能：
@@ -512,7 +576,9 @@ def test_missing_required_table_fails_closed(work_dir: Path) -> None:
     assert "缺少必需表" in result.stderr
     conn = sqlite3.connect(str(db_path))
     try:
-        tables = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+        tables = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
     finally:
         conn.close()
     assert tables == [], f"失败路径不得建表，实际残留 {tables}"

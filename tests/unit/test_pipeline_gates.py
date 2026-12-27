@@ -28,7 +28,9 @@ from stockgroup.pipeline import gates
 ALL_IDS = config.ACCOUNT_IDS
 
 
-def _payload(*, total: int = 20_000_000, profit: int = 0, realized: int = 0, unrealized: int = 0) -> dict[str, Any]:
+def _payload(
+    *, total: int = 20_000_000, profit: int = 0, realized: int = 0, unrealized: int = 0
+) -> dict[str, Any]:
     """造一份四等式自洽的交易员载荷（式④的 buys/sells 键故意不出现，按契约跳过）。
 
     式③ 的 pct 从 total 独立算成字符串，保证式①/③ 恒平，便于单独扰动式② 做反证。
@@ -132,7 +134,9 @@ def test_team_equations_pass_on_balanced_payloads() -> None:
     assert result.status == gates.ITEM_OK
     assert result.ok is True
     assert "式②已校验" in result.detail
-    assert gates._P1_RIGHTLONG_SKIP_NOTE in result.detail, "P-1 要求打印 SKIP 原因，不许静默"
+    assert gates._P1_RIGHTLONG_SKIP_NOTE in result.detail, (
+        "P-1 要求打印 SKIP 原因，不许静默"
+    )
 
 
 def test_team_equations_reports_equation2_mismatch_with_both_sides() -> None:
@@ -213,7 +217,9 @@ def test_funnel_reuses_shared_judge(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "漏斗差 1" in bad.detail
 
 
-def test_funnel_scan_exception_becomes_one_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_funnel_scan_exception_becomes_one_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """C-1/漏斗闭合：全池扫描抛异常收成单项 FAIL，不让整轮 gates 崩掉。"""
 
     def explode(*_a: Any, **_kw: Any) -> None:
@@ -413,7 +419,9 @@ def test_report_dependent_items_are_deferred_not_ok_not_fail(tmp_path: Path) -> 
     assert item2.status != gates.ITEM_FAIL
 
 
-def test_run_gates_stage5_defers_only_report_items(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_run_gates_stage5_defers_only_report_items(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """C-2/传递：include_report_items=False 时恰有报告两项 DEFERRED，其余六项真算。"""
     from types import SimpleNamespace
 
@@ -440,7 +448,9 @@ def test_run_gates_stage5_defers_only_report_items(monkeypatch: pytest.MonkeyPat
     )
 
     assert tuple(item.name for item in result.items) == gates.GATE_NAMES
-    deferred = {item.name for item in result.items if item.status == gates.ITEM_DEFERRED}
+    deferred = {
+        item.name for item in result.items if item.status == gates.ITEM_DEFERRED
+    }
     assert deferred == set(gates.REPORT_DEPENDENT_GATES), deferred
     assert result.failed == ()
     assert result.blocks_downstream is False, "DEFERRED 不该挡下游"
@@ -464,14 +474,18 @@ def test_gate_result_aggregation_three_states() -> None:
     assert all_ok.summary_line() == "8 项全过"
 
     items = list(all_ok.items)
-    items[2] = gates.GateItem(name=gates.GATE_FUNNEL, status=gates.ITEM_FAIL, detail="漏斗不平")
+    items[2] = gates.GateItem(
+        name=gates.GATE_FUNNEL, status=gates.ITEM_FAIL, detail="漏斗不平"
+    )
     with_fail = gates.GateResult(items=tuple(items))
     assert with_fail.is_ok is False
     assert tuple(item.name for item in with_fail.failed) == (gates.GATE_FUNNEL,)
     assert with_fail.blocks_downstream is True
     assert "1 项不成立：漏斗闭合" == with_fail.summary_line()
 
-    items[2] = gates.GateItem(name=gates.GATE_FUNNEL, status=gates.ITEM_DEFERRED, detail="未算")
+    items[2] = gates.GateItem(
+        name=gates.GATE_FUNNEL, status=gates.ITEM_DEFERRED, detail="未算"
+    )
     with_deferred = gates.GateResult(items=tuple(items))
     assert with_deferred.is_ok is False
     assert with_deferred.failed == ()
@@ -479,7 +493,9 @@ def test_gate_result_aggregation_three_states() -> None:
     assert "待报告阶段复核" in with_deferred.summary_line()
 
 
-def test_run_gates_propagates_a_single_item_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_run_gates_propagates_a_single_item_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """C-3/传递：八项中一项 FAIL 时 run_gates 整体 blocks_downstream=True 且 failed 点名该项。"""
     from types import SimpleNamespace
 
@@ -504,9 +520,13 @@ def test_run_gates_propagates_a_single_item_failure(monkeypatch: pytest.MonkeyPa
     digest = hashlib.md5(target.read_bytes()).hexdigest()
     brief = out_dir / gates.BRIEF_TEMPLATE.format(compact="20261204")
     wechat = out_dir / gates.WECHAT_TEMPLATE.format(compact="20261204")
-    brief.write_text(f"| 1 | 全量明细 | `{target}` | 5 | `{digest}` |\n", encoding="utf-8")
+    brief.write_text(
+        f"| 1 | 全量明细 | `{target}` | 5 | `{digest}` |\n", encoding="utf-8"
+    )
     wechat.write_text("wechat\n", encoding="utf-8")
-    (out_dir / MIRROR_BRIEF).write_text(brief.read_text(encoding="utf-8"), encoding="utf-8")
+    (out_dir / MIRROR_BRIEF).write_text(
+        brief.read_text(encoding="utf-8"), encoding="utf-8"
+    )
     (out_dir / MIRROR_WECHAT).write_text("wechat\n", encoding="utf-8")
 
     result = gates.run_gates(

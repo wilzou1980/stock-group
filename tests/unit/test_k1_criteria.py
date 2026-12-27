@@ -148,9 +148,7 @@ def _build_source(base: Path) -> None:
     for kind in ("daily", "etf", "index"):
         (base / kind).mkdir(parents=True, exist_ok=True)
     for code in CODES:
-        (base / "daily" / f"{code}.csv").write_text(
-            _csv_text(), encoding="utf-8"
-        )
+        (base / "daily" / f"{code}.csv").write_text(_csv_text(), encoding="utf-8")
     # etf / index 各一只：验证判据按 kind 分开比对，不把三类混成一类
     (base / "etf" / "510300.csv").write_text(_csv_text(), encoding="utf-8")
     (base / "index" / "000001.csv").write_text(_csv_text(), encoding="utf-8")
@@ -295,7 +293,9 @@ def test_clean_db_passes_all_eight(workdir: Path) -> None:
     assert _run_k1(db_path, workdir / "src") == 0
     states = _states(db_path, workdir / "src")
     assert set(states) == set(k1.CRITERION_LABELS), "八条判据必须一条不少"
-    failed = {label: state for label, state in states.items() if state != k1_checks.STATE_PASS}
+    failed = {
+        label: state for label, state in states.items() if state != k1_checks.STATE_PASS
+    }
     assert not failed, f"干净库上不应有非 PASS：{failed}"
 
 
@@ -330,7 +330,9 @@ def test_value_mutation_caught_by_k1_8(workdir: Path) -> None:
     states = _states(mutated, workdir / "src", "--no-ingest")
     assert states["K1-8"] == k1_checks.STATE_FAIL, "改值必须由 K1-8 抓出"
     for label in ("K1-1", "K1-2", "K1-3", "K1-4"):
-        assert states[label] == k1_checks.STATE_PASS, f"{label} 判的是结构，改值不该动它"
+        assert states[label] == k1_checks.STATE_PASS, (
+            f"{label} 判的是结构，改值不该动它"
+        )
 
 
 def test_date_mutation_caught_by_k1_1_and_k1_4(workdir: Path) -> None:
@@ -365,7 +367,9 @@ def test_date_mutation_caught_by_k1_1_and_k1_4(workdir: Path) -> None:
     assert _run_k1(mutated, workdir / "src", "--no-ingest") == 2
     states = _states(mutated, workdir / "src", "--no-ingest")
     assert states["K1-1"] == k1_checks.STATE_FAIL, "日期集合双向比必须抓到改日"
-    assert states["K1-4"] == k1_checks.STATE_FAIL, "交易日覆盖的「多余 = 0」必须抓到改日"
+    assert states["K1-4"] == k1_checks.STATE_FAIL, (
+        "交易日覆盖的「多余 = 0」必须抓到改日"
+    )
     assert states["K1-2"] == k1_checks.STATE_PASS, "改日不改行数"
     assert states["K1-8"] == k1_checks.STATE_PASS, "改日不改值"
 
@@ -488,7 +492,9 @@ def test_json_puts_payload_on_stdout_and_human_lines_on_stderr(workdir: Path) ->
     original_err = sys.stderr
     sys.stderr = err_wrapper
     try:
-        out = _capture_stdout(lambda: _run_k1(db_path, workdir / "src", "--no-ingest", "--json"))
+        out = _capture_stdout(
+            lambda: _run_k1(db_path, workdir / "src", "--no-ingest", "--json")
+        )
     finally:
         err_wrapper.flush()
         sys.stderr = original_err
@@ -566,7 +572,9 @@ def test_anchor_margin_tiers(monkeypatch: pytest.MonkeyPatch) -> None:
         finally:
             conn.close()
         margin = k1_checks.ANCHOR_CAPACITY - advanced
-        assert result.state == expect, f"余量 {margin} 格应判 {expect}，实得 {result.state}"
+        assert result.state == expect, (
+            f"余量 {margin} 格应判 {expect}，实得 {result.state}"
+        )
 
 
 def test_anchor_row_mismatch_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -608,7 +616,12 @@ def test_sample_keys_always_include_forced_codes() -> None:
     副作用：无。
     """
     index = k1_source.SourceIndex()
-    for code in ("000001", "000002", *k1_checks.SAMPLE_FORCED, *k1_checks.SAMPLE_EXCEPTIONS):
+    for code in (
+        "000001",
+        "000002",
+        *k1_checks.SAMPLE_FORCED,
+        *k1_checks.SAMPLE_EXCEPTIONS,
+    ):
         index.row_counts[("daily", code)] = 1
     sample = k1_checks._sample_keys(index)
     keys = set(sample)

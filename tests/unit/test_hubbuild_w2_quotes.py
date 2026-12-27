@@ -143,7 +143,9 @@ def _wind_stub() -> dict[str, dict[str, str]]:
     }
 
 
-def test_without_archive_keeps_wind_first(case_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_archive_keeps_wind_first(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """无 quotes_latest.csv 时完全走旧版：Wind 五列首发、腾讯补缺、archive_used=0。"""
     src = case_dir / "collect"
     src.mkdir(parents=True, exist_ok=True)
@@ -173,7 +175,17 @@ def test_archive_first_overrides_eight_columns(
         src / "quotes_latest.csv",
         contracts.QUOTES_LATEST_COLUMNS,
         [
-            ("000001", "平安银行", "11.90", "11.80", "11.85", "12.00", "11.70", "100", "2.54"),
+            (
+                "000001",
+                "平安银行",
+                "11.90",
+                "11.80",
+                "11.85",
+                "12.00",
+                "11.70",
+                "100",
+                "2.54",
+            ),
             ("000002", "万  科Ａ", "8.99", "8.90", "8.95", "9.10", "8.80", "0", "3.37"),
         ],
     )
@@ -196,7 +208,9 @@ def test_archive_first_overrides_eight_columns(
     assert gaps == []
 
 
-def test_archive_header_mismatch_raises(case_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_archive_header_mismatch_raises(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """归档表头与九列契约不符 → ContractError，不静默跳过。"""
     src = case_dir / "collect"
     src.mkdir(parents=True, exist_ok=True)
@@ -213,7 +227,9 @@ def test_archive_header_mismatch_raises(case_dir: Path, monkeypatch: pytest.Monk
         snapshot_a.load_snapshot(src, DAY)
 
 
-def test_archive_missing_code_falls_back(case_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_archive_missing_code_falls_back(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """归档只有 000001 时，000002 整体回源并计入 archive_missing。"""
     src = case_dir / "collect"
     src.mkdir(parents=True, exist_ok=True)
@@ -221,7 +237,19 @@ def test_archive_missing_code_falls_back(case_dir: Path, monkeypatch: pytest.Mon
     _write_csv(
         src / "quotes_latest.csv",
         contracts.QUOTES_LATEST_COLUMNS,
-        [("000001", "平安银行", "11.90", "11.80", "11.85", "12.00", "11.70", "100", "2.54")],
+        [
+            (
+                "000001",
+                "平安银行",
+                "11.90",
+                "11.80",
+                "11.85",
+                "12.00",
+                "11.70",
+                "100",
+                "2.54",
+            )
+        ],
     )
     monkeypatch.setattr(snapshot_a, "fetch_tencent_full", lambda codes: _tencent_stub())
     monkeypatch.setattr(snapshot_a, "fetch_snapshot_wind", lambda codes: _wind_stub())

@@ -431,7 +431,9 @@ def _shrink_holding(
         (str(plan["code"]), account_id),
     ).fetchone()
     if row is None:
-        raise GateFailure(f"holding 表里没有 {account_id} 的 {plan['code']}，卖出无处扣减")
+        raise GateFailure(
+            f"holding 表里没有 {account_id} 的 {plan['code']}，卖出无处扣减"
+        )
     old_qty = int(row["qty"])
     sell_qty = int(plan["qty"])
     if sell_qty <= 0 or sell_qty > old_qty:
@@ -443,7 +445,9 @@ def _shrink_holding(
             "DELETE FROM holding WHERE code = ? AND account_id = ?",
             (str(plan["code"]), account_id),
         )
-        results.append(_line_result("holding", "delete", account_id, plan, "清仓，删除持仓行"))
+        results.append(
+            _line_result("holding", "delete", account_id, plan, "清仓，删除持仓行")
+        )
         return True
     _partial_holding(conn, account_id, plan, row, sell_qty, now_utc, results)
     return False
@@ -591,7 +595,9 @@ def _sync_cash(conn: Any, account: Any, as_of_text: str, now_utc: str) -> None:
         # 只有「本金为负」或「某笔买入支出为负」才走到这里（`cash_after_trades` 不做
         # 非负值检查）；那是调用方传错了方向，属「数据在但不对」，翻成门禁失败。
         # 重放结果本身为负不会进来——那种情况下方照原值回写，不抛。
-        raise GateFailure(f"{account.account_id} 按流水重放的入参不合法：{err}") from err
+        raise GateFailure(
+            f"{account.account_id} 按流水重放的入参不合法：{err}"
+        ) from err
     cursor = conn.execute(
         "UPDATE account SET cash_cents = ?, updated_at = ? WHERE id = ?",
         (int(cash_cents), now_utc, str(account.account_id)),

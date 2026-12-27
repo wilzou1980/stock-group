@@ -247,7 +247,11 @@ def render_text(payload: dict[str, Any]) -> list[str]:
         )
     lines.append(f"[离场判定] {len(payload['orders'])} 条")
     for row in payload["orders"]:
-        price = "次日开盘" if row["price_cents"] is None else f"{yuan(row['price_cents'])} 元"
+        price = (
+            "次日开盘"
+            if row["price_cents"] is None
+            else f"{yuan(row['price_cents'])} 元"
+        )
         lines.append(
             f"  {row['code']} {row['source']} → {price}"
             f"（{'顺延' if row['deferred'] else '当日'}，"
@@ -305,7 +309,8 @@ def _orders_line(orders: list[dict[str, Any]]) -> str:
     if not orders:
         return "- 次日交易计划：无离场挂单"
     items = [
-        f"{row['code']} {row['side']}（{row['source']}，{row['reason']}）" for row in orders
+        f"{row['code']} {row['side']}（{row['source']}，{row['reason']}）"
+        for row in orders
     ]
     return "- 次日交易计划：" + "；".join(items)
 

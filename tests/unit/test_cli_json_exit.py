@@ -53,7 +53,9 @@ VENDOR_DIR: Path = REPO_ROOT / "vendor"
 
 # 项目解释器（3.12.14）。**不能**用 sys.executable：裸 python 是 3.15.2，
 # vendor 里的轮子是 cp312，版本不同会让行为漂移（团队规范明文规定）
-PY_EXE: str = "D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+PY_EXE: str = (
+    "D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+)
 
 # 临时用例根目录：放仓库 data/tmp 下（已 gitignore），避开系统临时区的 ACL 限制
 CASE_ROOT: Path = REPO_ROOT / "data" / "tmp" / "test_cli_json_exit"
@@ -217,7 +219,9 @@ def _single_line_json(stdout: str) -> dict[str, object]:
     lines = [line for line in stdout.splitlines() if line.strip()]
     assert len(lines) == 1, f"stdout 应恰好一行，实际 {len(lines)} 行：{stdout!r}"
     payload = json.loads(lines[0])
-    assert isinstance(payload, dict), f"stdout 应是 JSON 对象，实际 {type(payload).__name__}"
+    assert isinstance(payload, dict), (
+        f"stdout 应是 JSON 对象，实际 {type(payload).__name__}"
+    )
     return payload
 
 
@@ -236,15 +240,23 @@ def test_json_prescan_usage_error() -> None:
     """
     result = _run_cli(BAD_ARGV)
 
-    assert result.returncode == 1, f"退出码应为 1，实际 {result.returncode}；stderr={result.stderr!r}"
+    assert result.returncode == 1, (
+        f"退出码应为 1，实际 {result.returncode}；stderr={result.stderr!r}"
+    )
     payload = _single_line_json(result.stdout)
     assert set(payload) == FAILURE_KEYS, f"四字段应齐全，实际键={sorted(payload)}"
     assert payload["ok"] is False, f"ok 应为 false，实际 {payload['ok']!r}"
-    assert payload["code"] == "usage_error", f"code 应为 usage_error，实际 {payload['code']!r}"
+    assert payload["code"] == "usage_error", (
+        f"code 应为 usage_error，实际 {payload['code']!r}"
+    )
     assert payload["exit_code"] == 1, f"exit_code 应为 1，实际 {payload['exit_code']!r}"
     # 契约 D.3「同一条信息不许只放在一处」：进程退出码必须与 JSON 里的 exit_code 相等
-    assert payload["exit_code"] == result.returncode, "JSON 的 exit_code 与进程退出码必须相等"
-    assert result.stderr.strip() == "", f"json 模式下 stderr 应为空，实际 {result.stderr!r}"
+    assert payload["exit_code"] == result.returncode, (
+        "JSON 的 exit_code 与进程退出码必须相等"
+    )
+    assert result.stderr.strip() == "", (
+        f"json 模式下 stderr 应为空，实际 {result.stderr!r}"
+    )
 
 
 def test_json_prescan_help_exit_zero() -> None:
@@ -263,7 +275,9 @@ def test_json_prescan_help_exit_zero() -> None:
     """
     result = _run_cli(("screen", "--json", "--help"))
 
-    assert result.returncode == 0, f"退出码应为 0，实际 {result.returncode}；stderr={result.stderr!r}"
+    assert result.returncode == 0, (
+        f"退出码应为 0，实际 {result.returncode}；stderr={result.stderr!r}"
+    )
     assert "usage:" in result.stdout, f"帮助文本应含 usage:，实际 {result.stdout!r}"
     # 帮助文本不得被当成 JSON：整体解析必须失败，且不能有四字段的形态
     try:
@@ -293,16 +307,28 @@ def test_json_dispatch_internal_error_exit4(case_dir: Path) -> None:
     """
     result = _run_probe(case_dir, "json")
 
-    assert result.returncode == 4, f"退出码应为 4，实际 {result.returncode}；stderr={result.stderr!r}"
+    assert result.returncode == 4, (
+        f"退出码应为 4，实际 {result.returncode}；stderr={result.stderr!r}"
+    )
     payload = _single_line_json(result.stdout)
     assert set(payload) == FAILURE_KEYS, f"四字段应齐全，实际键={sorted(payload)}"
-    assert payload["code"] == "internal_error", f"code 应为 internal_error，实际 {payload['code']!r}"
+    assert payload["code"] == "internal_error", (
+        f"code 应为 internal_error，实际 {payload['code']!r}"
+    )
     assert payload["exit_code"] == 4, f"exit_code 应为 4，实际 {payload['exit_code']!r}"
-    assert payload["exit_code"] == result.returncode, "JSON 的 exit_code 与进程退出码必须相等"
+    assert payload["exit_code"] == result.returncode, (
+        "JSON 的 exit_code 与进程退出码必须相等"
+    )
     # 异常类型与消息要透出来，否则调用方拿到 internal_error 也定位不到
-    assert "RuntimeError" in str(payload["message"]), f"message 应含异常类型，实际 {payload['message']!r}"
-    assert "W208 注入的未预期异常" in str(payload["message"]), f"message 应含异常原文，实际 {payload['message']!r}"
-    assert result.stderr.strip() == "", f"json 模式下 stderr 应为空，实际 {result.stderr!r}"
+    assert "RuntimeError" in str(payload["message"]), (
+        f"message 应含异常类型，实际 {payload['message']!r}"
+    )
+    assert "W208 注入的未预期异常" in str(payload["message"]), (
+        f"message 应含异常原文，实际 {payload['message']!r}"
+    )
+    assert result.stderr.strip() == "", (
+        f"json 模式下 stderr 应为空，实际 {result.stderr!r}"
+    )
 
 
 def test_text_mode_no_exit4(case_dir: Path) -> None:
@@ -324,7 +350,9 @@ def test_text_mode_no_exit4(case_dir: Path) -> None:
     """
     result = _run_probe(case_dir, "txt")
 
-    assert result.returncode == 1, f"退出码应为 1，实际 {result.returncode}；stdout={result.stdout!r}"
+    assert result.returncode == 1, (
+        f"退出码应为 1，实际 {result.returncode}；stdout={result.stdout!r}"
+    )
     assert result.returncode != 4, "文本模式不得出现退出码 4（Q-34 未拍板）"
     assert "Traceback (most recent call last):" in result.stderr, (
         f"文本模式应打 traceback，实际 stderr={result.stderr!r}"
@@ -342,4 +370,6 @@ def test_text_mode_no_exit4(case_dir: Path) -> None:
         except json.JSONDecodeError:
             continue
         if isinstance(parsed, dict):
-            assert set(parsed) != FAILURE_KEYS, f"文本模式不得输出四字段 JSON，实际 {stripped!r}"
+            assert set(parsed) != FAILURE_KEYS, (
+                f"文本模式不得输出四字段 JSON，实际 {stripped!r}"
+            )

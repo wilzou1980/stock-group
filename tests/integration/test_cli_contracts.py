@@ -277,8 +277,12 @@ def test_check_summary_line_format() -> None:
             "check 返回 3（数据缺失）：data/stockgroup.db 尚未灌库。"
             f"需先跑 ingest。stderr={result.stderr!r}"
         )
-    summary_lines = [line for line in result.stdout.splitlines() if line.startswith("SUMMARY ")]
-    assert summary_lines, f"check 未输出 SUMMARY 行。stdout={result.stdout!r} stderr={result.stderr!r}"
+    summary_lines = [
+        line for line in result.stdout.splitlines() if line.startswith("SUMMARY ")
+    ]
+    assert summary_lines, (
+        f"check 未输出 SUMMARY 行。stdout={result.stdout!r} stderr={result.stderr!r}"
+    )
     fields = summary_lines[-1].split()
     expected_order = ["SUMMARY", "as_of=", "rows=", "mismatch=", "gaps=", "FAIL="]
     assert fields[0] == "SUMMARY"
@@ -329,11 +333,15 @@ def test_caliber_diff_same_day_is_comparable() -> None:
     """
     result = _run(["caliber-diff", "2026-12-04", "2026-12-04"], timeout=300)
     if result.returncode == EXIT_DATA_MISSING:
-        pytest.fail(f"caliber-diff 返回 3（caliber 表或数据缺失）。stderr={result.stderr!r}")
+        pytest.fail(
+            f"caliber-diff 返回 3（caliber 表或数据缺失）。stderr={result.stderr!r}"
+        )
     assert result.returncode == EXIT_OK, (
         f"同日比对应返回 0，实得 {result.returncode}。stdout={result.stdout!r}"
     )
-    assert "IDENTICAL" in result.stdout, f"同日比对应输出 IDENTICAL，实得 {result.stdout!r}"
+    assert "IDENTICAL" in result.stdout, (
+        f"同日比对应输出 IDENTICAL，实得 {result.stdout!r}"
+    )
 
 
 def test_caliber_diff_across_source_change_is_not_comparable() -> None:
@@ -348,11 +356,15 @@ def test_caliber_diff_across_source_change_is_not_comparable() -> None:
     """
     result = _run(["caliber-diff", "2026-12-03", "2026-12-04"], timeout=300)
     if result.returncode == EXIT_DATA_MISSING:
-        pytest.fail(f"caliber-diff 返回 3（口径表缺失，004_建口径表.sql 未落库）。stderr={result.stderr!r}")
+        pytest.fail(
+            f"caliber-diff 返回 3（口径表缺失，004_建口径表.sql 未落库）。stderr={result.stderr!r}"
+        )
     assert result.returncode == EXIT_GATE_FAILURE, (
         f"跨换源日比对应返回 2（门禁失败），实得 {result.returncode}。stdout={result.stdout!r}"
     )
-    assert "NOT COMPARABLE" in result.stdout, f"应输出 NOT COMPARABLE，实得 {result.stdout!r}"
+    assert "NOT COMPARABLE" in result.stdout, (
+        f"应输出 NOT COMPARABLE，实得 {result.stdout!r}"
+    )
     assert "snapshot_price_cols" in result.stdout, (
         f"应点名变化项 snapshot_price_cols，实得 {result.stdout!r}"
     )

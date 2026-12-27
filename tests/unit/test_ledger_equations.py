@@ -71,16 +71,23 @@ def _assert_identity(name: str, left: int, right: int) -> None:
     异常：两侧不等抛 AssertionError。
     副作用：无。
     """
-    assert left == right, f"{name} 不成立：左侧={left} 右侧={right} 差额={left - right}（单位：分）"
+    assert left == right, (
+        f"{name} 不成立：左侧={left} 右侧={right} 差额={left - right}（单位：分）"
+    )
 
 
-@pytest.mark.parametrize(("cash_cents", "market_value_cents"), [
-    (926_527, 19_590_800),
-    (81_175, 17_880_900),
-    (20_000_000, 0),
-    (0, 20_000_000),
-])
-def test_total_asset_equals_cash_plus_market_value(cash_cents: int, market_value_cents: int) -> None:
+@pytest.mark.parametrize(
+    ("cash_cents", "market_value_cents"),
+    [
+        (926_527, 19_590_800),
+        (81_175, 17_880_900),
+        (20_000_000, 0),
+        (0, 20_000_000),
+    ],
+)
+def test_total_asset_equals_cash_plus_market_value(
+    cash_cents: int, market_value_cents: int
+) -> None:
     """式一：总资产 = 现金 + 持仓市值。
 
     功能：前两组是 12-04 右长、左长的真实分项，后两组是两端极值。
@@ -92,15 +99,20 @@ def test_total_asset_equals_cash_plus_market_value(cash_cents: int, market_value
     副作用：无。
     """
     total_asset_cents = cash_cents + market_value_cents
-    _assert_identity("总资产=现金+市值", total_asset_cents, cash_cents + market_value_cents)
+    _assert_identity(
+        "总资产=现金+市值", total_asset_cents, cash_cents + market_value_cents
+    )
 
 
-@pytest.mark.parametrize(("realized_cents", "unrealized_cents", "expected_cents"), [
-    (-2_425_779, 387_854, -2_037_925),
-    (517_327, 0, 517_327),
-    (0, 0, 0),
-    (1_000_000, -1_000_000, 0),
-])
+@pytest.mark.parametrize(
+    ("realized_cents", "unrealized_cents", "expected_cents"),
+    [
+        (-2_425_779, 387_854, -2_037_925),
+        (517_327, 0, 517_327),
+        (0, 0, 0),
+        (1_000_000, -1_000_000, 0),
+    ],
+)
 def test_total_profit_equals_realized_plus_unrealized(
     realized_cents: int, unrealized_cents: int, expected_cents: int
 ) -> None:
@@ -115,15 +127,22 @@ def test_total_profit_equals_realized_plus_unrealized(
     异常：两侧不等即断言失败。
     副作用：无。
     """
-    _assert_identity("总盈亏=已实现+浮盈", expected_cents, realized_cents + unrealized_cents)
+    _assert_identity(
+        "总盈亏=已实现+浮盈", expected_cents, realized_cents + unrealized_cents
+    )
 
 
-@pytest.mark.parametrize(("total_asset_cents", "expected_pct"), [
-    (20_517_327, Decimal("2.5866")),
-    (17_962_075, Decimal("-10.1896")),
-    (20_000_000, Decimal(0)),
-])
-def test_cumulative_return_uses_fixed_principal(total_asset_cents: int, expected_pct: Decimal) -> None:
+@pytest.mark.parametrize(
+    ("total_asset_cents", "expected_pct"),
+    [
+        (20_517_327, Decimal("2.5866")),
+        (17_962_075, Decimal("-10.1896")),
+        (20_000_000, Decimal(0)),
+    ],
+)
+def test_cumulative_return_uses_fixed_principal(
+    total_asset_cents: int, expected_pct: Decimal
+) -> None:
     """式三：累计收益率分母恒为 200,000，不随总资产漂移。
 
     功能：FR-144 明确分母固定。若实现用「前一日总资产」当分母，第二组会算出不同结果。
@@ -155,11 +174,17 @@ def test_daily_profit_pct_uses_previous_day_total_asset() -> None:
     prev_total_asset_cents = 20_529_327
     principal_basis = (Decimal(profit_day_cents) / Decimal(PRINCIPAL_CENTS)) * 100
     prev_day_basis = (Decimal(profit_day_cents) / Decimal(prev_total_asset_cents)) * 100
-    assert prev_day_basis != principal_basis, "两种分母算出了相同结果，样本无法区分口径，换样本"
-    assert prev_day_basis.quantize(Decimal("0.0001")) != principal_basis.quantize(Decimal("0.0001"))
+    assert prev_day_basis != principal_basis, (
+        "两种分母算出了相同结果，样本无法区分口径，换样本"
+    )
+    assert prev_day_basis.quantize(Decimal("0.0001")) != principal_basis.quantize(
+        Decimal("0.0001")
+    )
 
 
-@pytest.mark.parametrize("broken_field", ["cash", "market_value", "realized", "unrealized"])
+@pytest.mark.parametrize(
+    "broken_field", ["cash", "market_value", "realized", "unrealized"]
+)
 def test_unbalanced_equation_raises_gate_failure(broken_field: str) -> None:
     """任一等式不平必须抛 GateFailure，不许只打警告。
 
@@ -172,7 +197,9 @@ def test_unbalanced_equation_raises_gate_failure(broken_field: str) -> None:
     """
     trader = _probe_trader()
     builder = getattr(trader, "build_report", None) or getattr(trader, "report", None)
-    assert callable(builder), "TraderBase 既没有 build_report 也没有 report，无法验四等式门禁"
+    assert callable(builder), (
+        "TraderBase 既没有 build_report 也没有 report，无法验四等式门禁"
+    )
 
     # 构造一份刻意不平的账：总资产与现金+市值差 1 分
     unbalanced = {

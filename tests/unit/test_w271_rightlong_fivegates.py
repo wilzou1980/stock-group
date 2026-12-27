@@ -13,6 +13,7 @@
 异常：无。
 副作用：无（纯函数判定，不写库、不写 data/outputs）。
 """
+
 from __future__ import annotations
 
 from decimal import Decimal

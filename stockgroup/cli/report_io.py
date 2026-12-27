@@ -162,7 +162,9 @@ def load_json_object(path: Path, label: str) -> dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise DataMissingError(f"{label}解析失败：{_display_path(path)}：{exc}") from exc
+        raise DataMissingError(
+            f"{label}解析失败：{_display_path(path)}：{exc}"
+        ) from exc
     if not isinstance(payload, dict):
         raise DataMissingError(f"{label}顶层不是对象：{_display_path(path)}")
     return payload

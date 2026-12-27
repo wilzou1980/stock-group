@@ -122,6 +122,7 @@ def __getattr__(name: str) -> str:
         return _source_text(PCT_LOCAL_MODE)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
+
 # 并发数：BOT 用 6，本仓要在单日 25 分钟流水线里跑完 4606 只，实测 24 并发才够
 # （6 并发 929.9 s，纯时延、无失败可省）。2026-12-26 对同一批 600 只实测吞吐：
 # 4/8/12/16/24/32/48/64 并发 = 8.05/8.18/8.83/8.69/9.19/9.16/9.35/9.47 只/秒
@@ -195,7 +196,9 @@ def fetch_series(code: str) -> list[tuple[str, str]]:
 
     副作用：发起一次 HTTPS 请求（内层不重试，重试由 `_fetch_one` 的外层做）。
     """
-    payload = get_json(_series_url(code), _API_HEADERS, timeout=PCT_TIMEOUT_S, retries=1)
+    payload = get_json(
+        _series_url(code), _API_HEADERS, timeout=PCT_TIMEOUT_S, retries=1
+    )
     if not payload.get("success"):
         raise ValueError(f"{code}: success=false msg={payload.get('message')!r}")
     data = (payload.get("result") or {}).get("data") or []
@@ -445,9 +448,7 @@ def load_pct_local(
         return _load_history(src_root, day)
     if PCT_LOCAL_MODE == "live":
         return _load_live(src_root, day)
-    raise ValueError(
-        f"未知 PCT_LOCAL_MODE={PCT_LOCAL_MODE!r}（只允许 history / live）"
-    )
+    raise ValueError(f"未知 PCT_LOCAL_MODE={PCT_LOCAL_MODE!r}（只允许 history / live）")
 
 
 def _load_live(

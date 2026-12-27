@@ -139,7 +139,9 @@ def _loss_flags(indicators: dict[str, Any] | None) -> tuple[bool, bool, bool]:
     return False, np_ttm < 0, np_kcf < 0
 
 
-def _pivot_indexes(bars: list[dict[str, Any]], span: int) -> tuple[list[int], list[int]]:
+def _pivot_indexes(
+    bars: list[dict[str, Any]], span: int
+) -> tuple[list[int], list[int]]:
     """找 pivot 低点与 pivot 高点的下标。
 
     功能：
@@ -161,9 +163,15 @@ def _pivot_indexes(bars: list[dict[str, Any]], span: int) -> tuple[list[int], li
     for index in range(span, len(bars) - span):
         low = int(bars[index]["low_cents"])
         high = int(bars[index]["high_cents"])
-        if all(low <= int(bars[j]["low_cents"]) for j in range(index - span, index + span + 1)):
+        if all(
+            low <= int(bars[j]["low_cents"])
+            for j in range(index - span, index + span + 1)
+        ):
             lows.append(index)
-        if all(high >= int(bars[j]["high_cents"]) for j in range(index - span, index + span + 1)):
+        if all(
+            high >= int(bars[j]["high_cents"])
+            for j in range(index - span, index + span + 1)
+        ):
             highs.append(index)
     return lows, highs
 
@@ -216,12 +224,16 @@ def _shape_at(bars: list[dict[str, Any]], end_index: int) -> tuple[int, int] | N
                 chain = [cur_index]
                 continue
             highest = max(between, key=lambda h: int(bars[h]["high_cents"]))
-            base_low = min(int(bars[prev_index]["low_cents"]), int(bars[cur_index]["low_cents"]))
+            base_low = min(
+                int(bars[prev_index]["low_cents"]), int(bars[cur_index]["low_cents"])
+            )
             if base_low <= 0:
                 chain = [cur_index]
                 continue
             # 约束：两个底之间的反弹幅度不足 MIN_REB 则重新起链
-            rebound = Decimal(int(bars[highest]["high_cents"])) / Decimal(base_low) - _ONE
+            rebound = (
+                Decimal(int(bars[highest]["high_cents"])) / Decimal(base_low) - _ONE
+            )
             if rebound < config.RIGHT_MIN_REB:
                 chain = [cur_index]
                 continue
@@ -244,7 +256,9 @@ def _shape_at(bars: list[dict[str, Any]], end_index: int) -> tuple[int, int] | N
     return best[1], best[0]
 
 
-def _breakout_confirmed(bars: list[dict[str, Any]], end_index: int, neckline_cents: int) -> bool:
+def _breakout_confirmed(
+    bars: list[dict[str, Any]], end_index: int, neckline_cents: int
+) -> bool:
     """判断颈线突破是否成立（原脚本的三道检查）。
 
     功能：
@@ -308,11 +322,15 @@ def _macd(closes: list[Decimal]) -> tuple[list[Decimal], list[Decimal]]:
     prev_fast: Decimal | None = None
     prev_slow: Decimal | None = None
     for close in closes:
-        prev_fast = close if prev_fast is None else close * _MACD_FAST_ALPHA + prev_fast * (
-            _ONE - _MACD_FAST_ALPHA
+        prev_fast = (
+            close
+            if prev_fast is None
+            else close * _MACD_FAST_ALPHA + prev_fast * (_ONE - _MACD_FAST_ALPHA)
         )
-        prev_slow = close if prev_slow is None else close * _MACD_SLOW_ALPHA + prev_slow * (
-            _ONE - _MACD_SLOW_ALPHA
+        prev_slow = (
+            close
+            if prev_slow is None
+            else close * _MACD_SLOW_ALPHA + prev_slow * (_ONE - _MACD_SLOW_ALPHA)
         )
         ema_fast.append(prev_fast)
         ema_slow.append(prev_slow)
@@ -320,14 +338,18 @@ def _macd(closes: list[Decimal]) -> tuple[list[Decimal], list[Decimal]]:
     dea: list[Decimal] = []
     prev_dea: Decimal | None = None
     for value in dif:
-        prev_dea = value if prev_dea is None else value * _MACD_SIGNAL_ALPHA + prev_dea * (
-            _ONE - _MACD_SIGNAL_ALPHA
+        prev_dea = (
+            value
+            if prev_dea is None
+            else value * _MACD_SIGNAL_ALPHA + prev_dea * (_ONE - _MACD_SIGNAL_ALPHA)
         )
         dea.append(prev_dea)
     return dif, dea
 
 
-def _grade_at(bars: list[dict[str, Any]], end_index: int, neckline_cents: int, breakout_ok: bool) -> tuple[str, int]:
+def _grade_at(
+    bars: list[dict[str, Any]], end_index: int, neckline_cents: int, breakout_ok: bool
+) -> tuple[str, int]:
     """按右侧确认六条给当日分档。
 
     功能：
@@ -409,7 +431,9 @@ def _tier_of(hits: int) -> str:
     return TIER_D
 
 
-def _fifty_two_week_window(bars: list[dict[str, Any]], end_index: int) -> list[dict[str, Any]]:
+def _fifty_two_week_window(
+    bars: list[dict[str, Any]], end_index: int
+) -> list[dict[str, Any]]:
     """取 52 周窗口（含当日往回最多 250 根）。
 
     功能：
@@ -649,7 +673,9 @@ class RightTrader(TraderBase):
             )
         return candidates
 
-    def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
+    def should_exit(
+        self, holding: Holding, as_of: date, data: DataPort
+    ) -> ExitDecision | None:
         """右交移动止盈（第一优先离场，契约 §2.8② 与 §五 Q-32）。
 
         功能：
@@ -680,9 +706,7 @@ class RightTrader(TraderBase):
         bars = data.bars(holding.code, as_of_text, _EXIT_LOOKBACK_BARS)
         # 只保留建仓日及之后的 K 线：建仓前的盘中高点不算持仓期间峰值
         held_bars = [
-            b
-            for b in bars
-            if str(b.get("trade_date", "")) >= str(holding.buy_date)
+            b for b in bars if str(b.get("trade_date", "")) >= str(holding.buy_date)
         ]
         if not held_bars:
             return None

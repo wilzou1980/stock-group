@@ -42,7 +42,9 @@ from stockgroup.traders.right import RightTrader
 from stockgroup.traders.types import SELL_ALL, ExitDecision
 
 # 临时用例根目录：放仓库 data/tmp 下（已 gitignore），避开系统临时区 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_exit_plugins"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_exit_plugins"
+)
 
 # 种子 SQL：与 test_settle_sells.py 同一份样本（跨文件共用夹具数据）
 SEED_FILE: Path = Path(__file__).resolve().parents[1] / "fixtures" / "seed_20261204.sql"
@@ -283,7 +285,9 @@ def test_right_triggered_returns_take_profit_decision() -> None:
     assert decision is not None, "10.80 × 0.97 = 10.476 > 10.30，必须触发移动止盈"
     assert decision.code == RIGHT_CODE
     assert decision.source == "插件-移动止盈", f"source 实得 {decision.source!r}"
-    assert decision.op_type == OP_TYPE_TAKE_PROFIT, "移动止盈属止盈类，op_type 必须记止盈"
+    assert decision.op_type == OP_TYPE_TAKE_PROFIT, (
+        "移动止盈属止盈类，op_type 必须记止盈"
+    )
     assert decision.price_cents is None, "次日开盘价执行，price_cents 必须为 None"
     assert decision.deferred is True, "次日开盘卖，deferred 必须为 True"
     assert decision.exec_date == "2026-12-02"
@@ -437,7 +441,9 @@ def test_right_returns_none_without_bars() -> None:
     异常：抛异常即断言失败。
     副作用：无。
     """
-    assert RightTrader().should_exit(_right_holding(), RIGHT_AS_OF, _ExitData({})) is None
+    assert (
+        RightTrader().should_exit(_right_holding(), RIGHT_AS_OF, _ExitData({})) is None
+    )
 
 
 # ---------------------------------------------------------------- 左长 8.4
@@ -456,7 +462,9 @@ def test_left_months_eleven_no_exit() -> None:
     decision = LeftLongTrader().should_exit(
         _left_holding(buy_date="2025-12-01"), date(2026, 11, 1), data
     )
-    assert decision is None, f"满 11 个月未到 12 个月门槛，不得触发 8.4，实得 {decision!r}"
+    assert decision is None, (
+        f"满 11 个月未到 12 个月门槛，不得触发 8.4，实得 {decision!r}"
+    )
 
 
 def test_left_twelve_months_losing_halves_position() -> None:
@@ -478,7 +486,9 @@ def test_left_twelve_months_losing_halves_position() -> None:
     )
     assert decision is not None, "满 12 个月且收盘 9.50 < 成本 10.00，必须触发 8.4 减半"
     assert decision.qty == 500, f"qty 应减半为 500，实得 {decision.qty}"
-    assert decision.reason == "8.4减半", f"reason 必须是 '8.4减半'，实得 {decision.reason!r}"
+    assert decision.reason == "8.4减半", (
+        f"reason 必须是 '8.4减半'，实得 {decision.reason!r}"
+    )
     assert decision.op_type == OP_TYPE_STOP_LOSS, "8.4 属被动止损类，op_type 取止损"
     assert decision.price_cents is None and decision.deferred is True, "次日开盘执行"
     assert decision.close_reason is None, "5 项枚举不含时间止损，close_reason 留 None"
@@ -544,7 +554,9 @@ def test_left_fifteen_months_losing_clears_position() -> None:
     )
     assert decision is not None, "满 15 个月且浮亏必须触发 8.4 清仓"
     assert decision.qty == SELL_ALL, f"清仓 qty 应为 SELL_ALL=0，实得 {decision.qty}"
-    assert decision.reason == "8.4清仓", f"reason 必须是 '8.4清仓'，实得 {decision.reason!r}"
+    assert decision.reason == "8.4清仓", (
+        f"reason 必须是 '8.4清仓'，实得 {decision.reason!r}"
+    )
     assert decision.op_type == OP_TYPE_STOP_LOSS
 
 
@@ -792,9 +804,9 @@ def test_settle_sells_partial_qty_goes_through_plan_one(case_dir: Path) -> None:
     assert after[2] == 4307, "ROUND_HALF_UP(4306.5) = 4307（内置 round 会得 4306）"
     assert after_ratchet == before_ratchet, "部分卖出不得删 ratchet 行"
     assert after_stopcount == before_stopcount, "部分卖出不得删 stopcount 行"
-    assert any(item["action"] == "update" and item["table"] == "holding" for item in results), (
-        f"回执里应有 holding/update，实得 {results}"
-    )
+    assert any(
+        item["action"] == "update" and item["table"] == "holding" for item in results
+    ), f"回执里应有 holding/update，实得 {results}"
 
 
 def test_settle_sells_qty_missing_defaults_to_sell_all(case_dir: Path) -> None:
@@ -849,7 +861,9 @@ def test_settle_sells_qty_missing_defaults_to_sell_all(case_dir: Path) -> None:
     assert holding_row is None, "全卖后 holding 行应被删除"
 
 
-def test_right_should_exit_reads_positive_count(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_right_should_exit_reads_positive_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """右交取历史 K 线必须传正数 count（DataPort.bars 的 count<=0 返回空列表）。
 
     功能：用记录入参的桩端口调用 `should_exit`，断言 count > 0；

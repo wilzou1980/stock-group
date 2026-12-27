@@ -83,7 +83,9 @@ def _is_delist_phase(name: str) -> str:
     return "1" if str(name).strip().endswith("退") else "0"
 
 
-def load_universe(src_root: Path) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
+def load_universe(
+    src_root: Path,
+) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
     """从 `--src` 取数并计算 universe 当日份。
 
     功能：

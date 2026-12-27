@@ -607,9 +607,7 @@ def _count_fields(diffs: list[ItemDiff], counts: dict[str, int]) -> dict[str, in
     }
 
 
-def _change_lines(
-    diffs: list[ItemDiff], left_text: str, right_text: str
-) -> list[str]:
+def _change_lines(diffs: list[ItemDiff], left_text: str, right_text: str) -> list[str]:
     """输出变化明细，按「CHANGED → APPEARED → DISAPPEARED」固定顺序。
 
     功能：
@@ -813,9 +811,7 @@ def _load_day(day: date) -> tuple[dict[str, Any], dict[str, tuple[str, str]]]:
     screen_block = load_json_object(screen_path, "筛选摘要")
     for key in ("main", "east"):
         if not isinstance(screen_block.get(key), dict):
-            raise GateFailure(
-                f"筛选摘要缺 {key} 分档块：{_display_path(screen_path)}"
-            )
+            raise GateFailure(f"筛选摘要缺 {key} 分档块：{_display_path(screen_path)}")
     return screen_block, _load_tiers(detail_path)
 
 
@@ -841,9 +837,7 @@ def _load_tiers(csv_path: Path) -> dict[str, tuple[str, str]]:
     header = list(csvio.read_header(csv_path))
     for required in ("code", "name", "tier_main"):
         if required not in header:
-            raise GateFailure(
-                f"全量明细缺列 {required}：{_display_path(csv_path)}"
-            )
+            raise GateFailure(f"全量明细缺列 {required}：{_display_path(csv_path)}")
     tiers: dict[str, tuple[str, str]] = {}
     for row in csvio.read_csv(csv_path, header):
         # 档位为空说明该行没分档，属结构不符；不许当 '-' 混进进出统计
@@ -855,9 +849,7 @@ def _load_tiers(csv_path: Path) -> dict[str, tuple[str, str]]:
     return tiers
 
 
-def _tier_lines(
-    left_block: dict[str, Any], right_block: dict[str, Any]
-) -> list[str]:
+def _tier_lines(left_block: dict[str, Any], right_block: dict[str, Any]) -> list[str]:
     """拼两日 A/B/C/D 分档变化表。
 
     功能：

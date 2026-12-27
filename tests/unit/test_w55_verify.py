@@ -52,13 +52,19 @@ MIGRATION_FILES: tuple[Path, ...] = tuple(sorted(config.MIGRATIONS_DIR.glob("*.s
 INVALID_REASONS: tuple[str, ...] = ("主动止损2", "", "x", " 空格 ", "止损", "吊灯")
 
 # 乙场景：最低价 3900 < 5% 线 4750（成本 5000），触发乙
-LOW_BARS: tuple[dict[str, int], ...] = tuple(bar(4000, 4100, 3900, 3950) for _ in range(3))
+LOW_BARS: tuple[dict[str, int], ...] = tuple(
+    bar(4000, 4100, 3900, 3950) for _ in range(3)
+)
 
 # 甲场景：收盘 4900 连续 3 日低于各结构线，最低价 4800 > 5% 线 4750，不触发乙
-MID_BARS: tuple[dict[str, int], ...] = tuple(bar(4900, 4950, 4800, 4900) for _ in range(3))
+MID_BARS: tuple[dict[str, int], ...] = tuple(
+    bar(4900, 4950, 4800, 4900) for _ in range(3)
+)
 
 # 四条分流路径：(source, cost, stop, neckline, chandelier, bars, expected_reason)
-EXIT_SCENARIOS: tuple[tuple[str, int, int, int, int, tuple[dict[str, int], ...], str], ...] = (
+EXIT_SCENARIOS: tuple[
+    tuple[str, int, int, int, int, tuple[dict[str, int], ...], str], ...
+] = (
     ("乙-5%线", 5000, 6000, 0, 0, LOW_BARS, CLOSE_REASON_ACTIVE_STOP),
     ("甲-止损价", 5000, 6000, 0, 0, MID_BARS, CLOSE_REASON_ACTIVE_STOP),
     ("甲-颈线", 5000, 0, 5200, 0, MID_BARS, CLOSE_REASON_ACTIVE_STOP),
@@ -109,7 +115,9 @@ def _init_db(path: Path) -> None:
     cli_commands.cmd_init(argparse.Namespace(db=str(path)))
 
 
-def test_v1_first_init_reports_version_and_table_count(capsys: pytest.CaptureFixture[str]) -> None:
+def test_v1_first_init_reports_version_and_table_count(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """V-1a：首次 init 输出 schema_version 与 tables，数字从库里数而非写死。
 
     功能：
@@ -140,7 +148,9 @@ def test_v1_first_init_reports_version_and_table_count(capsys: pytest.CaptureFix
         _clean_db(path)
 
 
-def test_v1_second_init_is_noop_and_verified(capsys: pytest.CaptureFixture[str]) -> None:
+def test_v1_second_init_is_noop_and_verified(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """V-1b：第二次 init 报 `(existing, verified)`，且不重复登记迁移。
 
     功能：幂等判据。重复执行既不能多建表，也不能往 schema_version 塞重复行。
@@ -192,11 +202,19 @@ def test_v2_close_reason_is_last_text_column() -> None:
         columns = conn.execute("PRAGMA table_info(trade)").fetchall()
         conn.close()
 
-        assert len(columns) == 17, f"trade 应有 17 列（原 16 + close_reason），实际 {len(columns)}"
+        assert len(columns) == 17, (
+            f"trade 应有 17 列（原 16 + close_reason），实际 {len(columns)}"
+        )
         last = columns[-1]
-        assert last["name"] == "close_reason", f"最后一列应为 close_reason，实际 {last['name']}"
-        assert int(last["cid"]) == 16, f"close_reason 的 cid 应为 16，实际 {last['cid']}"
-        assert str(last["type"]).upper() == "TEXT", f"类型应为 TEXT，实际 {last['type']}"
+        assert last["name"] == "close_reason", (
+            f"最后一列应为 close_reason，实际 {last['name']}"
+        )
+        assert int(last["cid"]) == 16, (
+            f"close_reason 的 cid 应为 16，实际 {last['cid']}"
+        )
+        assert str(last["type"]).upper() == "TEXT", (
+            f"类型应为 TEXT，实际 {last['type']}"
+        )
         assert int(last["notnull"]) == 0, "存量行无原因值，close_reason 必须允许 NULL"
     finally:
         _clean_db(path)
@@ -350,7 +368,9 @@ def _decision_for(
     """
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
-    conn.execute("CREATE TABLE ratchet (code TEXT, account_id TEXT, chandelier_cents INTEGER)")
+    conn.execute(
+        "CREATE TABLE ratchet (code TEXT, account_id TEXT, chandelier_cents INTEGER)"
+    )
     if chandelier:
         conn.execute(
             "INSERT INTO ratchet (code, account_id, chandelier_cents) VALUES (?, ?, ?)",
@@ -358,13 +378,19 @@ def _decision_for(
         )
     conn.commit()
 
-    item = holding("600036", cost_px_cents=cost, stop_price_cents=stop, buy_date="2026-11-01")
+    item = holding(
+        "600036", cost_px_cents=cost, stop_price_cents=stop, buy_date="2026-11-01"
+    )
     item.neckline_cents = neckline
     trader = ProbeTrader()
     trader.conn = conn
-    decisions = trader.apply_stops([item], date(2026, 12, 7), FakeData({"600036": list(bars)}))
+    decisions = trader.apply_stops(
+        [item], date(2026, 12, 7), FakeData({"600036": list(bars)})
+    )
 
-    assert len(decisions) == 1, f"场景应产出 1 条离场判定，实际 {len(decisions)}：{decisions}"
+    assert len(decisions) == 1, (
+        f"场景应产出 1 条离场判定，实际 {len(decisions)}：{decisions}"
+    )
     return decisions[0]
 
 
@@ -428,7 +454,9 @@ def test_v5_constants_and_exit_decision_field() -> None:
         CLOSE_REASON_DELIST,
         CLOSE_REASON_LOGIC,
     ), f"五值顺序与迁移 CHECK 不一致：{CLOSE_REASONS}"
-    assert VALID_CLOSE_REASONS == frozenset(CLOSE_REASONS), "VALID_CLOSE_REASONS 应与五值集合相同"
+    assert VALID_CLOSE_REASONS == frozenset(CLOSE_REASONS), (
+        "VALID_CLOSE_REASONS 应与五值集合相同"
+    )
     for name in (
         "CLOSE_REASON_ACTIVE_STOP",
         "CLOSE_REASON_CHANDELIER",
@@ -439,7 +467,9 @@ def test_v5_constants_and_exit_decision_field() -> None:
         "VALID_CLOSE_REASONS",
     ):
         assert hasattr(account_pkg, name), f"stockgroup.account 未导出 {name}"
-    assert "close_reason" in ExitDecision.__dataclass_fields__, "ExitDecision 缺 close_reason 字段"
+    assert "close_reason" in ExitDecision.__dataclass_fields__, (
+        "ExitDecision 缺 close_reason 字段"
+    )
 
 
 def test_v6_dev_test_has_no_forged_assertions() -> None:

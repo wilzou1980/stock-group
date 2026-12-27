@@ -106,7 +106,9 @@ def _now_text() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def _write_csv(path: Path, header: tuple[str, ...], rows: list[dict[str, str]]) -> bytes:
+def _write_csv(
+    path: Path, header: tuple[str, ...], rows: list[dict[str, str]]
+) -> bytes:
     """按给定表头写一份 CSV，返回写下的字节。
 
     功能：固定 LF 行尾、不带 BOM，与夹具里的 `bom_manifest.json` 约定一致；
@@ -287,7 +289,9 @@ def test_healthy_fixture_passes_all_ten_checks(hub_root: Path) -> None:
     assert result.failures == [], f"健康夹具不应有 FAIL：{_failures_text(result)}"
     assert result.mismatch == 0
     assert result.is_ok is True
-    assert result.rows == len(CODES), f"rows 应等于 universe 行数 {len(CODES)}，实得 {result.rows}"
+    assert result.rows == len(CODES), (
+        f"rows 应等于 universe 行数 {len(CODES)}，实得 {result.rows}"
+    )
     assert result.summary_line() == (
         f"SUMMARY as_of=2026-12-04 rows={len(CODES)} mismatch=0 gaps=0 FAIL=0"
     )
@@ -296,7 +300,9 @@ def test_healthy_fixture_passes_all_ten_checks(hub_root: Path) -> None:
 # ===== ① 文件存在 =====
 
 
-def test_missing_day_file_is_reported_and_never_falls_back_to_latest(hub_root: Path) -> None:
+def test_missing_day_file_is_reported_and_never_falls_back_to_latest(
+    hub_root: Path,
+) -> None:
     """缺当日份必须 FAIL，且不许退回 latest 顶上。
 
     功能：2026-12-03 的开关让 `pct_local` 断档两天而三轮验收全过，此后该开关被删。
@@ -340,7 +346,9 @@ def test_latest_byte_difference_is_reported(hub_root: Path) -> None:
     result = check.run_check(AS_OF, hub)
 
     text = _failures_text(result)
-    assert "latest 与当日份不是同一份字节 universe_" in text, f"应报字节不一致，实得：{text}"
+    assert "latest 与当日份不是同一份字节 universe_" in text, (
+        f"应报字节不一致，实得：{text}"
+    )
     assert result.is_ok is False
 
 
@@ -497,7 +505,9 @@ def test_indicator_column_count_mismatch_is_reported(hub_root: Path) -> None:
 
     result = check.run_check(AS_OF, hub)
 
-    assert f"financial 列数=5 ≠ {len(contracts.INDICATORS_COLUMNS)}" in _failures_text(result)
+    assert f"financial 列数=5 ≠ {len(contracts.INDICATORS_COLUMNS)}" in _failures_text(
+        result
+    )
     assert result.is_ok is False
 
 
@@ -623,7 +633,9 @@ def test_price_reconcile_missing_side_is_only_a_note(hub_root: Path) -> None:
     result = check.run_check(AS_OF, hub)
 
     assert result.mismatch == 0
-    assert any("对账缺一侧" in note for note in result.notes), f"应记 note，实得 {result.notes}"
+    assert any("对账缺一侧" in note for note in result.notes), (
+        f"应记 note，实得 {result.notes}"
+    )
     assert result.is_ok is True
 
 
@@ -687,7 +699,9 @@ def test_meta_gaps_total_must_match_its_own_gaps_file(hub_root: Path) -> None:
     hub = _build_hub(hub_root, gap_records=2)
     # 另造一份 1 条的 gaps 文件，让某份 meta 指向它
     (hub / "gaps_20261203.json").write_text(
-        json.dumps({"count": 1, "gaps": [{"code": "000001", "field": "x", "error": "y"}]}),
+        json.dumps(
+            {"count": 1, "gaps": [{"code": "000001", "field": "x", "error": "y"}]}
+        ),
         encoding="utf-8",
     )
     compact = AS_OF.strftime("%Y%m%d")
@@ -699,7 +713,8 @@ def test_meta_gaps_total_must_match_its_own_gaps_file(hub_root: Path) -> None:
     result = check.run_check(AS_OF, hub)
 
     assert "meta.gaps.total_in_file" not in _failures_text(result), (
-        "指向自身 gaps 文件时应通过（若按当日 gaps 比会误报）：" + _failures_text(result)
+        "指向自身 gaps 文件时应通过（若按当日 gaps 比会误报）："
+        + _failures_text(result)
     )
     assert result.is_ok is True
 

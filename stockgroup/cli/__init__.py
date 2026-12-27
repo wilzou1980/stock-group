@@ -291,7 +291,9 @@ def _dispatch(handler: object, namespace: argparse.Namespace) -> int:
         try:
             return _dispatch_known(handler, namespace)
         except Exception as err:  # noqa: BLE001 - 仅 json 分支兜未知异常，契约 D.3 要求映射为 4
-            return _emit_failure_json("internal_error", f"{type(err).__name__}: {err}", 4)
+            return _emit_failure_json(
+                "internal_error", f"{type(err).__name__}: {err}", 4
+            )
     return _dispatch_known(handler, namespace)
 
 

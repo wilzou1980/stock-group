@@ -133,7 +133,9 @@ def cmd_account_init(args: argparse.Namespace) -> int:
     """
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
-        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+        raise DataMissingError(
+            f"数据库文件不存在：{_display_path(db_path)}，请先执行 init"
+        )
 
     conn = db.connect(db_path)
     try:
@@ -223,14 +225,10 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     )
     if ingest_source == "program":
         if not source_root.is_dir():
-            raise DataMissingError(
-                f"ingest=program：抓数落盘目录不存在：{source_root}"
-            )
+            raise DataMissingError(f"ingest=program：抓数落盘目录不存在：{source_root}")
         # csvio.list_kline_codes 读 config.TRADE_DATA_DIR，需在切换后的上下文里找 CSV
         with _source_root(source_root):
-            has_kline = any(
-                csvio.list_kline_codes(kind) for kind in csvio.KLINE_KINDS
-            )
+            has_kline = any(csvio.list_kline_codes(kind) for kind in csvio.KLINE_KINDS)
         if not has_kline:
             raise DataMissingError(
                 f"ingest=program：抓数落盘目录里没有任何 K 线 CSV：{source_root}"
@@ -265,7 +263,9 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         )
     else:
         mode = "rebuild" if args.full else "incremental"
-        print(f"[ingest] {mode} since {args.as_of.isoformat()}, from {stat.files} files")
+        print(
+            f"[ingest] {mode} since {args.as_of.isoformat()}, from {stat.files} files"
+        )
     print(
         f"[ingest] rows={stat.rows} inserted, elapsed={elapsed:.2f}s, "
         f"db={_db_size_mb(db_path):.1f}MB"
@@ -704,6 +704,7 @@ def cmd_trader(args: argparse.Namespace) -> int:
         `ratchet` / `stopcount` 四表并回写 `account.cash_cents`，不加则一行都不写。
     """
     from stockgroup.cli.trader_run import run_trader
+
     return run_trader(args)
 
 
@@ -723,6 +724,7 @@ def cmd_settle_buys(args: argparse.Namespace) -> int:
         不加则一行都不写。
     """
     from stockgroup.cli.trader_run import settle_buys_run
+
     return settle_buys_run(args)
 
 
@@ -751,6 +753,7 @@ def cmd_settle_orders(args: argparse.Namespace) -> int:
         `data/outputs/<执行日紧凑>/orders_carry_<id>_<执行日紧凑>.json`。
     """
     from stockgroup.cli.settle_orders import run_settle_orders
+
     return run_settle_orders(args)
 
 
@@ -793,7 +796,9 @@ def cmd_screen(args: argparse.Namespace) -> int:
 
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
-        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+        raise DataMissingError(
+            f"数据库文件不存在：{_display_path(db_path)}，请先执行 init"
+        )
     hub_source = config.hub_root()
     if not hub_source.is_dir():
         raise DataMissingError(f"派生层源目录不存在：{hub_source}")
@@ -842,7 +847,9 @@ def cmd_screen(args: argparse.Namespace) -> int:
 
     # payload 先填 detail_csv 再落盘：--json 与 screen_<d>.json 同源（S-9）
     payload: dict[str, Any] = to_payload(result)
-    payload["detail_csv"] = _display_path(detail_path) if detail_path is not None else None
+    payload["detail_csv"] = (
+        _display_path(detail_path) if detail_path is not None else None
+    )
     # 漏斗只新增一个键：既有 as_of/pool/main/east/m1_mode/board_other 一字不动。
     # 取不到逐只判据（result 没有 rows）时不写该键——缺的就是缺的，不拿 0 编一层
     if getattr(result, "rows", None) is not None:
@@ -997,6 +1004,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     副作用：写 `data/outputs/<YYYYMMDD>/` 下四份产物与两个 `_最新` 镜像。
     """
     from stockgroup.cli.report_run import run_report
+
     return run_report(args)
 
 
@@ -1051,6 +1059,7 @@ def cmd_caliber_diff(args: argparse.Namespace) -> int:
     副作用：只读库与 `data/outputs/` 产物，打印结果；不写任何表。
     """
     from stockgroup.cli.caliber_diff import run_caliber_diff
+
     return run_caliber_diff(args)
 
 
@@ -1194,9 +1203,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     try:
         return _collect_impl(args)
     except UsageError as err:
-        return _emit_collect_failure(
-            args, "usage_error", str(err), 1, extra=None
-        )
+        return _emit_collect_failure(args, "usage_error", str(err), 1, extra=None)
     except DataMissingError as err:
         return _emit_collect_failure(
             args,
@@ -1417,7 +1424,10 @@ def _collect_impl(args: argparse.Namespace) -> int:
             "source_unavailable",
             f"腾讯行情源整体不可用：stocks=0 fail={stat.fail}，一只都没抓到",
             3,
-            extra={"fail": stat.fail, "elapsed_sec": round(time.monotonic() - started, 1)},
+            extra={
+                "fail": stat.fail,
+                "elapsed_sec": round(time.monotonic() - started, 1),
+            },
         )
 
     conn = db.connect(db_path)

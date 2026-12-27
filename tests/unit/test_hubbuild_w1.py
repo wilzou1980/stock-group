@@ -70,7 +70,17 @@ UNIVERSE_ROWS: tuple[tuple[str, ...], ...] = (
 # 夹具 quotes_latest 行（code,name,last,prev_close,open,high,low,vol,amplitude）
 # 名称带当日简称（含空格与 ST/退 后缀），universe 的 st 列故意与名称不一致以验证重算
 QUOTES_ROWS: tuple[tuple[str, ...], ...] = (
-    ("000001", "平安银行", "11.92", "11.80", "11.85", "12.00", "11.70", "100000", "2.5"),
+    (
+        "000001",
+        "平安银行",
+        "11.92",
+        "11.80",
+        "11.85",
+        "12.00",
+        "11.70",
+        "100000",
+        "2.5",
+    ),
     ("000002", "万  科Ａ", "9.00", "8.90", "8.95", "9.10", "8.80", "200000", "3.4"),
     ("300001", "特锐德", "20.50", "20.00", "20.10", "21.00", "19.90", "300000", "5.5"),
     ("600001", "ST某某", "5.00", "5.00", "5.00", "5.10", "4.90", "40000", "4.0"),
@@ -97,7 +107,11 @@ def case_dir() -> Iterator[Path]:
         shutil.rmtree(directory, ignore_errors=True)
 
 
-def _write_csv(path: Path, header: tuple[str, ...] | list[str], rows: list[list[str]] | tuple[tuple[str, ...], ...]) -> None:
+def _write_csv(
+    path: Path,
+    header: tuple[str, ...] | list[str],
+    rows: list[list[str]] | tuple[tuple[str, ...], ...],
+) -> None:
     """用 LF 行尾与 UTF-8 写一份测试用 CSV。
 
     功能：按 csv.writer 写表头与数据行（不写 BOM，行尾显式 `\n`），供夹具构造源。
@@ -116,7 +130,9 @@ def _write_csv(path: Path, header: tuple[str, ...] | list[str], rows: list[list[
             csv_writer.writerow(list(row))
 
 
-def _serialize_rows(columns: tuple[str, ...], rows: list[dict[str, str]]) -> list[tuple[str, ...]]:
+def _serialize_rows(
+    columns: tuple[str, ...], rows: list[dict[str, str]]
+) -> list[tuple[str, ...]]:
     """把行字典按列序转成元组序列（夹具构造用）。
 
     功能：仅作夹具辅助，避免手写重复列序。
@@ -209,7 +225,9 @@ def _md5(path: Path) -> str:
     return hashlib.md5(path.read_bytes()).hexdigest()
 
 
-def test_hub_root_program_and_legacy(case_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_hub_root_program_and_legacy(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`hub_root()` 随 `hub` 开关在 program/legacy 两分支各返回一次对应根。
 
     功能：把 `switches.json` 重定向到临时文件分别写 `program`/`legacy`，断言返回
@@ -222,13 +240,17 @@ def test_hub_root_program_and_legacy(case_dir: Path, monkeypatch: pytest.MonkeyP
     switches_file = case_dir / "switches.json"
     monkeypatch.setattr(config, "SWITCHES_FILE", switches_file)
     switches_file.write_text(
-        json.dumps({"default": "legacy", "modules": {"hub": "program"}}, ensure_ascii=False),
+        json.dumps(
+            {"default": "legacy", "modules": {"hub": "program"}}, ensure_ascii=False
+        ),
         encoding="utf-8",
         newline="\n",
     )
     assert config.hub_root() == config.DATA_HUB_BUILT_DIR
     switches_file.write_text(
-        json.dumps({"default": "program", "modules": {"hub": "legacy"}}, ensure_ascii=False),
+        json.dumps(
+            {"default": "program", "modules": {"hub": "legacy"}}, ensure_ascii=False
+        ),
         encoding="utf-8",
         newline="\n",
     )
@@ -444,16 +466,28 @@ def test_build_end_to_end_rows_meta_gaps_and_idempotent(case_dir: Path) -> None:
     src = _make_src(case_dir)
     out = case_dir / "out"
     first_results = hubbuild_build_fn(DAY, out_root=out, src_root=src)
-    assert [item.key for item in first_results] == ["universe", "tradable_pool", "price_index"]
+    assert [item.key for item in first_results] == [
+        "universe",
+        "tradable_pool",
+        "price_index",
+    ]
     assert [item.rows for item in first_results] == [5, 3, 3]
     assert [item.gaps for item in first_results] == [0, 0, 2]
 
     universe_meta = _read_json(out / "标的池" / f"universe_{COMPACT}.meta.json")
     pool_meta = _read_json(out / "标的池" / f"可交易池_{COMPACT}.meta.json")
     price_meta = _read_json(out / "行情索引" / f"price_index_{COMPACT}.meta.json")
-    assert universe_meta["rows"] == 5 and pool_meta["rows"] == 3 and price_meta["rows"] == 3
+    assert (
+        universe_meta["rows"] == 5
+        and pool_meta["rows"] == 3
+        and price_meta["rows"] == 3
+    )
     assert universe_meta["as_of"] == "2026-12-22"
-    assert universe_meta["gaps"] == 0 and pool_meta["gaps"] == 0 and price_meta["gaps"] == 2
+    assert (
+        universe_meta["gaps"] == 0
+        and pool_meta["gaps"] == 0
+        and price_meta["gaps"] == 2
+    )
     price_checks = price_meta["checks"]
     assert isinstance(price_checks, dict)
     assert price_checks["stale_last_day"] == 1
@@ -489,7 +523,9 @@ def test_build_end_to_end_rows_meta_gaps_and_idempotent(case_dir: Path) -> None:
     assert after == before
 
 
-def test_cli_json_single_line_and_exit_zero(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_json_single_line_and_exit_zero(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """`--json` 成功时 stdout 为单行 JSON，字段齐全且行数对上夹具。
 
     功能：走 `cli_main` 全链路（解析→分发→命令），断言退出码 0、stdout 仅一行可解析
@@ -532,7 +568,9 @@ def test_cli_json_single_line_and_exit_zero(case_dir: Path, capsys: pytest.Captu
     assert Path(payload["out"]) == out
 
 
-def test_cli_out_guard_rejects_bot(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_out_guard_rejects_bot(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """`--out` 指向只读区 `config.BOT_ROOT` 退 1，消息含被拒路径且不建目录。
 
     功能：用 `config.BOT_ROOT / "x"` 作 `--out`；断言退出码 1、stdout 为空、stderr
@@ -552,7 +590,9 @@ def test_cli_out_guard_rejects_bot(case_dir: Path, capsys: pytest.CaptureFixture
     assert not rejected.exists()
 
 
-def test_cli_unknown_only_key_exit_one(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_unknown_only_key_exit_one(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """`--only` 含未知数据集键退 1，且不创建输出目录。
 
     功能：`--only universe,nonexistent`；断言退出码 1、stderr 提到该键、输出目录不存在。
@@ -564,7 +604,16 @@ def test_cli_unknown_only_key_exit_one(case_dir: Path, capsys: pytest.CaptureFix
     src = _make_src(case_dir)
     out = case_dir / "out"
     code = cli_main(
-        ["build-hub", COMPACT, "--src", str(src), "--out", str(out), "--only", "universe,nonexistent"]
+        [
+            "build-hub",
+            COMPACT,
+            "--src",
+            str(src),
+            "--out",
+            str(out),
+            "--only",
+            "universe,nonexistent",
+        ]
     )
     captured = capsys.readouterr()
     assert code == 1
@@ -587,7 +636,18 @@ def test_cli_only_skip_overlap_and_workers_guard(
     src = _make_src(case_dir)
     out = case_dir / "out"
     code_overlap = cli_main(
-        ["build-hub", COMPACT, "--src", str(src), "--out", str(out), "--only", "universe", "--skip", "universe"]
+        [
+            "build-hub",
+            COMPACT,
+            "--src",
+            str(src),
+            "--out",
+            str(out),
+            "--only",
+            "universe",
+            "--skip",
+            "universe",
+        ]
     )
     assert code_overlap == 1
     capsys.readouterr()
@@ -622,7 +682,9 @@ def test_cli_src_meta_as_of_mismatch_exit_three(
     assert not out.exists()
 
 
-def test_cli_out_inside_src_exit_one(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_out_inside_src_exit_one(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """`--out` 等于或位于 `--src` 内退 1。
 
     功能：分别传 `--out <src>` 与 `--out <src>/sub`，断言两次都退 1 且 stderr 含两路径。
@@ -636,14 +698,18 @@ def test_cli_out_inside_src_exit_one(case_dir: Path, capsys: pytest.CaptureFixtu
     captured_same = capsys.readouterr()
     assert code_same == 1
     assert str(src) in captured_same.err
-    code_sub = cli_main(["build-hub", COMPACT, "--src", str(src), "--out", str(src / "sub")])
+    code_sub = cli_main(
+        ["build-hub", COMPACT, "--src", str(src), "--out", str(src / "sub")]
+    )
     captured_sub = capsys.readouterr()
     assert code_sub == 1
     assert str(src / "sub") in captured_sub.err
     assert not (src / "sub").exists()
 
 
-def test_cli_text_mode_prints_design_lines(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_cli_text_mode_prints_design_lines(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """文本模式每个数据集一行 + 末行 SUMMARY，行数与字段按设计 §1.2。
 
     功能：不带 `--json` 跑一次 `--only universe,tradable_pool`；断言前三行形态
@@ -674,7 +740,9 @@ def test_cli_text_mode_prints_design_lines(case_dir: Path, capsys: pytest.Captur
     assert len(lines) == 3, captured.out
     assert lines[0].startswith("[build-hub] universe rows=5 elapsed=")
     assert lines[1].startswith("[build-hub] tradable_pool rows=3 elapsed=")
-    assert lines[2].startswith("[build-hub] SUMMARY datasets=2 rows_total=8 gaps=0 elapsed=")
+    assert lines[2].startswith(
+        "[build-hub] SUMMARY datasets=2 rows_total=8 gaps=0 elapsed="
+    )
     assert str(out) in lines[2]
     # 只跑 universe/tradable_pool 时不应产出 price_index 文件
     assert not (out / "行情索引").exists()
@@ -706,6 +774,10 @@ def test_universe_source_gap_when_quote_name_missing() -> None:
         assert [row["code"] for row in rows] == ["000001"]
         assert rows[0]["name"] == "平安银行"
         assert checks["name_fallback"] == ["000001"]
-        assert len(gaps) == 1 and gaps[0]["field"] == "name" and gaps[0]["code"] == "000001"
+        assert (
+            len(gaps) == 1
+            and gaps[0]["field"] == "name"
+            and gaps[0]["code"] == "000001"
+        )
     finally:
         shutil.rmtree(directory, ignore_errors=True)

@@ -193,10 +193,18 @@ def _table_counts(db_path: Path, trader_id: str) -> tuple[list[int], int]:
     conn = sqlite3.connect(db_path)
     try:
         counts = [
-            conn.execute("SELECT COUNT(*) FROM trade WHERE account_id = ?", (trader_id,)).fetchone()[0],
-            conn.execute("SELECT COUNT(*) FROM holding WHERE account_id = ?", (trader_id,)).fetchone()[0],
-            conn.execute("SELECT COUNT(*) FROM ratchet WHERE account_id = ?", (trader_id,)).fetchone()[0],
-            conn.execute("SELECT COUNT(*) FROM stopcount WHERE account_id = ?", (trader_id,)).fetchone()[0],
+            conn.execute(
+                "SELECT COUNT(*) FROM trade WHERE account_id = ?", (trader_id,)
+            ).fetchone()[0],
+            conn.execute(
+                "SELECT COUNT(*) FROM holding WHERE account_id = ?", (trader_id,)
+            ).fetchone()[0],
+            conn.execute(
+                "SELECT COUNT(*) FROM ratchet WHERE account_id = ?", (trader_id,)
+            ).fetchone()[0],
+            conn.execute(
+                "SELECT COUNT(*) FROM stopcount WHERE account_id = ?", (trader_id,)
+            ).fetchone()[0],
         ]
         cash = conn.execute(
             "SELECT cash_cents FROM account WHERE id = ?", (trader_id,)
@@ -243,7 +251,9 @@ def _stage_function_name(stage_name: str) -> str:
 
 
 def test_a01_collect_program(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-01：collect=program 时调 fetch.collect_all 1 次，out_dir==COLLECT_OUT_DIR，退 0。"""
     _write_switches(sandbox)
@@ -252,7 +262,15 @@ def test_a01_collect_program(
 
     def _fake_collect_all(out_dir: Path, workers: int = 16) -> CollectStat:
         recorded.append(out_dir)
-        return CollectStat(stocks=2, etf=1, index=1, fail=0, files=4, first_day=AS_OF_TEXT, last_day=AS_OF_TEXT)
+        return CollectStat(
+            stocks=2,
+            etf=1,
+            index=1,
+            fail=0,
+            files=4,
+            first_day=AS_OF_TEXT,
+            last_day=AS_OF_TEXT,
+        )
 
     monkeypatch.setattr(fetch, "collect_all", _fake_collect_all)
     monkeypatch.setattr(
@@ -269,7 +287,9 @@ def test_a01_collect_program(
 
 
 def test_a02_collect_legacy_no_new_files_and_no_source_switch(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-02：collect=legacy 不抓数、COLLECT_OUT_DIR 无新增、灌库期间源目录不变，退 0。"""
     _write_switches(sandbox, collect="legacy")
@@ -300,14 +320,18 @@ def test_a02_collect_legacy_no_new_files_and_no_source_switch(
 
 
 def test_a03_collect_legacy_missing_source(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-03：collect=legacy 且 TRADE_DATA_DIR 缺 daily/ → 退 3 data_missing，不抓不写。"""
     _write_switches(sandbox, collect="legacy")
     _seed_db(sandbox)
     shutil.rmtree(sandbox.trade / "daily")
     before_files = sorted(
-        p.relative_to(sandbox.collect) for p in sandbox.collect.rglob("*") if p.is_file()
+        p.relative_to(sandbox.collect)
+        for p in sandbox.collect.rglob("*")
+        if p.is_file()
     )
     collect_calls: list[int] = []
     ingest_calls: list[int] = []
@@ -321,7 +345,9 @@ def test_a03_collect_legacy_missing_source(
     assert collect_calls == []
     assert ingest_calls == []
     after_files = sorted(
-        p.relative_to(sandbox.collect) for p in sandbox.collect.rglob("*") if p.is_file()
+        p.relative_to(sandbox.collect)
+        for p in sandbox.collect.rglob("*")
+        if p.is_file()
     )
     assert after_files == before_files == []
 
@@ -341,7 +367,9 @@ def _write_kline_csv(root: Path, kind: str, code: str) -> None:
 
 
 def test_a04_ingest_program_uses_collect_dir(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-04：ingest=program 期间 TRADE_DATA_DIR 指向 COLLECT_OUT_DIR，退 0。"""
     _write_switches(sandbox)
@@ -361,7 +389,9 @@ def test_a04_ingest_program_uses_collect_dir(
 
 
 def test_a05_ingest_legacy_uses_trade_dir(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-05：ingest=legacy 期间 TRADE_DATA_DIR 指向 legacy 目录，退 0。"""
     _write_switches(sandbox, ingest="legacy")
@@ -382,7 +412,9 @@ def test_a05_ingest_legacy_uses_trade_dir(
 
 
 def test_a06_ingest_program_missing_data_no_fallback(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-06：COLLECT_OUT_DIR 无 K 线而 legacy 有 → 退 3，不回落 legacy。"""
     _write_switches(sandbox)
@@ -403,7 +435,9 @@ def test_a06_ingest_program_missing_data_no_fallback(
 
 
 def test_a07_hub_module_switch(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-07：hub 是 module 键，裁决点只有 config.hub_root()，源目录随开关走且不回落。
 
@@ -470,11 +504,15 @@ def _gate_result(as_of_date: date, ok: bool) -> check.CheckResult:
     """造一个可控的 CheckResult 桩。"""
     if ok:
         return check.CheckResult(as_of=as_of_date, rows=3, mismatch=0, gaps=0)
-    return check.CheckResult(as_of=as_of_date, rows=3, mismatch=1, gaps=0, failures=["桩：不一致"])
+    return check.CheckResult(
+        as_of=as_of_date, rows=3, mismatch=1, gaps=0, failures=["桩：不一致"]
+    )
 
 
 def test_a08_gate_program_calls_run_check(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-08：gate=program 调 check.run_check 1 次，按桩结果退 0 或 2。"""
     _write_switches(sandbox)
@@ -502,7 +540,9 @@ def test_a08_gate_program_calls_run_check(
 
 
 def test_a09_gate_legacy_skips(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-09：gate=legacy 退 0、run_check 0 次、文本含 gate=legacy、JSON 形态固定。"""
     _write_switches(sandbox, gate="legacy")
@@ -535,7 +575,9 @@ def test_a10_gate_legacy_in_run_stages(
 ) -> None:
     """A-10：gate=legacy 在 run 里跳过 check 与两次 run_gates，状态 OK、message 含 gate=legacy。"""
     _write_switches(sandbox, gate="legacy")
-    progress = RunProgress(out_dir=sandbox.outputs / AS_OF_COMPACT, as_of_text=AS_OF_TEXT)
+    progress = RunProgress(
+        out_dir=sandbox.outputs / AS_OF_COMPACT, as_of_text=AS_OF_TEXT
+    )
     outcome = runner._Outcome()
     args = argparse.Namespace(db=str(sandbox.db), json_output=True, send_mail=False)
     check_calls: list[int] = []
@@ -548,12 +590,22 @@ def test_a10_gate_legacy_in_run_stages(
     assert state["status"] == "OK"
     assert "gate=legacy" in state["message"]
 
-    assert runner._stage_gates(progress, outcome, args, AS_OF, AS_OF_COMPACT, progress.out_dir) is True
+    assert (
+        runner._stage_gates(
+            progress, outcome, args, AS_OF, AS_OF_COMPACT, progress.out_dir
+        )
+        is True
+    )
     state_g = progress.stage(STAGE_GATES)
     assert state_g["status"] == "OK"
     assert "gate=legacy" in state_g["message"]
 
-    assert runner._stage_gates_recheck(progress, outcome, args, AS_OF, AS_OF_COMPACT, progress.out_dir) is True
+    assert (
+        runner._stage_gates_recheck(
+            progress, outcome, args, AS_OF, AS_OF_COMPACT, progress.out_dir
+        )
+        is True
+    )
     assert progress.stage(STAGE_GATES)["status"] == "OK"
     assert "gate=legacy" in progress.stage(STAGE_GATES)["message"]
     assert check_calls == []
@@ -564,7 +616,9 @@ def test_a10_gate_legacy_in_run_stages(
 
 
 def test_a11_screen_program_writes_products(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-11：screen=program 调 screen 1 次，产出 screen_<d>.json 与 全量明细_<d>.csv，退 0。"""
     _write_switches(sandbox)
@@ -601,7 +655,9 @@ def test_a11_screen_program_writes_products(
     monkeypatch.setattr(commands, "HubDataPort", _FakePort)
     monkeypatch.setattr(commands, "screen", _fake_screen)
     monkeypatch.setattr(commands, "self_check", lambda result: (True, []))
-    monkeypatch.setattr(commands, "rows_to_csv_lines", lambda result: [["600000", "浦发银行"]])
+    monkeypatch.setattr(
+        commands, "rows_to_csv_lines", lambda result: [["600000", "浦发银行"]]
+    )
     monkeypatch.setattr(commands, "to_payload", lambda result: {"pool": 1})
     code = cli_main(["screen", AS_OF_TEXT, "--db", str(sandbox.db), "--json"])
     out = capsys.readouterr()
@@ -620,7 +676,9 @@ def test_a11_screen_program_writes_products(
 
 
 def test_a12_screen_legacy_missing_file(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-12：screen=legacy 缺 tiered_<d>.json → 退 3、不调 screen、产物零写入。"""
     _write_switches(sandbox, screen="legacy")
@@ -637,13 +695,22 @@ def test_a12_screen_legacy_missing_file(
 
 
 def test_a13_screen_legacy_with_fixture(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-13：screen=legacy 有 N-1 样本 → 退 0、screen 0 次、两份产物逐项等于定稿值。"""
     _write_switches(sandbox, screen="legacy")
     calls: list[int] = []
     monkeypatch.setattr(commands, "screen", lambda *a, **k: calls.append(1))
-    target = sandbox.bot / "groups" / "股票投资组" / "股票筛选员" / "data" / f"tiered_{SAMPLE_COMPACT}.json"
+    target = (
+        sandbox.bot
+        / "groups"
+        / "股票投资组"
+        / "股票筛选员"
+        / "data"
+        / f"tiered_{SAMPLE_COMPACT}.json"
+    )
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(LEGACY_SAMPLE / f"tiered_{SAMPLE_COMPACT}.json", target)
 
@@ -656,7 +723,9 @@ def test_a13_screen_legacy_with_fixture(
     assert calls == []
 
     day_dir = sandbox.outputs / SAMPLE_COMPACT
-    screen_payload = json.loads((day_dir / f"screen_{SAMPLE_COMPACT}.json").read_text(encoding="utf-8"))
+    screen_payload = json.loads(
+        (day_dir / f"screen_{SAMPLE_COMPACT}.json").read_text(encoding="utf-8")
+    )
     expected_payload = {
         "as_of": SAMPLE_TEXT,
         "pool": 4422,
@@ -676,7 +745,9 @@ def test_a13_screen_legacy_with_fixture(
     # --json stdout 与落盘同源：载荷相同并追加 ok / exit_code 两键
     assert payload == {**expected_payload, "ok": True, "exit_code": 0}
 
-    with (day_dir / f"全量明细_{SAMPLE_COMPACT}.csv").open(encoding="utf-8", newline="") as handle:
+    with (day_dir / f"全量明细_{SAMPLE_COMPACT}.csv").open(
+        encoding="utf-8", newline=""
+    ) as handle:
         rows = list(csv.reader(handle))
     header = rows[0]
     data_rows = rows[1:]
@@ -745,7 +816,9 @@ def test_a14_trader_program_no_legacy_flag(
 
 
 def test_a15_trader_legacy_missing_file(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-15：trader=legacy 缺 md → 退 3、程序策略实例化 0 次、不回落。"""
     _write_switches(sandbox, trader="legacy")
@@ -757,7 +830,9 @@ def test_a15_trader_legacy_missing_file(
         raise AssertionError("legacy 下不得实例化程序策略")
 
     monkeypatch.setattr(trader_run, "get_trader_class", _forbidden)
-    code = cli_main(["trader", "rightlong", SAMPLE_TEXT, "--json", "--db", str(db_path)])
+    code = cli_main(
+        ["trader", "rightlong", SAMPLE_TEXT, "--json", "--db", str(db_path)]
+    )
     out = capsys.readouterr()
     payload = _json_line(out.out)
     _assert_failure_json(payload, 3, "data_missing", "trader=legacy")
@@ -768,24 +843,38 @@ def test_a15_trader_legacy_missing_file(
 def _copy_legacy_trader_samples(bot_root: Path) -> None:
     """把三份 legacy 样本 md 复制到 BOT_ROOT 对应模板路径。"""
     pairs = (
-        (f"右侧长期持有_复盘与挂单_{SAMPLE_COMPACT}.md", "右侧长期持有交易员/output/右侧长期持有_复盘与挂单_{day}.md"),
-        (f"左侧长期持有_复盘_{SAMPLE_COMPACT}.md", "左侧长期持有交易员/output/左侧长期持有_复盘_{day}.md"),
-        (f"右侧交易员_复盘与挂单_{SAMPLE_COMPACT}.md", "右侧交易员/output/右侧交易员_复盘与挂单_{day}.md"),
+        (
+            f"右侧长期持有_复盘与挂单_{SAMPLE_COMPACT}.md",
+            "右侧长期持有交易员/output/右侧长期持有_复盘与挂单_{day}.md",
+        ),
+        (
+            f"左侧长期持有_复盘_{SAMPLE_COMPACT}.md",
+            "左侧长期持有交易员/output/左侧长期持有_复盘_{day}.md",
+        ),
+        (
+            f"右侧交易员_复盘与挂单_{SAMPLE_COMPACT}.md",
+            "右侧交易员/output/右侧交易员_复盘与挂单_{day}.md",
+        ),
     )
     for source_name, template in pairs:
-        target = bot_root / "groups" / "股票投资组" / template.format(day=SAMPLE_COMPACT)
+        target = (
+            bot_root / "groups" / "股票投资组" / template.format(day=SAMPLE_COMPACT)
+        )
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(LEGACY_SAMPLE / source_name, target)
 
 
 def test_a16_trader_legacy_with_fixture(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-16：trader=legacy 有 N-1 样本 → 适配载荷逐项等于定稿 §3.9 值、策略计算 0 次、退 0。"""
     _write_switches(sandbox, trader="legacy")
     db_path = _seed_db(sandbox)
     _copy_legacy_trader_samples(sandbox.bot)
     instantiations: list[int] = []
+
     def _forbidden(*args: Any, **kwargs: Any) -> Any:
         instantiations.append(1)
         raise AssertionError("legacy 下不得实例化程序策略")
@@ -793,10 +882,24 @@ def test_a16_trader_legacy_with_fixture(
     monkeypatch.setattr(trader_run, "get_trader_class", _forbidden)
 
     expected_keys = {
-        "trader_id", "trader", "as_of", "total_asset_cents", "principal_cents",
-        "profit_cum_cents", "profit_cum_pct", "profit_day_cents", "profit_day_pct",
-        "cash_cents", "market_value_cents", "realized_cents", "unrealized_cents",
-        "holdings", "trades", "orders", "candidates", "candidate_count",
+        "trader_id",
+        "trader",
+        "as_of",
+        "total_asset_cents",
+        "principal_cents",
+        "profit_cum_cents",
+        "profit_cum_pct",
+        "profit_day_cents",
+        "profit_day_pct",
+        "cash_cents",
+        "market_value_cents",
+        "realized_cents",
+        "unrealized_cents",
+        "holdings",
+        "trades",
+        "orders",
+        "candidates",
+        "candidate_count",
         "legacy_artifact",
     }
     expected_scalars = {
@@ -842,7 +945,9 @@ def test_a16_trader_legacy_with_fixture(
     }
     payloads: dict[str, dict[str, Any]] = {}
     for trader_id, expected in expected_scalars.items():
-        code = cli_main(["trader", trader_id, SAMPLE_TEXT, "--json", "--db", str(db_path)])
+        code = cli_main(
+            ["trader", trader_id, SAMPLE_TEXT, "--json", "--db", str(db_path)]
+        )
         out = capsys.readouterr()
         payload = _json_line(out.out)
         assert code == 0, payload
@@ -863,8 +968,12 @@ def test_a16_trader_legacy_with_fixture(
             "candidate_count",
         ):
             assert payload[key] == expected[key]
-        assert payload["profit_cum_pct"] == pytest.approx(expected["profit_cum_pct"], abs=1e-9)
-        assert payload["profit_day_pct"] == pytest.approx(expected["profit_day_pct"], abs=1e-9)
+        assert payload["profit_cum_pct"] == pytest.approx(
+            expected["profit_cum_pct"], abs=1e-9
+        )
+        assert payload["profit_day_pct"] == pytest.approx(
+            expected["profit_day_pct"], abs=1e-9
+        )
         assert payload["trades"] == []
         payloads[trader_id] = payload
 
@@ -956,9 +1065,22 @@ def test_a16_trader_legacy_with_fixture(
     leftlong_candidates = payloads["leftlong"]["candidates"]
     assert len(leftlong_candidates) == 16
     assert [item["code"] for item in leftlong_candidates] == [
-        "600999", "300627", "000612", "002709", "603588", "601702",
-        "601600", "002378", "000672", "600497", "603659", "600345",
-        "300277", "002155", "600362", "300008",
+        "600999",
+        "300627",
+        "000612",
+        "002709",
+        "603588",
+        "601702",
+        "601600",
+        "002378",
+        "000672",
+        "600497",
+        "603659",
+        "600345",
+        "300277",
+        "002155",
+        "600362",
+        "300008",
     ]
     assert all(item["tier"] == "" for item in leftlong_candidates)
     structure_by_code = {"600999": 1487, "300627": 1854, "002709": 2180}
@@ -995,14 +1117,18 @@ def test_a16_trader_legacy_with_fixture(
 
 
 def test_a17_trader_legacy_commit_rejected(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-17：trader=legacy 且带 --commit → 退 2、message 含 trader=legacy、四表与现金零变化。"""
     _write_switches(sandbox, trader="legacy")
     db_path = _seed_db(sandbox)
     _copy_legacy_trader_samples(sandbox.bot)
     before = _table_counts(db_path, "rightlong")
-    code = cli_main(["trader", "rightlong", SAMPLE_TEXT, "--commit", "--json", "--db", str(db_path)])
+    code = cli_main(
+        ["trader", "rightlong", SAMPLE_TEXT, "--commit", "--json", "--db", str(db_path)]
+    )
     out = capsys.readouterr()
     payload = _json_line(out.out)
     _assert_failure_json(payload, 2, "gate_failure", "trader=legacy")
@@ -1032,7 +1158,9 @@ def test_a18_settle_orders_rejects_legacy_artifact(
         encoding="utf-8",
     )
     before = _table_counts(db_path, "right")
-    code = cli_main(["settle-orders", "right", AS_OF_TEXT, "--json", "--db", str(db_path)])
+    code = cli_main(
+        ["settle-orders", "right", AS_OF_TEXT, "--json", "--db", str(db_path)]
+    )
     out = capsys.readouterr()
     payload = _json_line(out.out)
     _assert_failure_json(payload, 2, "gate_failure", "trader=legacy")
@@ -1073,13 +1201,28 @@ def test_a19_ledger_program_commit_writes(
     plan_path = _write_plan(sandbox)
     before_counts, before_cash = _table_counts(db_path, "right")
     code = cli_main(
-        ["settle-buys", "right", AS_OF_TEXT, "--plan", str(plan_path), "--commit", "--db", str(db_path), "--json"]
+        [
+            "settle-buys",
+            "right",
+            AS_OF_TEXT,
+            "--plan",
+            str(plan_path),
+            "--commit",
+            "--db",
+            str(db_path),
+            "--json",
+        ]
     )
     out = capsys.readouterr()
     payload = _json_line(out.out)
     assert code == 0, payload
     after_counts, after_cash = _table_counts(db_path, "right")
-    assert [after - before for before, after in zip(before_counts, after_counts)] == [1, 1, 1, 3]
+    assert [after - before for before, after in zip(before_counts, after_counts)] == [
+        1,
+        1,
+        1,
+        3,
+    ]
     assert after_cash == before_cash - 6328898
 
 
@@ -1092,7 +1235,17 @@ def test_a20_ledger_legacy_commit_rejected(
     plan_path = _write_plan(sandbox)
     before = _table_counts(db_path, "right")
     code = cli_main(
-        ["settle-buys", "right", AS_OF_TEXT, "--plan", str(plan_path), "--commit", "--db", str(db_path), "--json"]
+        [
+            "settle-buys",
+            "right",
+            AS_OF_TEXT,
+            "--plan",
+            str(plan_path),
+            "--commit",
+            "--db",
+            str(db_path),
+            "--json",
+        ]
     )
     out = capsys.readouterr()
     payload = _json_line(out.out)
@@ -1111,7 +1264,15 @@ def test_a21_ledger_legacy_preview_matches_program(
     _write_switches(sandbox)
     before = _table_counts(db_path, "right")
     code_program = cli_main(
-        ["settle-buys", "right", AS_OF_TEXT, "--plan", str(plan_path), "--db", str(db_path)]
+        [
+            "settle-buys",
+            "right",
+            AS_OF_TEXT,
+            "--plan",
+            str(plan_path),
+            "--db",
+            str(db_path),
+        ]
     )
     out_program = capsys.readouterr()
     after_program = _table_counts(db_path, "right")
@@ -1120,7 +1281,15 @@ def test_a21_ledger_legacy_preview_matches_program(
 
     _write_switches(sandbox, ledger="legacy")
     code_legacy = cli_main(
-        ["settle-buys", "right", AS_OF_TEXT, "--plan", str(plan_path), "--db", str(db_path)]
+        [
+            "settle-buys",
+            "right",
+            AS_OF_TEXT,
+            "--plan",
+            str(plan_path),
+            "--db",
+            str(db_path),
+        ]
     )
     out_legacy = capsys.readouterr()
     after_legacy = _table_counts(db_path, "right")
@@ -1153,7 +1322,9 @@ def _report_payload(trader_id: str, trader_name: str) -> dict[str, Any]:
 
 
 def test_a22_report_program_products_and_selfcheck(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-22：report=program 在输入齐备的 tmp OUTPUTS_DIR 退 0，四产物两镜像存在、自检通过。"""
     _write_switches(sandbox)
@@ -1164,7 +1335,13 @@ def test_a22_report_program_products_and_selfcheck(
         "pool": 2,
         "main": {"A": 1, "B": 1, "C": 0, "D": 0},
         "east": {"A": 1, "B": 1, "C": 0, "D": 0},
-        "m1_mode": {"full": 2, "lite": 0, "none": 0, "none_suspended": 0, "none_no_source": 0},
+        "m1_mode": {
+            "full": 2,
+            "lite": 0,
+            "none": 0,
+            "none_suspended": 0,
+            "none_no_source": 0,
+        },
         "board_other": 0,
     }
     (day_dir / f"screen_{AS_OF_COMPACT}.json").write_text(
@@ -1177,7 +1354,9 @@ def test_a22_report_program_products_and_selfcheck(
     )
 
     accounts = tuple(
-        build_account(_report_payload(trader_id, config.ACCOUNT_TRADER_NAMES[trader_id]), None)
+        build_account(
+            _report_payload(trader_id, config.ACCOUNT_TRADER_NAMES[trader_id]), None
+        )
         for trader_id in config.ACCOUNT_IDS
     )
     funnel_stat = {
@@ -1191,10 +1370,14 @@ def test_a22_report_program_products_and_selfcheck(
         "no_break": 0,
     }
     monkeypatch.setattr(
-        report_run, "_collect_accounts", lambda conn, port, as_of, as_of_text: (accounts, funnel_stat)
+        report_run,
+        "_collect_accounts",
+        lambda conn, port, as_of, as_of_text: (accounts, funnel_stat),
     )
     monkeypatch.setattr(report_run, "_daily_calibers", lambda conn, as_of_text: ())
-    args = argparse.Namespace(as_of=AS_OF, send_mail=False, db=str(db_path), json_output=True)
+    args = argparse.Namespace(
+        as_of=AS_OF, send_mail=False, db=str(db_path), json_output=True
+    )
     code = report_run.run_report(args)
     out = capsys.readouterr()
     payload = _json_line(out.out)
@@ -1221,14 +1404,18 @@ def test_a23_report_legacy_skips(
     _write_switches(sandbox, report="legacy")
     day_dir = sandbox.outputs / AS_OF_COMPACT
     day_dir.mkdir(parents=True, exist_ok=True)
-    args_text = argparse.Namespace(as_of=AS_OF, send_mail=False, db=str(sandbox.db), json_output=False)
+    args_text = argparse.Namespace(
+        as_of=AS_OF, send_mail=False, db=str(sandbox.db), json_output=False
+    )
     code_text = report_run.run_report(args_text)
     out_text = capsys.readouterr()
     assert code_text == 0
     assert "report=legacy" in out_text.out
     assert list(day_dir.iterdir()) == []
 
-    args_json = argparse.Namespace(as_of=AS_OF, send_mail=False, db=str(sandbox.db), json_output=True)
+    args_json = argparse.Namespace(
+        as_of=AS_OF, send_mail=False, db=str(sandbox.db), json_output=True
+    )
     code_json = report_run.run_report(args_json)
     out_json = capsys.readouterr()
     payload = _json_line(out_json.out)
@@ -1256,7 +1443,13 @@ def test_a24_report_legacy_in_run(
     monkeypatch.setattr(runner, "run_gates", lambda *a, **k: gate_calls.append(1))
     monkeypatch.setattr(runner, "_stage_mail", lambda *a, **k: mail_calls.append(1))
 
-    for stage_name in (STAGE_COLLECT, STAGE_CHECK, STAGE_SCREEN, STAGE_TRADERS, STAGE_GATES):
+    for stage_name in (
+        STAGE_COLLECT,
+        STAGE_CHECK,
+        STAGE_SCREEN,
+        STAGE_TRADERS,
+        STAGE_GATES,
+    ):
         monkeypatch.setattr(
             runner,
             _stage_function_name(stage_name),
@@ -1289,7 +1482,9 @@ def test_a24_report_legacy_in_run(
 
 
 def test_a25_run_program_all_stages(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-25：其余键全 program 时七阶段全部经桩调用、退 0、进度末态正常。"""
     _write_switches(sandbox)
@@ -1306,7 +1501,10 @@ def test_a25_run_program_all_stages(
         STAGE_MAIL,
     ):
         if stage_name == STAGE_COLLECT:
-            def _stub_collect(progress: RunProgress, outcome: runner._Outcome, *a: Any, **k: Any) -> bool:
+
+            def _stub_collect(
+                progress: RunProgress, outcome: runner._Outcome, *a: Any, **k: Any
+            ) -> bool:
                 calls.append("collect")
                 progress.end(STAGE_COLLECT, "OK", "桩：采集完成")
                 outcome.messages[STAGE_COLLECT] = "桩：采集完成"
@@ -1330,7 +1528,9 @@ def test_a25_run_program_all_stages(
                 ),
             )
 
-    def _stub_recheck(progress: RunProgress, outcome: runner._Outcome, *a: Any, **k: Any) -> bool:
+    def _stub_recheck(
+        progress: RunProgress, outcome: runner._Outcome, *a: Any, **k: Any
+    ) -> bool:
         calls.append("gates_recheck")
         progress.amend(STAGE_GATES, "OK", "桩：复核完成")
         outcome.messages[STAGE_GATES] = "桩：复核完成"
@@ -1368,7 +1568,9 @@ def test_a25_run_program_all_stages(
 
 
 def test_a26_run_legacy_rejected_before_lock(
-    sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    sandbox: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A-26：run=legacy 退 2、message 含 run=legacy、不取锁、进度/flag 零写入、阶段 0 次。"""
     _write_switches(sandbox, run="legacy")

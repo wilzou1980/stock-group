@@ -196,7 +196,9 @@ def count_user_tables(conn: sqlite3.Connection) -> int:
     return int(row["n"])
 
 
-def apply_migrations(conn: sqlite3.Connection, migrations_dir: str | Path = MIGRATIONS_DIR) -> list[str]:
+def apply_migrations(
+    conn: sqlite3.Connection, migrations_dir: str | Path = MIGRATIONS_DIR
+) -> list[str]:
     """按文件名顺序执行迁移脚本，跳过已登记的文件。
 
     功能：

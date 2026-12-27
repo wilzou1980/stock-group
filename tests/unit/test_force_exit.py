@@ -321,7 +321,9 @@ def test_delist_phase_one_triggers_force_exit() -> None:
     bars = [_bar(500, 520, 490, 510)]
     data = _PoolData([_pool_row(CODE_DELIST, st=1, delist="1")], {CODE_DELIST: bars})
     decisions = RightLongTrader().apply_stops([held], date(2026, 12, 2), data)
-    assert len(decisions) == 1, f"delist_phase='1' 应产出 1 条判定，实得 {len(decisions)} 条"
+    assert len(decisions) == 1, (
+        f"delist_phase='1' 应产出 1 条判定，实得 {len(decisions)} 条"
+    )
     decision = decisions[0]
     assert decision.source == forceexit.SOURCE_FORCE_DELIST, (
         f"退市整理的来源应为 {forceexit.SOURCE_FORCE_DELIST!r}，实得 {decision.source!r}"
@@ -502,9 +504,7 @@ def test_empty_holdings_returns_empty_without_calling_pool() -> None:
     副作用：无。
     """
     data = _PoolData([], {})
-    assert forceexit.force_exit_map([], AS_OF_TEXT, data) == {}, (
-        "空持仓必须返回空字典"
-    )
+    assert forceexit.force_exit_map([], AS_OF_TEXT, data) == {}, "空持仓必须返回空字典"
 
 
 def test_build_pool_index_skips_rows_without_code() -> None:
@@ -518,7 +518,11 @@ def test_build_pool_index_skips_rows_without_code() -> None:
     副作用：无。
     """
     index = forceexit.build_pool_index(
-        [{"code": "", "st": 1}, {"name": "无代码", "st": 1}, {"code": "600001", "st": 0}]
+        [
+            {"code": "", "st": 1},
+            {"name": "无代码", "st": 1},
+            {"code": "600001", "st": 0},
+        ]
     )
     assert "" not in index, "空 code 不许进索引"
     assert list(index) == ["600001"], f"索引应只含一个有效代码，实得 {list(index)}"

@@ -41,11 +41,11 @@ WRITE_METHOD_TOKENS: tuple[str, ...] = (
 # 注意 4,606 / 4,424 这类只数不在此列——它们本身就是真实值（meta.stocks=4606、
 # 可交易池 4424），页面从真实来源渲染它们是正确的，不算写死假数据。
 PROTOTYPE_FAKE_VALUES: tuple[str, ...] = (
-    "592,122.02",   # 原型虚构的团队总资产
-    "204,254.27",   # 原型虚构的右长总资产
-    "187,867.75",   # 原型虚构的左长总资产
-    "356,900.00",   # 原型虚构的持仓市值
-    "235,222.02",   # 原型虚构的现金
+    "592,122.02",  # 原型虚构的团队总资产
+    "204,254.27",  # 原型虚构的右长总资产
+    "187,867.75",  # 原型虚构的左长总资产
+    "356,900.00",  # 原型虚构的持仓市值
+    "235,222.02",  # 原型虚构的现金
 )
 
 
@@ -98,6 +98,7 @@ def _request(
 
 
 # ============ 零、真实产物目录守卫（任何用例都不许写进 data/outputs/） ============
+
 
 def _make_fake_db(path: Path) -> Path:
     """造一个几 KB 的假库，供 `POST /api/run` 的用例当 `config.DB_PATH`。
@@ -268,7 +269,9 @@ def test_api_rejects_cross_origin(running_server: tuple[str, int]) -> None:
     assert status == 403, f"非回环 Origin 必须 403，实际 {status}，响应 {payload!r}"
 
 
-def test_api_rejects_loopback_origin_on_other_port(running_server: tuple[str, int]) -> None:
+def test_api_rejects_loopback_origin_on_other_port(
+    running_server: tuple[str, int],
+) -> None:
     """回环主机但端口不符的 Origin 也要拒，防端口混淆。"""
     _host, port = running_server
     wrong = f"http://127.0.0.1:{port + 1}"
@@ -628,7 +631,9 @@ def test_post_run_reports_failure_when_lock_never_appears(
     calls: list[list[str]] = []
     # create_lock=False：替身永远不写出 .lock，模拟「起了但没在跑流水线」
     monkeypatch.setattr(
-        srv.subprocess, "Popen", _fake_popen_factory(lock_path, calls, create_lock=False)
+        srv.subprocess,
+        "Popen",
+        _fake_popen_factory(lock_path, calls, create_lock=False),
     )
     # 把等待窗口压到极短，避免用例拖时间
     monkeypatch.setattr(srv, "RUN_LOCK_CONFIRM_SECONDS", 0.2)
@@ -677,7 +682,9 @@ def test_post_run_ignores_business_params(
     assert data["date_source"] == "bar", f"日期必须取库中最新交易日，实际 {data}"
     assert data["date"] == LATEST_TRADE_DATE, f"日期必须是最新交易日，实际 {data}"
     assert "2020-01-01" not in payload.decode("utf-8"), "请求体日期不得被采纳"
-    assert calls and "2020-01-01" not in calls[0], f"请求体日期不得进命令行，实际 {calls}"
+    assert calls and "2020-01-01" not in calls[0], (
+        f"请求体日期不得进命令行，实际 {calls}"
+    )
     assert "send_mail" not in payload.decode("utf-8"), "请求体开关不得回显"
 
 
@@ -706,9 +713,14 @@ def test_post_run_uses_latest_trade_date_not_server_today(
     assert status == 202, f"实际 {status}，响应 {data}"
     assert len(calls) == 1, f"必须恰好起一次子进程，实际 {len(calls)} 次"
     argv = calls[0]
-    assert argv == [sys.executable, "-m", "stockgroup", "run", "2026-12-18", "--commit"], (
-        f"argv 必须用最新交易日 2026-12-18 而不是系统当天 2026-12-19：{argv}"
-    )
+    assert argv == [
+        sys.executable,
+        "-m",
+        "stockgroup",
+        "run",
+        "2026-12-18",
+        "--commit",
+    ], f"argv 必须用最新交易日 2026-12-18 而不是系统当天 2026-12-19：{argv}"
     assert "2026-12-19" not in argv, f"argv 里不得出现服务器当日：{argv}"
     assert data["date"] == "2026-12-18", f"回包 date 必须是最新交易日：{data}"
     assert data["command"] == "python -m stockgroup run 2026-12-18 --commit", (
@@ -735,7 +747,9 @@ def test_post_run_fails_honestly_when_latest_trade_date_unavailable(
     )
     calls: list[list[str]] = []
     monkeypatch.setattr(
-        srv.subprocess, "Popen", _fake_popen_factory(srv._run_lock_path("2026-12-20"), calls)
+        srv.subprocess,
+        "Popen",
+        _fake_popen_factory(srv._run_lock_path("2026-12-20"), calls),
     )
 
     _host, port = running_server
@@ -754,7 +768,14 @@ def test_run_argv_and_command_text_include_commit() -> None:
     from stockgroup.ui import server as srv
 
     as_of = "2026-12-18"
-    assert srv._run_argv(as_of) == [sys.executable, "-m", "stockgroup", "run", as_of, "--commit"]
+    assert srv._run_argv(as_of) == [
+        sys.executable,
+        "-m",
+        "stockgroup",
+        "run",
+        as_of,
+        "--commit",
+    ]
     assert srv._run_argv(as_of)[-1] == "--commit"
     assert srv._run_command_text(as_of) == f"python -m stockgroup run {as_of} --commit"
 
@@ -810,7 +831,12 @@ def test_post_run_already_completed_is_200_not_error(
     assert len(calls) == 1, f"应恰好起过一次，实际 {len(calls)} 次"
     argv = calls[0]
     assert argv == [
-        sys.executable, "-m", "stockgroup", "run", LATEST_TRADE_DATE, "--commit"
+        sys.executable,
+        "-m",
+        "stockgroup",
+        "run",
+        LATEST_TRADE_DATE,
+        "--commit",
     ], f"argv 不得被自动加上 --force：{argv}"
     assert "--force" not in argv, f"不得自动 --force：{argv}"
 
@@ -895,16 +921,18 @@ def test_run_status_reads_launched_as_of_directory(
 
     with _fresh_server() as (_host, port):
         started_status, _headers, started_payload = _request(port, "POST", "/api/run")
-        assert started_status == 202, f"先确认启动受理，实际 {started_status}：{started_payload!r}"
+        assert started_status == 202, (
+            f"先确认启动受理，实际 {started_status}：{started_payload!r}"
+        )
         status, _headers, payload = _request(port, "GET", "/api/run-status")
     data = json.loads(payload.decode("utf-8"))
     text = payload.decode("utf-8")
 
     assert status == 200, f"实际 {status}，响应 {data}"
     assert data["overall_status"] == "SUCCESS", f"必须读 20261218 的进度：{data}"
-    assert (data["progress"] or {}).get("stages", [{}])[0].get("name") == "标记应来自20261218", (
-        f"进度内容必须来自 20261218：{data}"
-    )
+    assert (data["progress"] or {}).get("stages", [{}])[0].get(
+        "name"
+    ) == "标记应来自20261218", f"进度内容必须来自 20261218：{data}"
     assert "标记不应出现" not in text, "不得串到服务器当日 20261219 的进度文件"
     assert data["run_date"] == LATEST_TRADE_DATE, f"run_date 必须用启动的 as_of：{data}"
     assert data["run_date_compact"] == "20261218", f"run_date_compact 必须一致：{data}"
@@ -1013,7 +1041,9 @@ def test_redirect_outputs_isolates_db_tmp_and_collect(
 
     _redirect_outputs(monkeypatch, out_root)
 
-    assert Path(_config.OUTPUTS_DIR) == out_root, f"产物目录须指向临时根：{_config.OUTPUTS_DIR}"
+    assert Path(_config.OUTPUTS_DIR) == out_root, (
+        f"产物目录须指向临时根：{_config.OUTPUTS_DIR}"
+    )
     assert Path(_config.DB_PATH) == out_root / "db" / "stockgroup.db", (
         f"库须指向临时目录里的假库，实际 {_config.DB_PATH}"
     )
@@ -1040,12 +1070,16 @@ def test_redirect_outputs_isolates_db_tmp_and_collect(
         ("/issues", "异常与待办"),
     ],
 )
-def test_pages_render(running_server: tuple[str, int], path: str, title_fragment: str) -> None:
+def test_pages_render(
+    running_server: tuple[str, int], path: str, title_fragment: str
+) -> None:
     """三页都能以 text/html 渲染，且页面标题含各自页名。"""
     _host, port = running_server
     status, headers, payload = _request(port, "GET", path)
     assert status == 200, f"{path} 必须 200，实际 {status}"
-    assert headers.get("content-type", "").startswith("text/html"), headers.get("content-type")
+    assert headers.get("content-type", "").startswith("text/html"), headers.get(
+        "content-type"
+    )
     text = payload.decode("utf-8")
     assert title_fragment in text, f"{path} 页面应出现「{title_fragment}」"
     assert '<a class="skip-link" href="#main">' in text, f"{path} 缺跳转链接"
@@ -1104,7 +1138,9 @@ def test_static_serves_tokens_css(running_server: tuple[str, int]) -> None:
     _host, port = running_server
     status, headers, payload = _request(port, "GET", "/static/tokens.css")
     assert status == 200, f"/static/tokens.css 必须 200，实际 {status}"
-    assert headers.get("content-type", "").startswith("text/css"), headers.get("content-type")
+    assert headers.get("content-type", "").startswith("text/css"), headers.get(
+        "content-type"
+    )
     assert b"--primary-600" in payload, "取到的不是 tokens.css"
 
 
@@ -1121,12 +1157,16 @@ def test_static_serves_page_fixes_css(running_server: tuple[str, int]) -> None:
     _host, port = running_server
     status, headers, payload = _request(port, "GET", "/static/page-fixes.css")
     assert status == 200, f"/static/page-fixes.css 必须 200，实际 {status}"
-    assert headers.get("content-type", "").startswith("text/css"), headers.get("content-type")
+    assert headers.get("content-type", "").startswith("text/css"), headers.get(
+        "content-type"
+    )
     text = payload.decode("utf-8")
     assert ".statusrow--triple" in text, "缺三列修饰类，三列真数据表会被四列栅格错排"
     # 用户 2026-12-11 拍板只做电脑桌面，补丁里不得再出现窄屏媒体查询
     # （注释里提到该词是说明，判据只认真正的规则写法 max-width: 与 @media）
-    assert "max-width:" not in text, "page-fixes.css 不得含 max-width 窄屏规则（违背桌面-only 拍板）"
+    assert "max-width:" not in text, (
+        "page-fixes.css 不得含 max-width 窄屏规则（违背桌面-only 拍板）"
+    )
     assert "@media" not in text, "page-fixes.css 不得含 @media，补丁只做桌面基础样式"
 
 
@@ -1143,13 +1183,17 @@ def test_page_fixes_defines_badge_idle(running_server: tuple[str, int]) -> None:
     assert ".badge--idle {" in text, "补丁里必须有 .badge--idle 规则"
     # 取该规则块做局部断言，避免整文件里有别的颜色蒙混过关
     block = text.split(".badge--idle {", 1)[1].split("}", 1)[0]
-    assert "var(--neutral-700)" in block, "前景必须是 neutral-700（contrast_check.py:113 口径）"
+    assert "var(--neutral-700)" in block, (
+        "前景必须是 neutral-700（contrast_check.py:113 口径）"
+    )
     assert "var(--neutral-100)" in block, "背景必须是 neutral-100（同上）"
     assert "var(--neutral-300)" in block, "边框必须是 neutral-300"
     # 不允许在补丁里出现十六进制硬编码，颜色只能来自 tokens.css
     lowered = block.lower()
     for bad in ("#", "rgb(", "hsl("):
-        assert bad not in lowered, f"badge--idle 块内出现硬编码色值 {bad!r}，应只用 tokens 变量"
+        assert bad not in lowered, (
+            f"badge--idle 块内出现硬编码色值 {bad!r}，应只用 tokens 变量"
+        )
 
 
 def test_badges_used_by_pages_are_all_defined(running_server: tuple[str, int]) -> None:
@@ -1230,7 +1274,9 @@ def test_as_of_comes_from_bar_not_clock() -> None:
     assert latest["source"] == "bar", (
         f"数据日来源应为 bar，实际 {latest['source']}（error={latest['error']}）"
     )
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", latest["date"]), f"日期格式不对：{latest['date']}"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", latest["date"]), (
+        f"日期格式不对：{latest['date']}"
+    )
 
 
 def test_as_of_and_run_date_are_separate_fields() -> None:
@@ -1294,7 +1340,7 @@ def test_page_marks_data_date_and_run_date(running_server: tuple[str, int]) -> N
         f"首页数据日短标签 #dataChip 应有且仅有 1 个，实际 {chip_count} 个"
     )
     assert 'class="modal__dateline"' not in home, (
-        "首页弹窗已删除数据日行，不应再出现 class=\"modal__dateline\""
+        '首页弹窗已删除数据日行，不应再出现 class="modal__dateline"'
     )
     main = re.search(r'<main class="page" id="main">(.*?)</main>', home, re.DOTALL)
     assert main is not None, "首页缺少正文容器"
@@ -1314,7 +1360,13 @@ def test_run_status_exposes_both_dates(running_server: tuple[str, int]) -> None:
     status, _headers, payload = _request(port, "GET", "/api/run-status")
     assert status == 200
     data = json.loads(payload.decode("utf-8"))
-    for key in ("as_of", "as_of_compact", "as_of_source", "run_date", "run_date_compact"):
+    for key in (
+        "as_of",
+        "as_of_compact",
+        "as_of_source",
+        "run_date",
+        "run_date_compact",
+    ):
         assert key in data, f"/api/run-status 缺字段 {key}"
     assert data["as_of_compact"] == data["as_of"].replace("-", "")
     assert data["run_date_compact"] == data["run_date"].replace("-", "")

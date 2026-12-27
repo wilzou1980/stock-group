@@ -41,7 +41,9 @@ from stockgroup.cli import main as cli_main
 from stockgroup.data import ingest_hub
 
 # 临时用例根目录：放仓库 data/tmp 下（已 gitignore），避开系统临时区的 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_ingest_hub_db_target"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_ingest_hub_db_target"
+)
 
 # 写入标记：每一次假灌库都往 `ingest_gap` 塞这一行，事后按它认库
 PROBE_DETAIL: str = "w188_target_probe"
@@ -378,7 +380,7 @@ def test_resolve_prefers_hub_db_over_db(
     )
     assert only_db == Path("/tmp/db.db"), "只给 --db 时应取 --db（向后兼容）"
 
-    neither = commands._resolve_ingest_hub_db(
-        argparse.Namespace(hub_db=None, db=None)
+    neither = commands._resolve_ingest_hub_db(argparse.Namespace(hub_db=None, db=None))
+    assert neither == CASE_ROOT / "should_not_be_used.db", (
+        "两者都没给时应取缺省派生层库"
     )
-    assert neither == CASE_ROOT / "should_not_be_used.db", "两者都没给时应取缺省派生层库"

@@ -21,7 +21,11 @@ from stockgroup.traders.right import RightTrader
 from stockgroup.traders.rightlong import RightLongTrader
 
 # 三个插件的账户标识（契约 :163 的 account_id 取值）
-PLUGIN_CLASSES: tuple[type[TraderBase], ...] = (RightLongTrader, LeftLongTrader, RightTrader)
+PLUGIN_CLASSES: tuple[type[TraderBase], ...] = (
+    RightLongTrader,
+    LeftLongTrader,
+    RightTrader,
+)
 
 # 禁买期用例统一用 2026-12 真实交易日历（12-05/06 周末休市）
 TRADING_DAYS_2026_12: tuple[str, ...] = (
@@ -239,7 +243,9 @@ class FakeData:
         return None
 
 
-def build_ban_db(op_type: str = "止损", account_id: str = "rightlong") -> sqlite3.Connection:
+def build_ban_db(
+    op_type: str = "止损", account_id: str = "rightlong"
+) -> sqlite3.Connection:
     """建一个只含 trade 与 bar 的内存库，写入一笔离场记录。
 
     功能：禁买期用例的数据前置；bar 表充当唯一交易日历。
@@ -299,7 +305,9 @@ def holding(
     )
 
 
-def bar(open_cents: int, high_cents: int, low_cents: int, close_cents: int) -> dict[str, int]:
+def bar(
+    open_cents: int, high_cents: int, low_cents: int, close_cents: int
+) -> dict[str, int]:
     """构造一根日 K 的四个价格字段。
 
     功能：统一字段名，与 DataPort.bars 返回的字典键一致。

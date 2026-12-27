@@ -112,8 +112,12 @@ def _add_common_options(parser: argparse.ArgumentParser) -> None:
     异常：无。
     副作用：向解析器注册两个选项。
     """
-    parser.add_argument("--db", metavar="PATH", default=None, help="库文件路径，缺省 data/stockgroup.db")
-    parser.add_argument("--json", dest="json_output", action="store_true", help="输出机器可读 JSON")
+    parser.add_argument(
+        "--db", metavar="PATH", default=None, help="库文件路径，缺省 data/stockgroup.db"
+    )
+    parser.add_argument(
+        "--json", dest="json_output", action="store_true", help="输出机器可读 JSON"
+    )
 
 
 def _parse_compact_date(text: str) -> date:
@@ -171,26 +175,41 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_options(init_parser)
     init_parser.set_defaults(handler=commands.cmd_init)
 
-    account_parser = subparsers.add_parser("account", help=SUBCOMMAND_PURPOSE["account"])
-    account_sub = account_parser.add_subparsers(dest="account_command", metavar="<子命令>")
+    account_parser = subparsers.add_parser(
+        "account", help=SUBCOMMAND_PURPOSE["account"]
+    )
+    account_sub = account_parser.add_subparsers(
+        dest="account_command", metavar="<子命令>"
+    )
     account_init = account_sub.add_parser("init", help="建三个账户，本金各 20 万")
     # 日期用 type=parse_date：非法日期在解析阶段就以退出码 1 结束
-    account_init.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date, help="建账日期")
+    account_init.add_argument(
+        "as_of", metavar="<YYYY-MM-DD>", type=parse_date, help="建账日期"
+    )
     _add_common_options(account_init)
     account_init.set_defaults(handler=commands.cmd_account_init)
 
     ingest_parser = subparsers.add_parser("ingest", help=SUBCOMMAND_PURPOSE["ingest"])
-    ingest_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", nargs="?", type=parse_date, default=None)
+    ingest_parser.add_argument(
+        "as_of", metavar="<YYYY-MM-DD>", nargs="?", type=parse_date, default=None
+    )
     ingest_parser.add_argument("--full", action="store_true", help="只灌当日全量")
     ingest_parser.add_argument(
-        "--all", dest="all_dates", action="store_true", help="历史全量迁移（与日期互斥）"
+        "--all",
+        dest="all_dates",
+        action="store_true",
+        help="历史全量迁移（与日期互斥）",
     )
     _add_common_options(ingest_parser)
     ingest_parser.set_defaults(handler=commands.cmd_ingest)
 
-    collect_parser = subparsers.add_parser("collect", help=SUBCOMMAND_PURPOSE["collect"])
+    collect_parser = subparsers.add_parser(
+        "collect", help=SUBCOMMAND_PURPOSE["collect"]
+    )
     # 日期用 type=parse_date：非法日期在解析阶段就以退出码 1 结束
-    collect_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date, help="采集到哪一天")
+    collect_parser.add_argument(
+        "as_of", metavar="<YYYY-MM-DD>", type=parse_date, help="采集到哪一天"
+    )
     collect_parser.add_argument(
         "--workers",
         type=int,
@@ -207,9 +226,15 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_options(collect_parser)
     collect_parser.set_defaults(handler=commands.cmd_collect)
 
-    hub_parser = subparsers.add_parser("ingest-hub", help=SUBCOMMAND_PURPOSE["ingest-hub"])
-    hub_parser.add_argument("--from", dest="date_from", type=parse_date, required=True, metavar="<YYYYMMDD>")
-    hub_parser.add_argument("--to", dest="date_to", type=parse_date, required=True, metavar="<YYYYMMDD>")
+    hub_parser = subparsers.add_parser(
+        "ingest-hub", help=SUBCOMMAND_PURPOSE["ingest-hub"]
+    )
+    hub_parser.add_argument(
+        "--from", dest="date_from", type=parse_date, required=True, metavar="<YYYYMMDD>"
+    )
+    hub_parser.add_argument(
+        "--to", dest="date_to", type=parse_date, required=True, metavar="<YYYYMMDD>"
+    )
     # 契约 §命令 11「双库前提」：派生层数据落 data/stockgroup_hub.db（config.HUB_DB_PATH），
     # 与行情层库分开存。单独挂而不并进 _add_common_options：其余命令的 --db 一律指行情层库，
     # 只有本命令历史上拿 --db 当灌库目标，故那条兼容语义只留在本命令（见 cmd_ingest_hub）
@@ -229,7 +254,9 @@ def build_parser() -> argparse.ArgumentParser:
     check_parser.set_defaults(handler=commands.cmd_check)
 
     trader_parser = subparsers.add_parser("trader", help=SUBCOMMAND_PURPOSE["trader"])
-    trader_parser.add_argument("trader_id", metavar="<trader_id>", choices=list(config.ACCOUNT_IDS))
+    trader_parser.add_argument(
+        "trader_id", metavar="<trader_id>", choices=list(config.ACCOUNT_IDS)
+    )
     trader_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
     # 契约 `ledger-write-contracts.md` §八：缺省 false，不加时行为与只读复盘完全一致，
     # 一行都不写；防误靠「缺省 false」+「只落已定价卖出决策」两条，不做交互二次确认
@@ -287,14 +314,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     report_parser = subparsers.add_parser("report", help=SUBCOMMAND_PURPOSE["report"])
     report_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
-    report_parser.add_argument("--send-mail", dest="send_mail", action="store_true", help="实发邮件")
+    report_parser.add_argument(
+        "--send-mail", dest="send_mail", action="store_true", help="实发邮件"
+    )
     _add_common_options(report_parser)
     report_parser.set_defaults(handler=commands.cmd_report)
 
     run_parser = subparsers.add_parser("run", help=SUBCOMMAND_PURPOSE["run"])
     run_parser.add_argument("as_of", metavar="<YYYY-MM-DD>", type=parse_date)
-    run_parser.add_argument("--send-mail", dest="send_mail", action="store_true", help="实发邮件")
-    run_parser.add_argument("--force", action="store_true", help="跳过当日已完成标记，不跳门禁")
+    run_parser.add_argument(
+        "--send-mail", dest="send_mail", action="store_true", help="实发邮件"
+    )
+    run_parser.add_argument(
+        "--force", action="store_true", help="跳过当日已完成标记，不跳门禁"
+    )
     # 契约 `cli-contracts.md` §9.0.2：缺省 false，不加时整轮行为与只读复盘逐字节一致，
     # 一行都不写；加时才把交易员阶段产出的已定价卖出决策落库（转调 `trader_run._commit_sells`）
     run_parser.add_argument(
@@ -307,7 +340,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_options(run_parser)
     run_parser.set_defaults(handler=commands.cmd_run)
 
-    diff_parser = subparsers.add_parser("caliber-diff", help=SUBCOMMAND_PURPOSE["caliber-diff"])
+    diff_parser = subparsers.add_parser(
+        "caliber-diff", help=SUBCOMMAND_PURPOSE["caliber-diff"]
+    )
     diff_parser.add_argument("date_left", metavar="<YYYY-MM-DD>", type=parse_date)
     diff_parser.add_argument("date_right", metavar="<YYYY-MM-DD>", type=parse_date)
     _add_common_options(diff_parser)
@@ -380,7 +415,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 契约命令 14（§14.1）：只接受 --json 一个参数，不挂 --db，
     # 也不接受 --set/--write/--module/--force 等写开关参数
-    switches_parser = subparsers.add_parser("switches", help=SUBCOMMAND_PURPOSE["switches"])
+    switches_parser = subparsers.add_parser(
+        "switches", help=SUBCOMMAND_PURPOSE["switches"]
+    )
     switches_parser.add_argument(
         "--json",
         dest="json_output",
@@ -410,9 +447,14 @@ def build_parser() -> argparse.ArgumentParser:
     settle_orders_parser.set_defaults(handler=commands.cmd_settle_orders)
 
     # 派生层自产（设计 §1.2）：日期只收 8 位紧凑写法；其余选项按契约逐项注册
-    build_hub_parser = subparsers.add_parser("build-hub", help=SUBCOMMAND_PURPOSE["build-hub"])
+    build_hub_parser = subparsers.add_parser(
+        "build-hub", help=SUBCOMMAND_PURPOSE["build-hub"]
+    )
     build_hub_parser.add_argument(
-        "as_of", metavar="<YYYYMMDD>", type=_parse_compact_date, help="目标交易日（8 位数字）"
+        "as_of",
+        metavar="<YYYYMMDD>",
+        type=_parse_compact_date,
+        help="目标交易日（8 位数字）",
     )
     build_hub_parser.add_argument(
         "--out",
@@ -454,7 +496,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--hub-src", metavar="DIR", required=True, help="派生层源根（data_hub）"
     )
     migrate_parser.add_argument(
-        "--group-src", metavar="DIR", required=True, help="股票投资组根目录（复盘/简报/筛选产物）"
+        "--group-src",
+        metavar="DIR",
+        required=True,
+        help="股票投资组根目录（复盘/简报/筛选产物）",
     )
     migrate_parser.add_argument(
         "--from",
@@ -484,7 +529,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", dest="dry_run", action="store_true", help="只统计不写库不落盘"
     )
     migrate_parser.add_argument(
-        "--hub-db", metavar="PATH", default=None, help="派生层库路径，缺省 data/stockgroup_hub.db"
+        "--hub-db",
+        metavar="PATH",
+        default=None,
+        help="派生层库路径，缺省 data/stockgroup_hub.db",
     )
     _add_common_options(migrate_parser)
     migrate_parser.set_defaults(handler=commands.cmd_migrate_history)

@@ -45,9 +45,7 @@ F10_URL: str = (
 )
 
 # datacenter 接口必须带 Referer（与 BOT build_financial_1204.py 一致）
-F10_HEADERS: dict[str, str] = {
-    "Referer": "https://emweb.securities.eastmoney.com/"
-}
+F10_HEADERS: dict[str, str] = {"Referer": "https://emweb.securities.eastmoney.com/"}
 
 # 取数字段（与 BOT COLS 完全相同；EPS/BPS/营收/净利/同比/ROE/毛利率/负债率等）
 F10_COLUMNS: str = (
@@ -146,7 +144,9 @@ def _normalise_row(raw: dict[str, object]) -> dict[str, str]:
 
     副作用：无。
     """
-    return {str(key): ("" if value is None else str(value)) for key, value in raw.items()}
+    return {
+        str(key): ("" if value is None else str(value)) for key, value in raw.items()
+    }
 
 
 def _fetch_batch(codes: list[str], day: date) -> list[dict[str, str]]:

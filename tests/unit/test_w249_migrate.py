@@ -103,7 +103,9 @@ def test_archive_outputs_keeps_conflicting_target(tmp_path: Path) -> None:
     assert result["conflicts"] == 1
     assert result["conflict_files"]
     # 既有文件不被覆盖
-    assert (outputs / "20261225" / name).read_text(encoding="utf-8") == "本仓已交付版本\n"
+    assert (outputs / "20261225" / name).read_text(
+        encoding="utf-8"
+    ) == "本仓已交付版本\n"
     assert (outputs / "20261224" / "右侧长期持有_复盘与挂单_20261224.md").is_file()
 
     again = migrate_history.archive_outputs(group, outputs)
@@ -171,7 +173,11 @@ def test_parse_review_file_reads_detail_line(tmp_path: Path) -> None:
         plans = migrate_ledger._parse_review_file(path, conn, "2026-12-22")
         assert len(plans) == 1
         plan = plans[0]
-        assert (plan.account_id, plan.code, plan.side) == ("rightlong", "601398", "卖出")
+        assert (plan.account_id, plan.code, plan.side) == (
+            "rightlong",
+            "601398",
+            "卖出",
+        )
         assert (plan.qty, plan.price_raw_cents) == (7_700, 863)
         assert plan.net_proceeds_cents == 6_639_783
         assert (plan.fee_cents, plan.tax_cents) == (1_994, 3_323)

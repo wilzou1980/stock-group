@@ -476,7 +476,9 @@ def _trading_days() -> list[str]:
     return days
 
 
-def _write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]) -> None:
+def _write_csv(
+    path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]
+) -> None:
     """按契约列序写一份 UTF-8/LF CSV，缺列补空串。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [",".join(columns)]
@@ -539,6 +541,7 @@ def _derived_row(stock: Stock) -> dict[str, str]:
     )
     return row
 
+
 def _write_bars(root: Path) -> Path:
     """建最小行情库并灌 10 只可交易票的日 K，返回库路径。"""
     db_path = root / "bars.db"
@@ -599,7 +602,9 @@ def _write_hub(hub: Path) -> None:
             pool_rows,
         )
         _write_csv(
-            hub / port_impl.SNAPSHOT_SUBDIR / f"{port_impl.SNAPSHOT_PREFIX}{compact}.csv",
+            hub
+            / port_impl.SNAPSHOT_SUBDIR
+            / f"{port_impl.SNAPSHOT_PREFIX}{compact}.csv",
             contracts.SNAPSHOT_COLUMNS,
             [_snapshot_row(stock) for stock in STOCKS],
         )
@@ -610,7 +615,9 @@ def _write_hub(hub: Path) -> None:
                 continue
             flow_rows.append(_flow_row(stock.code, day, values))
         _write_csv(
-            hub / port_impl.MONEYFLOW_SUBDIR / f"{port_impl.MONEYFLOW_PREFIX}{compact}.csv",
+            hub
+            / port_impl.MONEYFLOW_SUBDIR
+            / f"{port_impl.MONEYFLOW_PREFIX}{compact}.csv",
             contracts.MONEYFLOW_COLUMNS,
             flow_rows,
         )

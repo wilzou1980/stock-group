@@ -300,7 +300,11 @@ def _holdings_table(account: AccountSummary) -> str:
             f"{yuan_text(item.market_value_cents) if item.market_value_cents is not None else DASH} | "
             f"{close_price_text(item.last_cents)} | {price_text(item.stop_price_cents)} |"
         )
-    total_value = sum(item.market_value_cents for item in account.holdings if item.market_value_cents is not None)
+    total_value = sum(
+        item.market_value_cents
+        for item in account.holdings
+        if item.market_value_cents is not None
+    )
     total_qty = sum(item.qty for item in account.holdings)
     rows.append(
         f"| **合计** | **{len(account.holdings)} 只** | {DASH} | **{total_qty:,}** | "
@@ -388,7 +392,9 @@ def _section_team(model: ReportModel) -> str:
     """
     team = model.team
     head = (
-        "| 项目 | " + " | ".join(item.trader_name for item in model.accounts) + " | **团队合计** |\n"
+        "| 项目 | "
+        + " | ".join(item.trader_name for item in model.accounts)
+        + " | **团队合计** |\n"
         "|---|" + "---:|" * len(model.accounts) + "---:|"
     )
 
@@ -410,7 +416,11 @@ def _section_team(model: ReportModel) -> str:
         return f"| {label} | " + " | ".join(values) + f" | **{total}** |"
 
     rows = [
-        row("可用资金", [yuan_text(a.cash_cents) for a in model.accounts], yuan_text(team.cash_cents)),
+        row(
+            "可用资金",
+            [yuan_text(a.cash_cents) for a in model.accounts],
+            yuan_text(team.cash_cents),
+        ),
         row(
             "持仓市值",
             [yuan_text(a.market_value_cents) for a in model.accounts],
@@ -441,10 +451,17 @@ def _section_team(model: ReportModel) -> str:
         ),
         row(
             "仓位",
-            [f"{ratio_text(a.position_ratio, with_sign_digit=False)}%" for a in model.accounts],
+            [
+                f"{ratio_text(a.position_ratio, with_sign_digit=False)}%"
+                for a in model.accounts
+            ],
             f"{ratio_text(team.position_ratio, with_sign_digit=False)}%",
         ),
-        row("持仓只数", [f"{len(a.holdings)}/3" for a in model.accounts], f"{team.holding_count} 只"),
+        row(
+            "持仓只数",
+            [f"{len(a.holdings)}/3" for a in model.accounts],
+            f"{team.holding_count} 只",
+        ),
     ]
     prev_note = (
         f"团队当日收益率分母为前一交易日团队总资产 **{yuan_text(team.prev_total_cents)} 元**，"
@@ -493,7 +510,9 @@ def _section_orders(model: ReportModel) -> str:
             lines.append(f"| {account.trader_name} | {DASH} | {DASH} | 0 笔 | 无挂单 |")
             continue
         for item in account.orders:
-            price = "开盘市价" if item.price_cents is None else price_text(item.price_cents)
+            price = (
+                "开盘市价" if item.price_cents is None else price_text(item.price_cents)
+            )
             lines.append(
                 f"| {account.trader_name} | {item.side}（{item.op_type}） | {item.code} | {price} | "
                 f"{item.reason or item.source} |"
@@ -557,4 +576,3 @@ __all__ = [
     "ReportModel",
     "render_brief",
 ]
-

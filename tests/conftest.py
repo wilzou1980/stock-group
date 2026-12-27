@@ -40,7 +40,9 @@ def load_golden(as_of: str) -> dict[str, Any]:
     data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     recorded = str(data.get("as_of", "")).replace("-", "")
     if recorded != compact:
-        raise ValueError(f"黄金值文件日期不符：{path} 记录 as_of={data.get('as_of')!r}，请求 {as_of!r}")
+        raise ValueError(
+            f"黄金值文件日期不符：{path} 记录 as_of={data.get('as_of')!r}，请求 {as_of!r}"
+        )
     return data
 
 

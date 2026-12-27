@@ -52,7 +52,6 @@ def _resolve_limit_func():
     return func
 
 
-
 def _limits(prev_close: str, pct: str) -> tuple[Decimal, Decimal]:
     """调用契约实现计算涨跌停价。
 
@@ -84,13 +83,20 @@ def _reference_limit(prev_close: str, pct: str) -> tuple[Decimal, Decimal]:
     prev = Decimal(prev_close)
     ratio = Decimal(pct)
     up = (prev * (Decimal(1) + ratio)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    down = (prev * (Decimal(1) - ratio)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    down = (prev * (Decimal(1) - ratio)).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
     return up, down
 
 
 # (前收盘, 幅度, 期望涨停, 期望跌停)：全部是内置 round 会算错的分歧样本
 LIMIT_CASES: tuple[tuple[str, str, str, str], ...] = (
-    ("10.05", "0.10", "11.06", "9.05"),  # 10.05*1.1=11.055 → HALF_UP 11.06（内置 round 11.05）
+    (
+        "10.05",
+        "0.10",
+        "11.06",
+        "9.05",
+    ),  # 10.05*1.1=11.055 → HALF_UP 11.06（内置 round 11.05）
     ("10.25", "0.10", "11.28", "9.23"),  # 10.25*0.9=9.225 → 9.23（内置 round 9.22）
     ("10.30", "0.05", "10.82", "9.79"),  # 10.30*1.05=10.815 → 10.82（内置 round 10.81）
     ("10.50", "0.05", "11.03", "9.98"),  # 10.50*0.95=9.975 → 9.98（内置 round 9.97）
@@ -102,7 +108,9 @@ LIMIT_CASES: tuple[tuple[str, str, str, str], ...] = (
 
 
 @pytest.mark.parametrize(("prev_close", "pct", "up", "down"), LIMIT_CASES)
-def test_limit_prices_match_half_up_reference(prev_close: str, pct: str, up: str, down: str) -> None:
+def test_limit_prices_match_half_up_reference(
+    prev_close: str, pct: str, up: str, down: str
+) -> None:
     """涨跌停价必须与 ROUND_HALF_UP 手算值逐分相等。
 
     功能：契约公式的可执行版本，逐样本比对。
@@ -116,12 +124,18 @@ def test_limit_prices_match_half_up_reference(prev_close: str, pct: str, up: str
     副作用：无。
     """
     actual_up, actual_down = _limits(prev_close, pct)
-    assert actual_up == Decimal(up), f"prev={prev_close} pct={pct} 涨停 {actual_up}，期望 {up}"
-    assert actual_down == Decimal(down), f"prev={prev_close} pct={pct} 跌停 {actual_down}，期望 {down}"
+    assert actual_up == Decimal(up), (
+        f"prev={prev_close} pct={pct} 涨停 {actual_up}，期望 {up}"
+    )
+    assert actual_down == Decimal(down), (
+        f"prev={prev_close} pct={pct} 跌停 {actual_down}，期望 {down}"
+    )
 
 
 @pytest.mark.parametrize(("prev_close", "pct", "up", "down"), LIMIT_CASES)
-def test_limit_prices_equal_independent_recomputation(prev_close: str, pct: str, up: str, down: str) -> None:
+def test_limit_prices_equal_independent_recomputation(
+    prev_close: str, pct: str, up: str, down: str
+) -> None:
     """被测实现必须等于测试侧独立复算的结果。
 
     功能：双向锁定，防止实现与期望值同步写错。
@@ -159,7 +173,9 @@ def test_limit_prices_differs_from_builtin_round() -> None:
     pct = "0.05"
 
     _, actual_down = _limits(prev_close, pct)
-    naive_down = round(float(prev_close) * (1 - float(pct)), 2)  # 仅为取证对照，不是实现
+    naive_down = round(
+        float(prev_close) * (1 - float(pct)), 2
+    )  # 仅为取证对照，不是实现
 
     assert Decimal(str(naive_down)) != Decimal("9.60"), (
         "对照样本失效：float+round 这次也算出了 9.60，"
@@ -169,9 +185,7 @@ def test_limit_prices_differs_from_builtin_round() -> None:
         f"prev=10.10 −5% 时 float+round 得 {naive_down}、ROUND_HALF_UP 得 9.60；"
         f"实现得 {actual_down}，与内置 round 相同说明用了 round()"
     )
-    assert actual_down == Decimal("9.60"), (
-        f"跌停价应为 9.60，实现返回 {actual_down}"
-    )
+    assert actual_down == Decimal("9.60"), f"跌停价应为 9.60，实现返回 {actual_down}"
 
 
 def test_limit_prices_returns_decimal_not_float() -> None:
@@ -185,11 +199,15 @@ def test_limit_prices_returns_decimal_not_float() -> None:
     """
     up, down = _limits("10.05", "0.10")
     assert isinstance(up, Decimal), f"涨停价必须是 Decimal，收到 {type(up).__name__}"
-    assert isinstance(down, Decimal), f"跌停价必须是 Decimal，收到 {type(down).__name__}"
+    assert isinstance(down, Decimal), (
+        f"跌停价必须是 Decimal，收到 {type(down).__name__}"
+    )
 
 
 @pytest.mark.parametrize(("prev_close", "pct", "up", "down"), LIMIT_CASES)
-def test_limit_prices_are_exact_cent_multiples(prev_close: str, pct: str, up: str, down: str) -> None:
+def test_limit_prices_are_exact_cent_multiples(
+    prev_close: str, pct: str, up: str, down: str
+) -> None:
     """涨跌停价必须是精确到分的数值（0.01 的整数倍）。
 
     功能：NFR-005 要求涨跌停价为 0.01 整数倍，不能带三位以上小数。
@@ -201,7 +219,9 @@ def test_limit_prices_are_exact_cent_multiples(prev_close: str, pct: str, up: st
     actual_up, actual_down = _limits(prev_close, pct)
     for label, value in (("涨停", actual_up), ("跌停", actual_down)):
         cents = value * 100
-        assert cents == cents.to_integral_value(), f"{label}价 {value} 不是 0.01 的整数倍"
+        assert cents == cents.to_integral_value(), (
+            f"{label}价 {value} 不是 0.01 的整数倍"
+        )
 
 
 def test_limit_prices_handles_board_ratio_difference() -> None:

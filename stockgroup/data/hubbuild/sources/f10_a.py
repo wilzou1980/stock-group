@@ -49,7 +49,9 @@ if TYPE_CHECKING:
 F10_OUT_COLUMNS: tuple[str, ...] = contracts.F10_COLUMNS
 
 # 本数据集来源说明（写进 meta.source）
-F10_SOURCE: str = "东财 datacenter-web: RPT_F10_BASIC_ORGINFO + RPT_F10_CORETHEME_BOARDTYPE"
+F10_SOURCE: str = (
+    "东财 datacenter-web: RPT_F10_BASIC_ORGINFO + RPT_F10_CORETHEME_BOARDTYPE"
+)
 
 # 本数据集口径注记（写进 meta.note）
 F10_NOTE: str = (
@@ -65,9 +67,7 @@ _API_URL: str = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 _HEADERS: dict[str, str] = {"Referer": "https://data.eastmoney.com/"}
 
 # 组织机构报表字段（行业/省份/上市日）
-_ORG_FIELDS: str = (
-    "SECURITY_CODE,SECURITY_NAME_ABBR,BOARD_NAME_LEVEL,PROVINCE,LISTING_DATE,SECURITY_TYPE"
-)
+_ORG_FIELDS: str = "SECURITY_CODE,SECURITY_NAME_ABBR,BOARD_NAME_LEVEL,PROVINCE,LISTING_DATE,SECURITY_TYPE"
 
 # 概念标签报表字段
 _THEME_FIELDS: str = "SECURITY_CODE,BOARD_NAME,BOARD_TYPE,BOARD_RANK,IS_PRECISE"
@@ -126,7 +126,9 @@ def _report_url(report: str, fields: str, page: int, sort: tuple[str, str]) -> s
     return _API_URL + "?" + urllib.parse.urlencode(params, safe="(),'=")
 
 
-def _fetch_report(report: str, fields: str, sort: tuple[str, str]) -> list[dict[str, str]]:
+def _fetch_report(
+    report: str, fields: str, sort: tuple[str, str]
+) -> list[dict[str, str]]:
     """取一张 F10 报表的全量行（按 `len(结果) >= count` 判末页）。
 
     功能：逐页累加 `result.data`，把值统一成文本（None 写空串）；每页取回后
@@ -155,7 +157,9 @@ def _fetch_report(report: str, fields: str, sort: tuple[str, str]) -> list[dict[
             _report_url(report, fields, page, sort), _HEADERS, timeout=60, retries=2
         )
         if payload.get("success") is not True:
-            raise ValueError(f"东财 {report} 返回失败：{str(payload.get('message'))[:80]}")
+            raise ValueError(
+                f"东财 {report} 返回失败：{str(payload.get('message'))[:80]}"
+            )
         result = payload.get("result") or {}
         data = result.get("data") or []
         if not isinstance(data, list):
@@ -163,7 +167,10 @@ def _fetch_report(report: str, fields: str, sort: tuple[str, str]) -> list[dict[
         for item in data:
             if isinstance(item, dict):
                 rows.append(
-                    {str(key): ("" if value is None else str(value)) for key, value in item.items()}
+                    {
+                        str(key): ("" if value is None else str(value))
+                        for key, value in item.items()
+                    }
                 )
         total = int(result.get("count") or 0)
         if not data or len(rows) >= total:
@@ -392,7 +399,9 @@ def _build_checks(
         "listing_date_missing": len(miss_listing),
         "province_missing": len(miss_province),
         "province_changed": province_changed,
-        "industry_top": [[name, count] for name, count in industries.most_common(_INDUSTRY_TOP)],
+        "industry_top": [
+            [name, count] for name, count in industries.most_common(_INDUSTRY_TOP)
+        ],
         "boards_source": "universe.board|PROVINCE|CORETHEME(非行业板块 AND 白名单,BOARD_RANK asc)",
         "concept_whitelist_labels": len(_WHITELIST),
         "codes_without_concept": without_concept,
@@ -429,10 +438,14 @@ def load_f10(
     universe_rows, _universe_checks, _universe_gaps = universe_a.load_universe(src_dir)
     try:
         org_rows = _fetch_report("RPT_F10_BASIC_ORGINFO", _ORG_FIELDS, _ORG_SORT)
-        theme_rows = _fetch_report("RPT_F10_CORETHEME_BOARDTYPE", _THEME_FIELDS, _THEME_SORT)
+        theme_rows = _fetch_report(
+            "RPT_F10_CORETHEME_BOARDTYPE", _THEME_FIELDS, _THEME_SORT
+        )
     except (OSError, ValueError) as err:
         raise ValueError(f"东财 F10 报表取数失败：{type(err).__name__}: {err}") from err
-    org_by_code = {row["SECURITY_CODE"]: row for row in org_rows if row.get("SECURITY_CODE")}
+    org_by_code = {
+        row["SECURITY_CODE"]: row for row in org_rows if row.get("SECURITY_CODE")
+    }
     concepts = _concept_map(theme_rows)
     rows, miss_industry, miss_listing, miss_province, gaps = _build_rows(
         universe_rows, org_by_code, concepts

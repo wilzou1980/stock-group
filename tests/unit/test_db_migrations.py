@@ -34,13 +34,17 @@ PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 REAL_MIGRATIONS_DIR: Path = PROJECT_ROOT / "stockgroup" / "data" / "migrations"
 
 # 半途失败迁移样本目录：第一条建表成功、第二条报错
-BROKEN_MIGRATIONS_DIR: Path = PROJECT_ROOT / "tests" / "fixtures" / "db_migrations_broken"
+BROKEN_MIGRATIONS_DIR: Path = (
+    PROJECT_ROOT / "tests" / "fixtures" / "db_migrations_broken"
+)
 
 # 正常迁移样本目录：一个合法建表脚本，用于验证「单文件成功」路径
 OK_MIGRATIONS_DIR: Path = PROJECT_ROOT / "tests" / "fixtures" / "db_migrations"
 
 # 文件名缺数字序号前缀的样本目录：用于验证执行器显式拒绝
-NOPREFIX_MIGRATIONS_DIR: Path = PROJECT_ROOT / "tests" / "fixtures" / "db_migrations_noprefix"
+NOPREFIX_MIGRATIONS_DIR: Path = (
+    PROJECT_ROOT / "tests" / "fixtures" / "db_migrations_noprefix"
+)
 
 # 七个迁移脚本建出的业务表名（schema_version 之外）
 BUSINESS_TABLES: tuple[str, ...] = (
@@ -250,7 +254,8 @@ def test_broken_migration_leaves_no_schema_version_row() -> None:
         apply_migrations(conn, BROKEN_MIGRATIONS_DIR)
 
     row = conn.execute(
-        f"SELECT count(*) AS n FROM {SCHEMA_VERSION_TABLE} WHERE version = ?", (version,)
+        f"SELECT count(*) AS n FROM {SCHEMA_VERSION_TABLE} WHERE version = ?",
+        (version,),
     ).fetchone()
     assert row["n"] == 0, f"失败迁移的版本 {version} 被登记进了 {SCHEMA_VERSION_TABLE}"
 
@@ -318,7 +323,9 @@ def test_migration_without_numeric_prefix_raises_migration_error() -> None:
 
     message = str(excinfo.value)
     assert "数字序号前缀" in message, f"消息应说明缺少数字序号前缀，实际：{message}"
-    assert no_prefix_file.name in message, f"消息应带文件名 {no_prefix_file.name!r}，实际：{message}"
+    assert no_prefix_file.name in message, (
+        f"消息应带文件名 {no_prefix_file.name!r}，实际：{message}"
+    )
 
 
 def test_directory_without_sql_returns_empty_list() -> None:

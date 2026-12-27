@@ -413,7 +413,14 @@ def test_delegates_all_market_args_to_buy() -> None:
     )
     trader = FakeTrader("leftlong", {"600930": _plan("600930", is_add_position=True)})
     port = FakePort({"600930": 424})
-    _build(trader, [_candidate("600930")], port, holdings=[held], cash_cents=12345, total_asset_cents=67890)
+    _build(
+        trader,
+        [_candidate("600930")],
+        port,
+        holdings=[held],
+        cash_cents=12345,
+        total_asset_cents=67890,
+    )
     call = trader.calls[0]
     assert call["price_cents"] == 424
     assert call["cash_cents"] == 12345
@@ -422,7 +429,9 @@ def test_delegates_all_market_args_to_buy() -> None:
     assert call["holding"] is held
     assert call["valuation"] == {"sentinel": "valuation"}
     assert call["indicators"] == {"sentinel": "indicators"}
-    assert call["bars"] == [{"open_cents": 1, "high_cents": 2, "low_cents": 0, "close_cents": 1}]
+    assert call["bars"] == [
+        {"open_cents": 1, "high_cents": 2, "low_cents": 0, "close_cents": 1}
+    ]
 
 
 def test_leftlong_add_source_routing() -> None:
@@ -434,11 +443,15 @@ def test_leftlong_add_source_routing() -> None:
     异常：AssertionError。
     副作用：无。
     """
-    trader_add = FakeTrader("leftlong", {"600930": _plan("600930", is_add_position=True)})
+    trader_add = FakeTrader(
+        "leftlong", {"600930": _plan("600930", is_add_position=True)}
+    )
     port = FakePort({"600930": 424})
     assert _build(trader_add, [_candidate("600930")], port)[0]["source"] == "左长-加仓"
     trader_first = FakeTrader("leftlong", {"600930": _plan("600930")})
-    assert _build(trader_first, [_candidate("600930")], port)[0]["source"] == "左长-首仓"
+    assert (
+        _build(trader_first, [_candidate("600930")], port)[0]["source"] == "左长-首仓"
+    )
 
 
 def test_cash_not_decremented_between_orders() -> None:
@@ -450,11 +463,11 @@ def test_cash_not_decremented_between_orders() -> None:
     异常：AssertionError。
     副作用：无。
     """
-    trader = FakeTrader(
-        "right", {"600930": _plan("600930"), "601398": _plan("601398")}
-    )
+    trader = FakeTrader("right", {"600930": _plan("600930"), "601398": _plan("601398")})
     port = FakePort({"600930": 424, "601398": 843})
-    orders = _build(trader, [_candidate("600930"), _candidate("601398")], port, cash_cents=500000)
+    orders = _build(
+        trader, [_candidate("600930"), _candidate("601398")], port, cash_cents=500000
+    )
     assert len(orders) == 2
     assert [call["cash_cents"] for call in trader.calls] == [500000, 500000]
     assert [order["code"] for order in orders] == ["600930", "601398"]
@@ -545,7 +558,10 @@ def test_sector_cap_counts_existing_holdings() -> None:
     industries["600036"] = "医药商业"
     port = FakePort({code: 424 for code in codes}, industries)
     orders = _build(
-        trader, [_candidate(code) for code in codes], port, holdings=[_holding("600036")]
+        trader,
+        [_candidate(code) for code in codes],
+        port,
+        holdings=[_holding("600036")],
     )
     assert [order["code"] for order in orders] == ["600930"]
     assert [call["code"] for call in trader.calls] == ["600930"]

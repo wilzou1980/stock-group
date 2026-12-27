@@ -33,9 +33,7 @@ if TYPE_CHECKING:
 PRICE_INDEX_OUT_COLUMNS: tuple[str, ...] = contracts.PRICE_INDEX_COLUMNS
 
 # 本数据集来源说明（写进 meta.source）
-PRICE_INDEX_SOURCE: str = (
-    "行情层 daily/*.csv 末根（前复权日K）；name 取 universe.csv，last_close 按 Decimal 归一化"
-)
+PRICE_INDEX_SOURCE: str = "行情层 daily/*.csv 末根（前复权日K）；name 取 universe.csv，last_close 按 Decimal 归一化"
 
 # 本数据集口径注记（写进 meta.note）
 PRICE_INDEX_NOTE: str = (
@@ -132,7 +130,11 @@ def load_price_index(
         if bar_count == 0:
             missing_codes.append(code)
             gaps.append(
-                {"code": code, "field": "daily", "error": f"日K文件只有表头：{kline_path}"}
+                {
+                    "code": code,
+                    "field": "daily",
+                    "error": f"日K文件只有表头：{kline_path}",
+                }
             )
             continue
         total_bars += bar_count

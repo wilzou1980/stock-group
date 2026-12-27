@@ -401,7 +401,11 @@ def restore(snap: Snapshot) -> dict[str, Any]:
     # 状态文件按跑前状态还原：存在的放回原内容，不存在的才删。
     state_pairs = (
         (lock_path_of(snap.run_compact), snap.lock_copy, snap.lock_existed),
-        (skip_flag_path_of(snap.run_compact), snap.skip_flag_copy, snap.skip_flag_existed),
+        (
+            skip_flag_path_of(snap.run_compact),
+            snap.skip_flag_copy,
+            snap.skip_flag_existed,
+        ),
     )
     for target, copy, existed in state_pairs:
         if existed and copy is not None and copy.is_file():

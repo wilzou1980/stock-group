@@ -236,7 +236,9 @@ def _ma(bars: list[dict[str, Any]], window: int) -> Decimal:
     if len(bars) < window:
         return Decimal(0)
     total = sum(int(bar["close_cents"]) for bar in bars[-window:])
-    return (Decimal(total) / Decimal(window)).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
+    return (Decimal(total) / Decimal(window)).quantize(
+        _PRICE_STEP, rounding=ROUND_HALF_UP
+    )
 
 
 def _five_gates_hits(
@@ -381,7 +383,8 @@ class RightLongTrader(TraderBase):
                 continue
             stop_cents = int(
                 (
-                    Decimal(last_cents) - Decimal(config.STOP_ATR_MULTIPLE) * Decimal(atr_cents)
+                    Decimal(last_cents)
+                    - Decimal(config.STOP_ATR_MULTIPLE) * Decimal(atr_cents)
                 ).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
             )
             # 五关②③④⑤：任一关命中即剔除（①突破确认天数已在上方实现，保留不改）
@@ -411,7 +414,9 @@ class RightLongTrader(TraderBase):
         rows.sort(key=lambda pair: pair[0], reverse=True)
         return [candidate for _, candidate in rows]
 
-    def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
+    def should_exit(
+        self, holding: Holding, as_of: date, data: DataPort
+    ) -> ExitDecision | None:
         """右长不额外离场：止损全部交给基类的甲/乙规则。
 
         功能：

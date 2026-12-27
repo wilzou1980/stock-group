@@ -77,10 +77,14 @@ _REVIEW_DETAIL_RE: re.Pattern[str] = re.compile(
 )
 
 # 复盘里「今日交易记录」表的数据行：以 | 开头、含「止损/止盈/买入」
-_REVIEW_ROW_RE: re.Pattern[str] = re.compile(r"^\|\s*(止损|止盈|买入)\s*\|", re.MULTILINE)
+_REVIEW_ROW_RE: re.Pattern[str] = re.compile(
+    r"^\|\s*(止损|止盈|买入)\s*\|", re.MULTILINE
+)
 
 # 「今日交易记录」小节标题：成交行只在这一节里取，别把挂单表同名列当成交
-_TRADE_SECTION_RE: re.Pattern[str] = re.compile(r"^#{1,6}[^\n]*今日交易记录[^\n]*$", re.MULTILINE)
+_TRADE_SECTION_RE: re.Pattern[str] = re.compile(
+    r"^#{1,6}[^\n]*今日交易记录[^\n]*$", re.MULTILINE
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,7 +361,7 @@ def _parse_review_file(
             )
         return []
     # 只在该小节内取成交行与成交明细：挂单表里也有「买入」行，不能混进来
-    body = text[section.end():]
+    body = text[section.end() :]
     next_heading = re.search(r"^#{1,6}\s", body, re.MULTILINE)
     body = body[: next_heading.start()] if next_heading is not None else body
     detail = _REVIEW_DETAIL_RE.search(body)
@@ -365,7 +369,8 @@ def _parse_review_file(
     for matched in _REVIEW_ROW_RE.finditer(body):
         # 该行的列：操作类型 | 股票名称 | 买入单价 | 卖出单价 | 交易数量 | 盈亏金额
         row_cells = [
-            cell.strip() for cell in body[matched.start():].splitlines()[0].strip("|").split("|")
+            cell.strip()
+            for cell in body[matched.start() :].splitlines()[0].strip("|").split("|")
         ]
         if len(row_cells) < 6:
             # 小节里还夹着「成交认定」等子表，它们的「买入」行没有 6 列，跳过即可
@@ -591,9 +596,9 @@ def _realized_cents(rows: list[dict[str, Any]], upto: str) -> dict[str, int]:
         if sell_pool is None or sell_pool[0] <= 0:
             continue
         cost_used = int(
-            (
-                Decimal(sell_pool[1]) * Decimal(qty) / Decimal(sell_pool[0])
-            ).quantize(Decimal(1))
+            (Decimal(sell_pool[1]) * Decimal(qty) / Decimal(sell_pool[0])).quantize(
+                Decimal(1)
+            )
         )
         realized[account] = realized.get(account, 0) + int(amount) - cost_used
         sell_pool[0] -= qty
@@ -720,7 +725,9 @@ def _insert_trade(conn: sqlite3.Connection, plan: TradePlan, now_text: str) -> N
         now_text,
     ]
     if has_close_reason:
-        base_sql += ", close_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        base_sql += (
+            ", close_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )
         values.append("主动止损" if plan.op_type == "止损" else None)
     else:
         base_sql += ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -764,14 +771,21 @@ def migrate_ledger(
     last_row = conn.execute(
         "SELECT MAX(trade_date) FROM trade WHERE account_id = ?", ("rightlong",)
     ).fetchone()
-    since_day = str(last_row[0]) if last_row is not None and last_row[0] else "1900-01-01"
+    since_day = (
+        str(last_row[0]) if last_row is not None and last_row[0] else "1900-01-01"
+    )
     plans = parse_right_ledger(ledger_path) + parse_rightlong_reviews(
         group_root, conn, since_day=since_day, date_to=date_to
     )
 
     existing = _trade_rows(conn, upto)
     existing_keys = {
-        (str(row["account_id"]), str(row["code"]), str(row["trade_date"]), str(row["side"]))
+        (
+            str(row["account_id"]),
+            str(row["code"]),
+            str(row["trade_date"]),
+            str(row["side"]),
+        )
         for row in existing
     }
     new_plans = [
@@ -841,14 +855,18 @@ def migrate_ledger(
             for code, qty in held.items():
                 price = _last_close_cents(conn, code, day)
                 if price is None:
-                    raise DataMissingError(f"{code} 在 {day} 及之前没有任何收盘价，无法计值")
+                    raise DataMissingError(
+                        f"{code} 在 {day} 及之前没有任何收盘价，无法计值"
+                    )
                 market_value += qty * price
             total = cash + market_value
             equity_plan.append((account, day, cash, market_value, total))
             day_totals[account] = total
         totals_by_day[day] = day_totals
 
-    brief_totals = _brief_totals(group_root / f"Chief/output/复盘简报_{date_to:%Y%m%d}.md")
+    brief_totals = _brief_totals(
+        group_root / f"Chief/output/复盘简报_{date_to:%Y%m%d}.md"
+    )
     final_totals = totals_by_day.get(upto, {})
     mismatched = {
         account: (final_totals.get(account), cents)

@@ -70,9 +70,13 @@ def limit_prices(prev_close: str, pct: str) -> tuple[Decimal, Decimal]:
         prev = Decimal(str(prev_close))
         ratio = Decimal(str(pct))
     except (InvalidOperation, ValueError) as err:
-        raise ValueError(f"涨跌停价入参无法解析：prev_close={prev_close!r} pct={pct!r}") from err
+        raise ValueError(
+            f"涨跌停价入参无法解析：prev_close={prev_close!r} pct={pct!r}"
+        ) from err
     if not prev.is_finite() or not ratio.is_finite():
-        raise ValueError(f"涨跌停价入参必须是有限数：prev_close={prev_close!r} pct={pct!r}")
+        raise ValueError(
+            f"涨跌停价入参必须是有限数：prev_close={prev_close!r} pct={pct!r}"
+        )
 
     # 分别放大与压缩，再统一按 HALF_UP 收到分，两条线口径必须完全一致
     up = (prev * (_ONE + ratio)).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
@@ -374,7 +378,13 @@ OPTIONAL_DATASETS: frozenset[str] = frozenset({"lhb", "policy"})
 # ===== meta.json 必填字段（data-model.md §3.3）=====
 
 # 五个必填字段，缺一即 FAIL；顺序即报错时的展示顺序
-META_REQUIRED_FIELDS: tuple[str, ...] = ("as_of", "generated_at", "rows", "source", "gaps")
+META_REQUIRED_FIELDS: tuple[str, ...] = (
+    "as_of",
+    "generated_at",
+    "rows",
+    "source",
+    "gaps",
+)
 
 # grep 复核命令（写进报错消息，便于当场定位漏读的文件）
 CSV_READ_GREP: str = 'grep -rn "open(.*\\.csv" stockgroup/'
@@ -382,7 +392,9 @@ CSV_READ_GREP: str = 'grep -rn "open(.*\\.csv" stockgroup/'
 # ===== moneyflow 状态枚举（csv-contracts.md 实测三值全集）=====
 
 # 三个合法状态值；出现第四值即 FAIL，不许静默归类
-MONEYFLOW_STATUS_VALUES: frozenset[str] = frozenset({"real", "zero_unverified", "missing"})
+MONEYFLOW_STATUS_VALUES: frozenset[str] = frozenset(
+    {"real", "zero_unverified", "missing"}
+)
 
 # ===== m1_mode 三态（csv-contracts.md 第 133~142 行，唯一合法实现）=====
 

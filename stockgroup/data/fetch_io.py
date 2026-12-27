@@ -358,7 +358,9 @@ def write_meta_json(
         },
         "price_adjust": "前复权 qfq；复权基准为取数当日，除权后须重新生成",
         "collide_fixed": collide,
-        "validate": compute_validate(out_dir, codes or [], stat.last_day, snapshot or {}),
+        "validate": compute_validate(
+            out_dir, codes or [], stat.last_day, snapshot or {}
+        ),
     }
     text = json.dumps(payload, ensure_ascii=False, indent=1)
     (out_dir / "meta.json").write_text(text + os.linesep, encoding="utf-8")

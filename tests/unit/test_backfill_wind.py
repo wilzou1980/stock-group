@@ -138,7 +138,9 @@ def test_repeat_run_is_idempotent(case_dir: Path) -> None:
     """③重复跑：第二次填充 0 行、状态为 no_change，文件内容不再变化。"""
     src = case_dir / "src"
     dst = case_dir / "dst"
-    _write_moneyflow(src / f"moneyflow_{DAY}.csv", [_row("000001", wind_main_net_20d="54408.63")])
+    _write_moneyflow(
+        src / f"moneyflow_{DAY}.csv", [_row("000001", wind_main_net_20d="54408.63")]
+    )
     _write_moneyflow(dst / f"moneyflow_{DAY}.csv", [_row("000001")])
 
     first = cast("dict[str, Any]", backfill.run([DAY], src, dst, apply=True))
@@ -168,20 +170,30 @@ def test_missing_bot_file_is_reported_not_raised(case_dir: Path) -> None:
     # 目标文件缺失同理：点名 + 跳过，不新建文件
     src_only = case_dir / "src_only"
     dst_only = case_dir / "dst_empty"
-    _write_moneyflow(src_only / f"moneyflow_{DAY}.csv", [_row("000001", wind_days_20d="3")])
-    result2 = cast("dict[str, Any]", backfill.run([DAY], src_only, dst_only, apply=True))
+    _write_moneyflow(
+        src_only / f"moneyflow_{DAY}.csv", [_row("000001", wind_days_20d="3")]
+    )
+    result2 = cast(
+        "dict[str, Any]", backfill.run([DAY], src_only, dst_only, apply=True)
+    )
     assert result2["skipped_days"][0]["state"] == "missing_dst", result2
-    assert not (dst_only / f"moneyflow_{DAY}.csv").exists(), "目标缺失时不得凭空新建文件"
+    assert not (dst_only / f"moneyflow_{DAY}.csv").exists(), (
+        "目标缺失时不得凭空新建文件"
+    )
 
 
 def test_cli_dry_run_does_not_write(case_dir: Path) -> None:
     """⑤CLI 缺省干跑：只报告、不改文件。"""
     src = case_dir / "src"
     dst = case_dir / "dst"
-    _write_moneyflow(src / f"moneyflow_{DAY}.csv", [_row("000001", wind_main_net_20d="1.5")])
+    _write_moneyflow(
+        src / f"moneyflow_{DAY}.csv", [_row("000001", wind_main_net_20d="1.5")]
+    )
     _write_moneyflow(dst / f"moneyflow_{DAY}.csv", [_row("000001")])
     before = (dst / f"moneyflow_{DAY}.csv").read_bytes()
 
-    code = backfill.main(["--days", DAY, "--src", str(src), "--dst", str(dst), "--json"])
+    code = backfill.main(
+        ["--days", DAY, "--src", str(src), "--dst", str(dst), "--json"]
+    )
     assert code == 0
     assert (dst / f"moneyflow_{DAY}.csv").read_bytes() == before

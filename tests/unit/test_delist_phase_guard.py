@@ -279,20 +279,45 @@ def _leftlong_bars() -> list[dict[str, Any]]:
     for index in range(60):
         day = (start + timedelta(days=index * 3)).isoformat()
         if index < 20:
-            bar = {"open_cents": 900, "high_cents": 905, "low_cents": 895, "close_cents": 900}
+            bar = {
+                "open_cents": 900,
+                "high_cents": 905,
+                "low_cents": 895,
+                "close_cents": 900,
+            }
             vol = 500
         elif index == 20:
-            bar = {"open_cents": 1000, "high_cents": 1005, "low_cents": 995, "close_cents": 1000}
+            bar = {
+                "open_cents": 1000,
+                "high_cents": 1005,
+                "low_cents": 995,
+                "close_cents": 1000,
+            }
             vol = 500
         elif index < 30:
-            bar = {"open_cents": 900, "high_cents": 905, "low_cents": 895, "close_cents": 900}
+            bar = {
+                "open_cents": 900,
+                "high_cents": 905,
+                "low_cents": 895,
+                "close_cents": 900,
+            }
             vol = 500
         elif index < 59:
-            bar = {"open_cents": 550, "high_cents": 555, "low_cents": 540, "close_cents": 550}
+            bar = {
+                "open_cents": 550,
+                "high_cents": 555,
+                "low_cents": 540,
+                "close_cents": 550,
+            }
             vol = 100
         else:
             # 当日：收盘与最低价双双突破前 10 日低点
-            bar = {"open_cents": 595, "high_cents": 605, "low_cents": 595, "close_cents": 600}
+            bar = {
+                "open_cents": 595,
+                "high_cents": 605,
+                "low_cents": 595,
+                "close_cents": 600,
+            }
             vol = 100
         bar["trade_date"] = day
         bar["vol"] = vol
@@ -371,7 +396,9 @@ def test_delist_phase_zero_and_blank_are_kept(plugin: type, flag: str) -> None:
         flag: 池里的 delist_phase 取值。
     """
     rows = [_row("600036", flag)]
-    codes = _leftlong_codes(rows) if plugin is LeftLongTrader else _rightlong_codes(rows)
+    codes = (
+        _leftlong_codes(rows) if plugin is LeftLongTrader else _rightlong_codes(rows)
+    )
     assert codes == ["600036"], (
         f"delist_phase={flag!r} 应被保留（契约 :461 只剔 delist_phase == 1），"
         f"实际候选={codes}——判真值的写法会把 '0' 也剔掉"
@@ -387,10 +414,10 @@ def test_delist_phase_one_is_removed(plugin: type) -> None:
         plugin: 被测插件类。
     """
     rows = [_row("600036", "1")]
-    codes = _leftlong_codes(rows) if plugin is LeftLongTrader else _rightlong_codes(rows)
-    assert codes == [], (
-        f"delist_phase='1' 必须剔除（契约 :461），实际候选={codes}"
+    codes = (
+        _leftlong_codes(rows) if plugin is LeftLongTrader else _rightlong_codes(rows)
     )
+    assert codes == [], f"delist_phase='1' 必须剔除（契约 :461），实际候选={codes}"
 
 
 @pytest.mark.parametrize("plugin", [RightLongTrader, LeftLongTrader])
@@ -411,7 +438,9 @@ def test_candidate_pool_is_not_emptied_by_delist_phase(plugin: type) -> None:
     rows.extend(_row(code, "1") for code in DELIST_PHASE_CODES)
     assert len(rows) == UNIVERSE_ROWS, "构造的池行数必须等于 12-04 实测的 4,606"
 
-    codes = _leftlong_codes(rows) if plugin is LeftLongTrader else _rightlong_codes(rows)
+    codes = (
+        _leftlong_codes(rows) if plugin is LeftLongTrader else _rightlong_codes(rows)
+    )
     survivors = set(codes)
     for code in DELIST_PHASE_CODES:
         assert code not in survivors, (

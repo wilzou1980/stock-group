@@ -118,7 +118,9 @@ def _require_tri(value: Any, what: str) -> bool | None:
     _fail(f"{what} 不是布尔或 null：{value!r}")
 
 
-def _require_group(record: dict[str, Any], group: str, keys: tuple[str, ...]) -> dict[str, Any]:
+def _require_group(
+    record: dict[str, Any], group: str, keys: tuple[str, ...]
+) -> dict[str, Any]:
     """取记录内的 F/M/P 判据字典并校验键齐全。"""
     raw = record.get(group)
     if not isinstance(raw, dict):
@@ -228,9 +230,7 @@ def _check_record(
         _fail(f"第 {index} 条 m_pass 不是整数：{raw_m_pass!r}")
     computed_m_pass = int(m1 is True) + int(m2) + int(m3)
     if computed_m_pass != raw_m_pass:
-        _fail(
-            f"第 {index} 条 m_pass 不一致：记录 {raw_m_pass}，复算 {computed_m_pass}"
-        )
+        _fail(f"第 {index} 条 m_pass 不一致：记录 {raw_m_pass}，复算 {computed_m_pass}")
     raw_m_pass_east = values["m_pass_east"]
     if isinstance(raw_m_pass_east, bool) or not isinstance(raw_m_pass_east, int):
         _fail(f"第 {index} 条 m_pass_east 不是整数：{raw_m_pass_east!r}")
@@ -322,7 +322,9 @@ def _convert_records(
         mode_counts[mode] += 1
         if mode == M1_NONE:
             # none 成因：停牌（is_suspended==1）与无源，二选一且必居其一
-            suspended = _to_decimal(record["is_suspended"], f"第 {index} 条 is_suspended")
+            suspended = _to_decimal(
+                record["is_suspended"], f"第 {index} 条 is_suspended"
+            )
             if suspended == Decimal(1):
                 none_suspended += 1
             else:

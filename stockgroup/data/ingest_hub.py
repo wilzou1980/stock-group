@@ -1043,7 +1043,7 @@ def _scan_files(spec: HubDatasetSpec, root: Path) -> dict[str, Path]:
         stem = path.stem
         if not stem.startswith(spec.prefix):
             continue
-        tail = stem[len(spec.prefix):]
+        tail = stem[len(spec.prefix) :]
         if spec.axis == _AXIS_TRADING:
             if not _is_compact_date(tail):
                 continue
@@ -1898,7 +1898,9 @@ def _insert_gap(
     )
 
 
-def _validate_metas(files: dict[str, dict[str, Path]], calendar: list[str]) -> list[str]:
+def _validate_metas(
+    files: dict[str, dict[str, Path]], calendar: list[str]
+) -> list[str]:
     """校验区间内每一份的 meta `as_of` 与文件名日期是否一致。
 
     功能：
@@ -2072,7 +2074,9 @@ def _report_key(spec: HubDatasetSpec, row: dict[str, str], path: Path) -> str:
     """
     if spec.short == "derived":
         return _normalize_period(_required(row, "period", path))
-    raw = _required(row, "report_date" if spec.short == "working_capital" else "REPORT_DATE", path)
+    raw = _required(
+        row, "report_date" if spec.short == "working_capital" else "REPORT_DATE", path
+    )
     day = raw[:_DAY_LENGTH]
     if not _is_dashed_date(day):
         raise ContractError(f"{path.name} 的报告期不是 YYYY-MM-DD：{raw!r}")
@@ -2116,7 +2120,9 @@ def _ingest_report_dataset(
         grouped: dict[str, list[tuple[object, ...]]] = {}
         for row in _iter_rows(path, spec):
             key = _report_key(spec, row, path)
-            grouped.setdefault(key, []).append(_build_generic(spec, row, key, now, path))
+            grouped.setdefault(key, []).append(
+                _build_generic(spec, row, key, now, path)
+            )
         for key, rows in sorted(grouped.items()):
             row_total += _write_rows(conn, spec, rows, key)
         present.add(label)
@@ -2156,7 +2162,10 @@ def _compute_coverage(stat: HubIngestStat, calendar: list[str]) -> None:
 
 
 def ingest_range(
-    conn: sqlite3.Connection, date_from: date, date_to: date, hub_root: Path | None = None
+    conn: sqlite3.Connection,
+    date_from: date,
+    date_to: date,
+    hub_root: Path | None = None,
 ) -> HubIngestStat:
     """把派生层某个区间的全部数据灌进库。
 

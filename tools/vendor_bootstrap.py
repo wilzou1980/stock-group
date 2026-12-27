@@ -57,7 +57,11 @@ VENDOR_DIR: Path = REPOSITORY_ROOT / "vendor"
 # 每个包的平台兼容子串：任一命中即视为可装到本机（Windows x64 / CPython 3.12）。
 # 注意这里表达的是「平台兼容性」，不是「优先级」——选择版本一律交给版本号排序。
 PURE_PYTHON: tuple[str, ...] = ("py3-none-any",)
-WIN_CP312: tuple[str, ...] = ("cp312-cp312-win_amd64", "cp39-abi3-win_amd64", "py3-none-any")
+WIN_CP312: tuple[str, ...] = (
+    "cp312-cp312-win_amd64",
+    "cp39-abi3-win_amd64",
+    "py3-none-any",
+)
 WIN_EXE: tuple[str, ...] = ("py3-none-win_amd64",)
 
 PACKAGE_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -339,7 +343,9 @@ def verify_binary(binary_path: Path, display_name: str) -> bool:
         启动一个子进程。
     """
     if not binary_path.is_file():
-        print(f"vendor: {display_name} 可执行文件不存在: {binary_path}")  # 工具输出，非日志
+        print(
+            f"vendor: {display_name} 可执行文件不存在: {binary_path}"
+        )  # 工具输出，非日志
         return False
     try:
         completed = subprocess.run(
@@ -432,7 +438,9 @@ def verify_module(module_name: str, display_name: str, vendor_dir: Path) -> bool
         print(f"vendor: {display_name} 验证异常 —— {first_error}")  # 工具输出，非日志
         return False
     if completed.returncode != 0:
-        print(f"vendor: {display_name} 验证失败，退出码={completed.returncode}")  # 工具输出，非日志
+        print(
+            f"vendor: {display_name} 验证失败，退出码={completed.returncode}"
+        )  # 工具输出，非日志
         return False
     if not merged:
         print(f"vendor: {display_name} 验证无输出，判为失败")  # 工具输出，非日志
@@ -481,7 +489,9 @@ def main(argv: list[str]) -> int:
             extract_wheel(wheel_path, VENDOR_DIR)
             version = read_wheel_version(wheel_path)
             installed.append((wheel_path, version))
-            print(f"vendor: {package} {version} OK  ({wheel_path.stat().st_size} bytes)")  # 工具输出，非日志
+            print(
+                f"vendor: {package} {version} OK  ({wheel_path.stat().st_size} bytes)"
+            )  # 工具输出，非日志
         except RuntimeError as err:
             failures.append(f"{package}: {err}")
             print(f"vendor: {package} 失败 —— {err}")  # 工具输出，非日志

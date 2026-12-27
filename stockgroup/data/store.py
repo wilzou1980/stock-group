@@ -168,7 +168,9 @@ def parse_vol_cents(text: str) -> int:
     if amount < 0:
         raise ContractError(f"成交量不能为负：{text!r}")
     if amount != amount.to_integral_value():
-        raise ContractError(f"成交量应为整数手，收到小数 {text!r}；可能是上游换了单位，需先确认口径")
+        raise ContractError(
+            f"成交量应为整数手，收到小数 {text!r}；可能是上游换了单位，需先确认口径"
+        )
     return int(amount)
 
 
@@ -199,7 +201,9 @@ def parse_price_cents(text: str) -> int:
         raise ContractError(f"价格无法换算为整数分：{text!r}（{err}）") from err
 
 
-def build_bar_row(kind: str, code: str, fields: list[str], now: str) -> tuple[object, ...]:
+def build_bar_row(
+    kind: str, code: str, fields: list[str], now: str
+) -> tuple[object, ...]:
     """把一行 CSV 字段拼成 `bar` 的插入参数。
 
     功能：
@@ -344,7 +348,7 @@ def _ingest_kinds(
 
     副作用：
         写 `bar` 表（重建模式下先删后写，同一事务）。
-     """
+    """
     stat = IngestStat()
     now = utc_now_text()
     with db.transaction(conn) as tx:
@@ -448,5 +452,7 @@ def count_rows(conn: sqlite3.Connection, kind: str | None = None) -> int:
     if kind is None:
         row = conn.execute("SELECT count(*) AS n FROM bar").fetchone()
     else:
-        row = conn.execute("SELECT count(*) AS n FROM bar WHERE kind = ?", (kind,)).fetchone()
+        row = conn.execute(
+            "SELECT count(*) AS n FROM bar WHERE kind = ?", (kind,)
+        ).fetchone()
     return int(row[0] if not isinstance(row, sqlite3.Row) else row["n"])

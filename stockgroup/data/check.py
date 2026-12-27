@@ -497,7 +497,9 @@ def _check_meta_generated_at(
     """
     try:
         generated = _parse_meta_time(meta.get("generated_at"))  # meta 自报的生成时间
-        csv_mtime = datetime.fromtimestamp(day_path.stat().st_mtime).astimezone()  # 文件实际落盘时间
+        csv_mtime = datetime.fromtimestamp(
+            day_path.stat().st_mtime
+        ).astimezone()  # 文件实际落盘时间
         if generated is None:
             # 旧脚本此处不报 FAIL：`generated_at` 缺失/非法由 5.5 的全量 meta 时间扫描统一兜，
             # 这里再报一次会让同一条故障计两次 FAIL。原样保留，不改。
@@ -509,7 +511,9 @@ def _check_meta_generated_at(
                 f"早于 csv mtime={csv_mtime.strftime('%Y-%m-%dT%H:%M:%S')}（落后 {int(lag)} 秒）"
             )
         else:
-            result.passed.append(f"{label} 时间戳 PASS（meta ≥ csv mtime，差 {lag:.0f}s）")
+            result.passed.append(
+                f"{label} 时间戳 PASS（meta ≥ csv mtime，差 {lag:.0f}s）"
+            )
     except Exception as err:  # noqa: BLE001 — 旧脚本同款兜底：时间戳断言自身异常也算 FAIL
         result.failures.append(f"{label} 时间戳断言异常 {err}")
 
@@ -553,7 +557,9 @@ def _check_dataset(
         return None
 
     rows = _read_rows(day_path)
-    codes = [row["code"] for row in rows] if rows and "code" in rows[0] else []  # 池内代码
+    codes = (
+        [row["code"] for row in rows] if rows and "code" in rows[0] else []
+    )  # 池内代码
     if codes and len(set(codes)) != len(codes):
         result.failures.append(f"{label} 代码重复")
 
@@ -851,7 +857,9 @@ def _check_bom_manifest(result: CheckResult, hub_root: Path) -> None:
         result.failures.append("BOM 偏离约定：" + "；".join(bad[:8]))
     else:
         registered = len([key for key in manifest if not key.startswith("_")])
-        result.passed.append(f"BOM 约定一致 {checked} 份（manifest 登记 {registered} 个数据集）")
+        result.passed.append(
+            f"BOM 约定一致 {checked} 份（manifest 登记 {registered} 个数据集）"
+        )
     if unregistered:
         result.notes.append(
             "BOM manifest 未登记的新数据集（请跑 build_bom_manifest.py）："
@@ -1166,14 +1174,18 @@ def _check_meta_same_source(result: CheckResult, hub_root: Path) -> None:
     snapshot_rows = _read_rows(snapshot_latest)
     snapshot_meta = _load_json(snapshot_meta_path)
     base_day = snapshot_meta.get("as_of") if isinstance(snapshot_meta, dict) else None
-    last_by_code = {row["code"]: row.get("last", "") for row in snapshot_rows}  # 基准末价
+    last_by_code = {
+        row["code"]: row.get("last", "") for row in snapshot_rows
+    }  # 基准末价
     checked = 0  # 命中率达标、参与比对的份数
 
     for latest_path in sorted(hub_root.glob(f"**/*{LATEST_SUFFIX}")):
         rows = _read_rows(latest_path)
         if not rows or "code" not in rows[0]:
             continue
-        price_column = "close" if "close" in rows[0] else ("last" if "last" in rows[0] else None)
+        price_column = (
+            "close" if "close" in rows[0] else ("last" if "last" in rows[0] else None)
+        )
         if price_column is None:
             continue
         hit = 0  # 与基准末价相等的只数
@@ -1189,7 +1201,9 @@ def _check_meta_same_source(result: CheckResult, hub_root: Path) -> None:
             except ValueError:
                 continue
             total += 1
-            if abs(numeric_value - numeric_reference) <= max(0.005, abs(numeric_reference) * 0.001):
+            if abs(numeric_value - numeric_reference) <= max(
+                0.005, abs(numeric_reference) * 0.001
+            ):
                 hit += 1
         if not total or hit / total < 0.95:
             continue  # 价格不是基准日的（如历史文件），跳过
@@ -1216,13 +1230,17 @@ def _check_meta_same_source(result: CheckResult, hub_root: Path) -> None:
         day_meta = _load_json(day_meta_path)
         latest_meta = _load_json(latest_meta_path)
         day_as_of = day_meta.get("as_of") if isinstance(day_meta, dict) else None
-        latest_as_of = latest_meta.get("as_of") if isinstance(latest_meta, dict) else None
+        latest_as_of = (
+            latest_meta.get("as_of") if isinstance(latest_meta, dict) else None
+        )
         if day_as_of != latest_as_of:
             result.failures.append(
                 f"meta 不同源 {day_meta_path.name} vs latest：{day_as_of} ≠ {latest_as_of}"
             )
 
-    result.passed.append(f"meta 同源 校验 {checked} 份带价格列的 latest（基准日 {base_day}）")
+    result.passed.append(
+        f"meta 同源 校验 {checked} 份带价格列的 latest（基准日 {base_day}）"
+    )
 
 
 def _check_meta_times(result: CheckResult, hub_root: Path) -> None:
@@ -1361,7 +1379,9 @@ def run_check(as_of: date, hub_root: Path | None = None) -> CheckResult:
         dataset_rows.get("估值"),
         dataset_rows.get("资金流"),
     )
-    _check_price_reconcile(result, dataset_rows.get("收盘快照"), dataset_rows.get("行情索引"))
+    _check_price_reconcile(
+        result, dataset_rows.get("收盘快照"), dataset_rows.get("行情索引")
+    )
     _check_optional_tables(result, root)
     _check_latest_bytes(result, root)
     _check_line_endings(result, root)

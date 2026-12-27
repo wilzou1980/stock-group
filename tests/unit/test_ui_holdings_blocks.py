@@ -200,14 +200,16 @@ def three_traders_html() -> str:
 
 def test_renders_one_block_per_trader(three_traders_html: str) -> None:
     """三个交易员各渲染一块，块数恰为 3，标题是人名不是账户 id。"""
-    blocks = re.findall(r'<article class="trader-block" data-account="([^"]+)">',
-                        three_traders_html)
+    blocks = re.findall(
+        r'<article class="trader-block" data-account="([^"]+)">', three_traders_html
+    )
     assert blocks == ["leftlong", "right", "rightlong"], f"块与顺序不符：{blocks}"
 
     titles = [
         re.sub(r"<[^>]+>", "", cell).strip()
-        for cell in re.findall(r'<h3 class="trader-block__title">(.*?)</h3>',
-                               three_traders_html, re.DOTALL)
+        for cell in re.findall(
+            r'<h3 class="trader-block__title">(.*?)</h3>', three_traders_html, re.DOTALL
+        )
     ]
     assert titles == ["左侧长期持有交易员", "右侧交易员", "右侧长期持有交易员"], (
         f"块标题必须是交易员名：{titles}"
@@ -224,7 +226,9 @@ def test_each_block_has_the_three_metrics(three_traders_html: str) -> None:
         block = _block(three_traders_html, account_id)
         for label in METRIC_LABELS:
             count = block.count(f">{label}<")
-            assert count == 1, f"账户 {account_id} 的「{label}」应出现 1 次，实际 {count}"
+            assert count == 1, (
+                f"账户 {account_id} 的「{label}」应出现 1 次，实际 {count}"
+            )
 
     # 三个数都换成元并带千分位：
     # leftlong 两票市值 3500×1822 + 2100×2948 = 12,567,800 分 → 125,678.00
@@ -282,7 +286,9 @@ def test_missing_close_price_yields_dash_not_zero(
     html = _holdings_section({"ui_data": ui_data})
     block = _block(html, "leftlong")
 
-    assert "缺当日收盘价，资产总额与持仓总额暂不计算" in block, f"缺少缺价提示：{block[:500]}"
+    assert "缺当日收盘价，资产总额与持仓总额暂不计算" in block, (
+        f"缺少缺价提示：{block[:500]}"
+    )
     # 只看三个指标卡的数值：前两张必须「—」，且不得出现 0.00 顶替
     values = [
         re.sub(r"<[^>]+>", "", cell).strip()
@@ -317,7 +323,9 @@ def test_total_asset_equals_cash_plus_market_value(three_traders_html: str) -> N
             r'<span class="kpi-lead">(?:<span class="num">)?([\d,]+\.\d{2})',
             block,
         )
-        assert first_value is not None, f"账户 {account_id} 的资产总额没渲染出数字：{block[:300]}"
+        assert first_value is not None, (
+            f"账户 {account_id} 的资产总额没渲染出数字：{block[:300]}"
+        )
         assert first_value.group(1) == expected, (
             f"账户 {account_id} 资产总额应为 {expected}，实际 {first_value.group(1)}"
         )
@@ -389,15 +397,34 @@ def _build_account_db(root: Path) -> Path:
                 "cost_total_cents, net_proceeds_cents, fee_cents, tax_cents, trade_date, "
                 "op_type, reason, created_at, updated_at) "
                 "VALUES (?, ?, ?, '买入', ?, ?, ?, NULL, ?, 0, ?, '买入', '沙箱建仓', ?, ?)",
-                (account_id, code, name, qty, price_raw, cost_total, fee, trade_day,
-                 stamp, stamp),
+                (
+                    account_id,
+                    code,
+                    name,
+                    qty,
+                    price_raw,
+                    cost_total,
+                    fee,
+                    trade_day,
+                    stamp,
+                    stamp,
+                ),
             )
         for code, close in (("600519", 6100), ("300750", 18200)):
             conn.execute(
                 "INSERT INTO bar (code, kind, trade_date, open_cents, high_cents, "
                 "low_cents, close_cents, vol, created_at, updated_at) "
                 "VALUES (?, 'daily', ?, ?, ?, ?, ?, 10000, ?, ?)",
-                (code, trade_day, close - 50, close + 80, close - 90, close, stamp, stamp),
+                (
+                    code,
+                    trade_day,
+                    close - 50,
+                    close + 80,
+                    close - 90,
+                    close,
+                    stamp,
+                    stamp,
+                ),
             )
         conn.commit()
     finally:
@@ -450,10 +477,10 @@ def test_home_blocks_follow_account_table_and_cash(
     try:
         port = int(server.server_address[1])
         html = _get(port, "/")
-        blocks = re.findall(r'<article class="trader-block" data-account="([^"]+)">', html)
-        assert blocks == [row["id"] for row in rows], (
-            f"线上块应逐账户出现：{blocks}"
+        blocks = re.findall(
+            r'<article class="trader-block" data-account="([^"]+)">', html
         )
+        assert blocks == [row["id"] for row in rows], f"线上块应逐账户出现：{blocks}"
         for row in rows:
             cash = expected_cash[str(row["id"])]
             expected = f"{cash // 100:,}.{cash % 100:02d}"

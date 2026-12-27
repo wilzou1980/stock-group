@@ -38,10 +38,10 @@ from stockgroup.traders import addposition
 
 # ---- 自造场景（不用开发回执里的码 601398 / 金额 6,666,667 等）----
 ACCOUNT = "leftlong"
-CODE = "000001"                 # 自造码：平安银行
+CODE = "000001"  # 自造码：平安银行
 TOTAL_ASSET_CENTS = 90_000_000  # 自造总资产 90 万元（分）
 BUDGET = addposition._budget_cents(TOTAL_ASSET_CENTS)  # 预算 = 1/3 = 30,000,000
-AS_OF = date(2026, 9, 18)        # 自造判定日
+AS_OF = date(2026, 9, 18)  # 自造判定日
 AS_OF_TEXT = "2026-09-18"
 PRICE_CENTS = 100
 
@@ -51,14 +51,26 @@ PRICE_CENTS = 100
 TRADES: tuple[tuple[str, int, int], ...] = (
     ("2026-09-02", 6_000_000, 60_000),
     ("2026-09-08", 2_000_000, 20_000),
-    ("2026-09-10", 4_000_000, 40_000),   # 最近一笔 = 契约基数
+    ("2026-09-10", 4_000_000, 40_000),  # 最近一笔 = 契约基数
 )
 LAST_BUY = 4_000_000
 CUMULATIVE = 12_000_000
-QUARANTINE = ("2026-09-01", "2026-09-02", "2026-09-03", "2026-09-04",
-              "2026-09-07", "2026-09-08", "2026-09-09", "2026-09-10",
-              "2026-09-11", "2026-09-14", "2026-09-15", "2026-09-16",
-              "2026-09-17", "2026-09-18")
+QUARANTINE = (
+    "2026-09-01",
+    "2026-09-02",
+    "2026-09-03",
+    "2026-09-04",
+    "2026-09-07",
+    "2026-09-08",
+    "2026-09-09",
+    "2026-09-10",
+    "2026-09-11",
+    "2026-09-14",
+    "2026-09-15",
+    "2026-09-16",
+    "2026-09-17",
+    "2026-09-18",
+)
 
 
 def _cents(value: Decimal) -> int:
@@ -100,7 +112,9 @@ def build_conn(
             " VALUES (?,?,?,?,?,?)",
             (ACCOUNT, CODE, side, qty, cost, day),
         )
-    conn.executemany("INSERT INTO bar VALUES ('daily',?,?)", [(CODE, d) for d in QUARANTINE])
+    conn.executemany(
+        "INSERT INTO bar VALUES ('daily',?,?)", [(CODE, d) for d in QUARANTINE]
+    )
     conn.commit()
     return conn
 
@@ -116,9 +130,14 @@ def held(qty: int, cost_total: int) -> Holding:
     副作用：无。
     """
     return Holding(
-        account_id=ACCOUNT, code=CODE, name="平安银行", qty=qty,
-        cost_total_cents=cost_total, cost_px_cents=cost_total // qty,
-        stop_price_cents=300, buy_date="2026-09-02",
+        account_id=ACCOUNT,
+        code=CODE,
+        name="平安银行",
+        qty=qty,
+        cost_total_cents=cost_total,
+        cost_px_cents=cost_total // qty,
+        stop_price_cents=300,
+        buy_date="2026-09-02",
     )
 
 
@@ -133,10 +152,17 @@ def check(conn: sqlite3.Connection, holding: Holding) -> Any:
     副作用：只读连接。
     """
     return addposition.check_add_position(
-        trader_id=ACCOUNT, holding=holding, as_of=AS_OF, price_cents=PRICE_CENTS,
-        cash_cents=TOTAL_ASSET_CENTS, total_asset_cents=TOTAL_ASSET_CENTS,
-        bars=tap.make_bars(), valuation=tap.good_valuation(),
-        indicators=tap.good_indicators(), conn=conn, budget_cents=BUDGET,
+        trader_id=ACCOUNT,
+        holding=holding,
+        as_of=AS_OF,
+        price_cents=PRICE_CENTS,
+        cash_cents=TOTAL_ASSET_CENTS,
+        total_asset_cents=TOTAL_ASSET_CENTS,
+        bars=tap.make_bars(),
+        valuation=tap.good_valuation(),
+        indicators=tap.good_indicators(),
+        conn=conn,
+        budget_cents=BUDGET,
     )
 
 
@@ -183,7 +209,9 @@ def test_last_buy_is_latest_mid_value_not_sum_max_min() -> None:
     assert got != 2_000_000, "取成 min 即错"
 
 
-def test_call_chain_passes_last_batch_not_cumulative(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_call_chain_passes_last_batch_not_cumulative(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """钉住 W57 原缺陷位置：per_batch_cap_cents 第二参数须是上一批而非累计。
 
     用 spy 捕获 check_add_position 传给 per_batch_cap_cents 的基数，
@@ -216,10 +244,17 @@ def test_fail_closed_when_last_buy_null() -> None:
     两笔：第一笔 6,000,000，最近一笔 NULL。若实现用 SUM/max/min 兜底会
     拿到非 None 而放行，用例即红。
     """
-    conn = build_conn((
-        ("2026-09-02", 6_000_000, 60_000, SIDE_BUY),
-        ("2026-09-10", -1, 40_000, SIDE_BUY),  # -1 在本脚本写成 NULL 需特殊处理，见下
-    ))
+    conn = build_conn(
+        (
+            ("2026-09-02", 6_000_000, 60_000, SIDE_BUY),
+            (
+                "2026-09-10",
+                -1,
+                40_000,
+                SIDE_BUY,
+            ),  # -1 在本脚本写成 NULL 需特殊处理，见下
+        )
+    )
     try:
         # 直接把最近一笔改成 NULL
         conn.execute(
@@ -237,10 +272,12 @@ def test_fail_closed_when_last_buy_null() -> None:
 
 def test_fail_closed_when_last_buy_nonpositive() -> None:
     """最近一笔金额 ≤ 0 → 同样拒绝加仓。"""
-    conn = build_conn((
-        ("2026-09-02", 6_000_000, 60_000, SIDE_BUY),
-        ("2026-09-10", 0, 40_000, SIDE_BUY),
-    ))
+    conn = build_conn(
+        (
+            ("2026-09-02", 6_000_000, 60_000, SIDE_BUY),
+            ("2026-09-10", 0, 40_000, SIDE_BUY),
+        )
+    )
     try:
         got = addposition._last_buy_cost_total(conn, ACCOUNT, CODE, AS_OF_TEXT)
         dec = check(conn, held(100_000, CUMULATIVE))
@@ -252,11 +289,13 @@ def test_fail_closed_when_last_buy_nonpositive() -> None:
 
 def test_future_buy_excluded() -> None:
     """判定日之后的买入不得当基数（trade_date <= as_of）。"""
-    conn = build_conn((
-        ("2026-09-02", 6_000_000, 60_000, SIDE_BUY),
-        ("2026-09-10", 4_000_000, 40_000, SIDE_BUY),
-        ("2026-09-20", 99_999_999, 99_000, SIDE_BUY),  # 未来
-    ))
+    conn = build_conn(
+        (
+            ("2026-09-02", 6_000_000, 60_000, SIDE_BUY),
+            ("2026-09-10", 4_000_000, 40_000, SIDE_BUY),
+            ("2026-09-20", 99_999_999, 99_000, SIDE_BUY),  # 未来
+        )
+    )
     try:
         got = addposition._last_buy_cost_total(conn, ACCOUNT, CODE, AS_OF_TEXT)
     finally:
@@ -266,11 +305,13 @@ def test_future_buy_excluded() -> None:
 
 def test_only_buy_side_counted() -> None:
     """只认 side='买入'：最近的一笔卖出不得当基数。"""
-    conn = build_conn((
-        ("2026-09-02", 6_000_000, 60_000, SIDE_BUY),
-        ("2026-09-10", 4_000_000, 40_000, SIDE_BUY),
-        ("2026-09-15", 99_999_999, 99_000, "卖出"),
-    ))
+    conn = build_conn(
+        (
+            ("2026-09-02", 6_000_000, 60_000, SIDE_BUY),
+            ("2026-09-10", 4_000_000, 40_000, SIDE_BUY),
+            ("2026-09-15", 99_999_999, 99_000, "卖出"),
+        )
+    )
     try:
         got = addposition._last_buy_cost_total(conn, ACCOUNT, CODE, AS_OF_TEXT)
     finally:

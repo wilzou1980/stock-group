@@ -176,9 +176,7 @@ def test_integrity_error_exits_two_text_mode(
     _build_seed(db_path)
     before = _snapshot(db_path)
 
-    exit_code = cli_main(
-        ["trader", TRADER_ID, AS_OF, "--db", str(db_path), "--commit"]
-    )
+    exit_code = cli_main(["trader", TRADER_ID, AS_OF, "--db", str(db_path), "--commit"])
     captured = capsys.readouterr()
 
     assert exit_code == 2, f"契约要求 2，实际 {exit_code}"

@@ -233,7 +233,9 @@ class HubDataPort:
         打开一个 SQLite 只读连接；首次访问某日期份时读对应 CSV。不写任何文件。
     """
 
-    def __init__(self, db_path: str | Path | None = None, hub_dir: str | Path | None = None) -> None:
+    def __init__(
+        self, db_path: str | Path | None = None, hub_dir: str | Path | None = None
+    ) -> None:
         """建立端口实例并打开行情库。
 
         功能：
@@ -266,7 +268,9 @@ class HubDataPort:
         ).fetchone()
         if exists is None:
             self._conn.close()
-            raise GateFailure(f"行情库 {self._db_path} 里没有 bar 表，请先执行 ingest 灌库")
+            raise GateFailure(
+                f"行情库 {self._db_path} 里没有 bar 表，请先执行 ingest 灌库"
+            )
         # 按日期份整表读的缓存：键是 (数据集名, 日期)，值是「代码 -> 行字典」
         self._cache: dict[tuple[str, str], dict[str, dict[str, str]]] = {}
 
@@ -309,7 +313,9 @@ class HubDataPort:
         path = self._hub_dir / subdir / f"{prefix}{_compact(as_of_text)}.csv"
         return path if path.is_file() else None
 
-    def _latest_csv_at_or_before(self, subdir: str, prefix: str, as_of_text: str) -> Path | None:
+    def _latest_csv_at_or_before(
+        self, subdir: str, prefix: str, as_of_text: str
+    ) -> Path | None:
         """定位「不晚于 as_of 的最近一份」日期份文件。
 
         功能：
@@ -333,7 +339,7 @@ class HubDataPort:
         limit = _compact(as_of_text)
         best: tuple[str, Path] | None = None
         for path in directory.glob(f"{prefix}*.csv"):
-            stem = path.stem[len(prefix):]
+            stem = path.stem[len(prefix) :]
             # 只认 8 位纯数字日期份，跳过 `_latest` 这类副本
             if len(stem) != 8 or not stem.isdigit():
                 continue
@@ -548,7 +554,9 @@ class HubDataPort:
 
         副作用：读两个 CSV（首次访问时）。
         """
-        path = self._latest_csv_at_or_before(INDICATORS_SUBDIR, INDICATORS_PREFIX, as_of)
+        path = self._latest_csv_at_or_before(
+            INDICATORS_SUBDIR, INDICATORS_PREFIX, as_of
+        )
         if path is None:
             return None
         index = self._load_indexed("indicators", path, INDICATORS_COLUMNS)
@@ -558,7 +566,7 @@ class HubDataPort:
         payload: dict[str, Any] = dict(raw)
         # 实际取到的是哪一天采集的财务表：文件名里的日期比行内 report_date 更可信
         # （report_date 是报告期末，同一报告期会有多天采集的副本）
-        payload["source_date"] = path.stem[len(INDICATORS_PREFIX):]
+        payload["source_date"] = path.stem[len(INDICATORS_PREFIX) :]
         # 派生表的列头契约未在 contracts.py 登记（16 列、按报告期分文件），
         # 这里只取需要的三列，用文件自带表头读，避免为一处合并新增一份列契约
         derived_path = self._hub_dir / DERIVED_SUBDIR / DERIVED_LATEST_FILE
@@ -700,7 +708,9 @@ class HubDataPort:
         payload: dict[str, Any] | None = None
         source_date = ""
         # A 源：本地名次法的 PE 分位，pe_reliable='1' 才采信
-        path_a = self._latest_csv_at_or_before(VALUATION_SUBDIR, PCT_LOCAL_PREFIX, as_of)
+        path_a = self._latest_csv_at_or_before(
+            VALUATION_SUBDIR, PCT_LOCAL_PREFIX, as_of
+        )
         if path_a is not None:
             index_a = self._load_indexed("pct_local", path_a, PCT_LOCAL_COLUMNS)
             raw_a = index_a.get(code)
@@ -714,21 +724,27 @@ class HubDataPort:
                 # 本地名次法没有 PB/PS 分位，补空串而不是补 0
                 payload.setdefault("pb_pct_5y", "")
                 payload.setdefault("ps_pct_5y", "")
-                source_date = path_a.stem[len(PCT_LOCAL_PREFIX):]
+                source_date = path_a.stem[len(PCT_LOCAL_PREFIX) :]
                 payload["source_date"] = source_date
-                payload["pct_src"] = "A" if str(payload.get("pe_pct_5y", "")).strip() else ""
+                payload["pct_src"] = (
+                    "A" if str(payload.get("pe_pct_5y", "")).strip() else ""
+                )
             else:
                 payload = None
         # B 源兜底：只在 A 源没有可用 PE 分位时才读 Wind 名单表
         if payload is None or not str(payload.get("pe_pct_5y", "")).strip():
-            path_b = self._latest_csv_at_or_before(VALUATION_SUBDIR, PCT_WATCHLIST_PREFIX, as_of)
+            path_b = self._latest_csv_at_or_before(
+                VALUATION_SUBDIR, PCT_WATCHLIST_PREFIX, as_of
+            )
             raw_b: dict[str, Any] | None = None
             if path_b is not None:
-                index_b = self._load_indexed("pct_watchlist", path_b, PCT_WATCHLIST_COLUMNS)
+                index_b = self._load_indexed(
+                    "pct_watchlist", path_b, PCT_WATCHLIST_COLUMNS
+                )
                 raw_b = index_b.get(code)
             if raw_b is not None and path_b is not None:
                 payload = dict(raw_b)
-                source_date = path_b.stem[len(PCT_WATCHLIST_PREFIX):]
+                source_date = path_b.stem[len(PCT_WATCHLIST_PREFIX) :]
                 payload["source_date"] = source_date
                 payload["pct_src"] = "B"
             elif payload is not None:

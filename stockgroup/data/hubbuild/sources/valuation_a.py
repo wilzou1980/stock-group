@@ -168,7 +168,11 @@ def _load_snapshot_map(
     副作用：`live` 分支发起 HTTPS 请求。
     """
     if hub_root is not None:
-        path = hub_root / SNAPSHOT_SUBDIR / f"{SNAPSHOT_PREFIX}_{day.strftime('%Y%m%d')}.csv"
+        path = (
+            hub_root
+            / SNAPSHOT_SUBDIR
+            / f"{SNAPSHOT_PREFIX}_{day.strftime('%Y%m%d')}.csv"
+        )
         if path.is_file():
             rows = csvio.read_csv(path, contracts.SNAPSHOT_COLUMNS)
             return {row["code"]: row for row in rows}, "built"

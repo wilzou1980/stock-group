@@ -32,7 +32,9 @@ OP_TYPE_TAKE_PROFIT: str = "止盈"
 OP_TYPE_STOP_LOSS: str = "止损"
 
 # 合法成交类型集合，对应 ck_trade_op_type
-VALID_OP_TYPES: frozenset[str] = frozenset({OP_TYPE_BUY, OP_TYPE_TAKE_PROFIT, OP_TYPE_STOP_LOSS})
+VALID_OP_TYPES: frozenset[str] = frozenset(
+    {OP_TYPE_BUY, OP_TYPE_TAKE_PROFIT, OP_TYPE_STOP_LOSS}
+)
 
 # 甲的三条结构线类型；三条线**各自独立计数**，不得合并成一个计数器（contract §2.5）
 LINE_STOP_PRICE: str = "止损价"
@@ -168,7 +170,9 @@ class Holding:
         副作用：无（纯计算）。
         """
         if self.cost_px_cents <= 0:
-            raise ValueError(f"{self.code} 含费成本价必须为正，实得 {self.cost_px_cents} 分")
+            raise ValueError(
+                f"{self.code} 含费成本价必须为正，实得 {self.cost_px_cents} 分"
+            )
         # 用 Decimal 走定点乘法，避免 float 在 0.95 这种二进制无限小数上带误差
         line = (Decimal(self.cost_px_cents) * Decimal("0.95")).quantize(
             _PRICE_STEP, rounding=ROUND_HALF_UP
@@ -305,7 +309,9 @@ class TraderReport:
     # 次日交易计划
     next_plan: list[str] = field(default_factory=list)
 
-    def ratio_step_cents_to_pct(self, numerator_cents: int, denominator_cents: int) -> Decimal:
+    def ratio_step_cents_to_pct(
+        self, numerator_cents: int, denominator_cents: int
+    ) -> Decimal:
         """把「分子分 / 分母分」换算成百分点，保留 4 位小数。
 
         功能：

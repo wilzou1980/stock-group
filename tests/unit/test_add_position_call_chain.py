@@ -239,7 +239,9 @@ def test_third_batch_cap_is_strictly_below_cumulative_formula() -> None:
     cumulative = first + second
     contract_cap = addposition.per_batch_cap_cents(budget, second)
     wrong_cap = addposition.per_batch_cap_cents(budget, cumulative)
-    assert contract_cap == 1_706_667, f"上一批口径应为 1,706,667 分，实得 {contract_cap}"
+    assert contract_cap == 1_706_667, (
+        f"上一批口径应为 1,706,667 分，实得 {contract_cap}"
+    )
     assert wrong_cap == 2_222_222, f"累计口径应为 2,222,222 分，实得 {wrong_cap}"
     assert wrong_cap > contract_cap, "累计口径必须更宽（这正是 W57 抓到的缺陷方向）"
 

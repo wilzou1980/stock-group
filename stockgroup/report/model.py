@@ -582,7 +582,9 @@ def as_int(value: Any, field_name: str) -> int:
     副作用：无。
     """
     if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"字段 {field_name} 必须是整数，收到 {type(value).__name__}: {value!r}")
+        raise TypeError(
+            f"字段 {field_name} 必须是整数，收到 {type(value).__name__}: {value!r}"
+        )
     return int(value)
 
 

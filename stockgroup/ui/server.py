@@ -149,9 +149,7 @@ def _reclaim_db_sidecars() -> list[str]:
     if not db_path.is_file():
         return []
     present = [
-        suffix
-        for suffix in _DB_SIDECAR_SUFFIXES
-        if Path(f"{db_path}{suffix}").exists()
+        suffix for suffix in _DB_SIDECAR_SUFFIXES if Path(f"{db_path}{suffix}").exists()
     ]
     if not present:
         return []
@@ -172,11 +170,7 @@ def _reclaim_db_sidecars() -> list[str]:
         # 别的进程正占着库时，回收失败不影响本次响应，也不动它的文件
         sys.stderr.write(f"回收库旁挂失败（忽略）：{exc!r}\n")
         return []
-    return [
-        suffix
-        for suffix in present
-        if not Path(f"{db_path}{suffix}").exists()
-    ]
+    return [suffix for suffix in present if not Path(f"{db_path}{suffix}").exists()]
 
 
 class _OriginRejected(Exception):
@@ -598,8 +592,14 @@ def _status_snapshot(server: Any) -> dict[str, Any]:
         and aborted.get("compact") == compact
         and snap["progress"]["state"] == "NOT_STARTED"
     ):
-        snap["progress"] = {"state": "ABORTED", "progress": None, "lock_held": False,
-                            "stalled": False, "error": None, "path": None}
+        snap["progress"] = {
+            "state": "ABORTED",
+            "progress": None,
+            "lock_held": False,
+            "stalled": False,
+            "error": None,
+            "path": None,
+        }
     # 读到终态（SUCCESS/FAILED）后就清掉本次启动记录，避免旧的已启动日期长期
     # 盖住后续新交易日；清掉之后下一次请求自然回落到最新交易日口径。
     # 成功的那一轮顺手把启动前快照删掉：它再也不会被用到，而一份就是整个库。
@@ -729,8 +729,7 @@ def _run_completed_payload(as_of: str, command: str) -> dict[str, Any]:
         "started": False,
         "completed": True,
         "reason": (
-            f"该交易日（{as_of}）已完成，未重跑；"
-            f"要重跑请用 run {as_of} --force"
+            f"该交易日（{as_of}）已完成，未重跑；要重跑请用 run {as_of} --force"
         ),
         "date": as_of,
         "date_source": "bar",
@@ -846,7 +845,9 @@ class _BoardHandler(BaseHTTPRequestHandler):
         if payload:
             self.wfile.write(payload)
 
-    def _send_text(self, status: int, body: str, content_type: str = "text/html; charset=utf-8") -> None:
+    def _send_text(
+        self, status: int, body: str, content_type: str = "text/html; charset=utf-8"
+    ) -> None:
         """发送文本响应。
 
         功能：UTF-8 编码后走 _send_bytes。
@@ -985,7 +986,9 @@ class _BoardHandler(BaseHTTPRequestHandler):
             return False
         self._check_origin()
         if path == API_STATUS_PATH:
-            self._send_json(HTTPStatus.OK, render_run_status(_status_snapshot(self.server)))
+            self._send_json(
+                HTTPStatus.OK, render_run_status(_status_snapshot(self.server))
+            )
             return True
         if path == API_PORTFOLIO_PATH:
             self._serve_portfolio(query or {})
@@ -1214,7 +1217,9 @@ class _BoardHandler(BaseHTTPRequestHandler):
         异常：无。
         副作用：写响应。
         """
-        self._send_json(status, _dumps(_run_failed_payload(as_of, command, reason, **extra)))
+        self._send_json(
+            status, _dumps(_run_failed_payload(as_of, command, reason, **extra))
+        )
 
     def _handle_abort_request(self) -> None:
         """处理 /api/run/abort：终止本次界面启动的子进程，并回滚库与当日产物。
@@ -1253,11 +1258,18 @@ class _BoardHandler(BaseHTTPRequestHandler):
 
         exit_code = _terminate_process(proc)
         try:
-            facts = rollback.restore(snapshot) if isinstance(
-                snapshot, rollback.Snapshot
-            ) else {"db_restored": False, "outputs_action": "kept",
-                   "collect_action": "kept", "removed_files": [],
-                   "restored_files": [], "db_sha256": ""}
+            facts = (
+                rollback.restore(snapshot)
+                if isinstance(snapshot, rollback.Snapshot)
+                else {
+                    "db_restored": False,
+                    "outputs_action": "kept",
+                    "collect_action": "kept",
+                    "removed_files": [],
+                    "restored_files": [],
+                    "db_sha256": "",
+                }
+            )
         except (OSError, sqlite3.Error) as exc:
             # 回滚失败必须如实报「未回滚」，不能杀完进程就宣称已还原
             self.log_message("POST %s 回滚失败：%r", self.path, exc)
@@ -1266,14 +1278,16 @@ class _BoardHandler(BaseHTTPRequestHandler):
             _record_aborted_run(self.server, as_of)
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                _dumps({
-                    "ok": False,
-                    "aborted": True,
-                    "rolled_back": False,
-                    "as_of": as_of,
-                    "exit_code": exit_code,
-                    "error": f"子进程已终止，但回滚失败：{exc}",
-                }),
+                _dumps(
+                    {
+                        "ok": False,
+                        "aborted": True,
+                        "rolled_back": False,
+                        "as_of": as_of,
+                        "exit_code": exit_code,
+                        "error": f"子进程已终止，但回滚失败：{exc}",
+                    }
+                ),
             )
             return
 
@@ -1282,20 +1296,22 @@ class _BoardHandler(BaseHTTPRequestHandler):
         _record_aborted_run(self.server, as_of)
         self._send_json(
             HTTPStatus.OK,
-            _dumps({
-                "ok": True,
-                "aborted": True,
-                "rolled_back": bool(facts.get("db_restored"))
-                or facts.get("outputs_action") in ("restored", "removed"),
-                "as_of": as_of,
-                "exit_code": exit_code,
-                "db_restored": facts.get("db_restored"),
-                "outputs_action": facts.get("outputs_action"),
-                "collect_action": facts.get("collect_action"),
-                "removed_files": facts.get("removed_files"),
-                "restored_files": facts.get("restored_files"),
-                "reason": "已终止并回滚到启动前状态",
-            }),
+            _dumps(
+                {
+                    "ok": True,
+                    "aborted": True,
+                    "rolled_back": bool(facts.get("db_restored"))
+                    or facts.get("outputs_action") in ("restored", "removed"),
+                    "as_of": as_of,
+                    "exit_code": exit_code,
+                    "db_restored": facts.get("db_restored"),
+                    "outputs_action": facts.get("outputs_action"),
+                    "collect_action": facts.get("collect_action"),
+                    "removed_files": facts.get("removed_files"),
+                    "restored_files": facts.get("restored_files"),
+                    "reason": "已终止并回滚到启动前状态",
+                }
+            ),
         )
 
     def _reply_abort_failure(self, status: int, reason: str, **extra: Any) -> None:
@@ -1429,7 +1445,9 @@ class _BoardHandler(BaseHTTPRequestHandler):
         )
 
 
-def create_server(port: int = DEFAULT_PORT, *, quiet: bool = True) -> ThreadingHTTPServer:
+def create_server(
+    port: int = DEFAULT_PORT, *, quiet: bool = True
+) -> ThreadingHTTPServer:
     """创建只绑回环的看板服务（尚未 serve_forever）。
 
     功能：构造 ThreadingHTTPServer 实例并注入 quiet 开关；地址恒为 127.0.0.1。

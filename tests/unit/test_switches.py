@@ -48,7 +48,9 @@ REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 
 # 项目解释器（3.12.14）。不能只用 sys.executable：裸 python 是 3.15.2，
 # vendor 里的轮子是 cp312，版本不同会让行为漂移（团队规范明文规定）
-PY_EXE: str = "D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+PY_EXE: str = (
+    "D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+)
 
 # 九模块固定顺序（契约 §14.2：序 1 ingest 到序 9 run）
 EXPECTED_ORDER: tuple[str, ...] = (

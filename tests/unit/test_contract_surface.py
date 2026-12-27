@@ -79,7 +79,9 @@ def test_usage_error_exists_and_subclasses_exception() -> None:
     副作用：无。
     """
     errors = importlib.import_module("stockgroup.errors")
-    assert hasattr(errors, "UsageError"), "stockgroup.errors 缺少 UsageError（cli-contracts.md §9）"
+    assert hasattr(errors, "UsageError"), (
+        "stockgroup.errors 缺少 UsageError（cli-contracts.md §9）"
+    )
     usage_error = errors.UsageError
     assert isinstance(usage_error, type) and issubclass(usage_error, Exception), (
         "UsageError 必须是继承 Exception 的类"
@@ -96,7 +98,9 @@ def test_gate_failure_exists_and_subclasses_exception() -> None:
     副作用：无。
     """
     errors = importlib.import_module("stockgroup.errors")
-    assert hasattr(errors, "GateFailure"), "stockgroup.errors 缺少 GateFailure（cli-contracts.md §6）"
+    assert hasattr(errors, "GateFailure"), (
+        "stockgroup.errors 缺少 GateFailure（cli-contracts.md §6）"
+    )
     gate_failure = errors.GateFailure
     assert isinstance(gate_failure, type) and issubclass(gate_failure, Exception), (
         "GateFailure 必须是继承 Exception 的类"
@@ -113,6 +117,12 @@ def test_usage_error_and_gate_failure_are_distinguishable() -> None:
     副作用：无。
     """
     errors = importlib.import_module("stockgroup.errors")
-    assert errors.UsageError is not errors.GateFailure, "UsageError 与 GateFailure 不得是同一个类"
-    assert not issubclass(errors.UsageError, errors.GateFailure), "UsageError 不得是 GateFailure 的子类"
-    assert not issubclass(errors.GateFailure, errors.UsageError), "GateFailure 不得是 UsageError 的子类"
+    assert errors.UsageError is not errors.GateFailure, (
+        "UsageError 与 GateFailure 不得是同一个类"
+    )
+    assert not issubclass(errors.UsageError, errors.GateFailure), (
+        "UsageError 不得是 GateFailure 的子类"
+    )
+    assert not issubclass(errors.GateFailure, errors.UsageError), (
+        "GateFailure 不得是 UsageError 的子类"
+    )

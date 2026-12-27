@@ -82,7 +82,15 @@ def _seed(conn: sqlite3.Connection, peak_cents: int, peak_date: str) -> None:
         "INSERT INTO ratchet (code, account_id, peak_close_cents, peak_date,"
         " chandelier_cents, created_at, updated_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ("600036", "rightlong", peak_cents, peak_date, peak_cents - 200, "2026-12-05 00:00:00", "2026-12-05 00:00:00"),
+        (
+            "600036",
+            "rightlong",
+            peak_cents,
+            peak_date,
+            peak_cents - 200,
+            "2026-12-05 00:00:00",
+            "2026-12-05 00:00:00",
+        ),
     )
     conn.commit()
 
@@ -118,13 +126,16 @@ def test_ratchet_rises_on_new_high() -> None:
     conn = _open_db()
     try:
         _seed(conn, peak_cents=4_100, peak_date="2026-12-01")
-        conn.execute(UPDATE_SQL, {
-            "peak_cents": 4_250,
-            "peak_date": "2026-12-04",
-            "chandelier_cents": 4_050,
-            "code": "600036",
-            "account_id": "rightlong",
-        })
+        conn.execute(
+            UPDATE_SQL,
+            {
+                "peak_cents": 4_250,
+                "peak_date": "2026-12-04",
+                "chandelier_cents": 4_050,
+                "code": "600036",
+                "account_id": "rightlong",
+            },
+        )
         conn.commit()
         assert _peak(conn) == 4_250, f"新高应把峰值抬到 4250 分，实得 {_peak(conn)}"
     finally:
@@ -144,15 +155,20 @@ def test_ratchet_never_falls_on_lower_price() -> None:
     conn = _open_db()
     try:
         _seed(conn, peak_cents=4_250, peak_date="2026-12-04")
-        conn.execute(UPDATE_SQL, {
-            "peak_cents": 3_900,
-            "peak_date": "2026-12-05",
-            "chandelier_cents": 3_700,
-            "code": "600036",
-            "account_id": "rightlong",
-        })
+        conn.execute(
+            UPDATE_SQL,
+            {
+                "peak_cents": 3_900,
+                "peak_date": "2026-12-05",
+                "chandelier_cents": 3_700,
+                "code": "600036",
+                "account_id": "rightlong",
+            },
+        )
         conn.commit()
-        assert _peak(conn) == 4_250, f"价格回落不得下移棘轮，实得 {_peak(conn)}（应为 4250）"
+        assert _peak(conn) == 4_250, (
+            f"价格回落不得下移棘轮，实得 {_peak(conn)}（应为 4250）"
+        )
     finally:
         conn.close()
 
@@ -169,13 +185,16 @@ def test_ratchet_unchanged_on_equal_price() -> None:
     conn = _open_db()
     try:
         _seed(conn, peak_cents=4_250, peak_date="2026-12-04")
-        conn.execute(UPDATE_SQL, {
-            "peak_cents": 4_250,
-            "peak_date": "2026-12-05",
-            "chandelier_cents": 4_050,
-            "code": "600036",
-            "account_id": "rightlong",
-        })
+        conn.execute(
+            UPDATE_SQL,
+            {
+                "peak_cents": 4_250,
+                "peak_date": "2026-12-05",
+                "chandelier_cents": 4_050,
+                "code": "600036",
+                "account_id": "rightlong",
+            },
+        )
         conn.commit()
         row = conn.execute(
             "SELECT peak_date FROM ratchet WHERE code = ? AND account_id = ?",
@@ -204,7 +223,15 @@ def test_ratchet_unique_per_code_and_account() -> None:
                 "INSERT INTO ratchet (code, account_id, peak_close_cents, peak_date,"
                 " chandelier_cents, created_at, updated_at)"
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                ("600036", "rightlong", 4_300, "2026-12-05", 4_100, "2026-12-05 00:00:00", "2026-12-05 00:00:00"),
+                (
+                    "600036",
+                    "rightlong",
+                    4_300,
+                    "2026-12-05",
+                    4_100,
+                    "2026-12-05 00:00:00",
+                    "2026-12-05 00:00:00",
+                ),
             )
     finally:
         conn.close()
@@ -226,15 +253,24 @@ def test_ratchet_allows_same_code_in_different_accounts() -> None:
             "INSERT INTO ratchet (code, account_id, peak_close_cents, peak_date,"
             " chandelier_cents, created_at, updated_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            ("600036", "leftlong", 4_100, "2026-12-03", 3_900, "2026-12-05 00:00:00", "2026-12-05 00:00:00"),
+            (
+                "600036",
+                "leftlong",
+                4_100,
+                "2026-12-03",
+                3_900,
+                "2026-12-05 00:00:00",
+                "2026-12-05 00:00:00",
+            ),
         )
         conn.commit()
         rows = conn.execute(
             "SELECT account_id, peak_close_cents FROM ratchet WHERE code = ? ORDER BY account_id",
             ("600036",),
         ).fetchall()
-        assert [tuple(r) for r in rows] == [("leftlong", 4_100), ("rightlong", 4_250)], (
-            f"两个账户应各留一行且各自独立，实得 {rows!r}"
-        )
+        assert [tuple(r) for r in rows] == [
+            ("leftlong", 4_100),
+            ("rightlong", 4_250),
+        ], f"两个账户应各留一行且各自独立，实得 {rows!r}"
     finally:
         conn.close()

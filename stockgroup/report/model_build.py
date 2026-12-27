@@ -46,7 +46,9 @@ from stockgroup.report.model import (
 )
 
 
-def build_account(payload: dict[str, Any], prev_total_cents: int | None) -> AccountSummary:
+def build_account(
+    payload: dict[str, Any], prev_total_cents: int | None
+) -> AccountSummary:
     """把一个 `trader` 载荷装配成 `AccountSummary`。
 
     功能：逐字段取值并做类型检查；仓位与收益率全部由本结构派生，不在载荷里另取。
@@ -69,7 +71,9 @@ def build_account(payload: dict[str, Any], prev_total_cents: int | None) -> Acco
     expected_name = config.ACCOUNT_TRADER_NAMES.get(trader_id, "")
     actual_name = str(payload["trader"])
     if expected_name and expected_name != actual_name:
-        raise ValueError(f"账户 {trader_id} 的中文名不符：配置为 {expected_name}，载荷为 {actual_name}")
+        raise ValueError(
+            f"账户 {trader_id} 的中文名不符：配置为 {expected_name}，载荷为 {actual_name}"
+        )
 
     holdings = tuple(
         HoldingLine(
@@ -78,14 +82,18 @@ def build_account(payload: dict[str, Any], prev_total_cents: int | None) -> Acco
             qty=as_int(item["qty"], "holdings.qty"),
             cost_px_cents=as_int(item["cost_px_cents"], "holdings.cost_px_cents"),
             last_cents=(
-                None if item["last_cents"] is None else as_int(item["last_cents"], "holdings.last_cents")
+                None
+                if item["last_cents"] is None
+                else as_int(item["last_cents"], "holdings.last_cents")
             ),
             market_value_cents=(
                 None
                 if item["market_value_cents"] is None
                 else as_int(item["market_value_cents"], "holdings.market_value_cents")
             ),
-            stop_price_cents=as_int(item["stop_price_cents"], "holdings.stop_price_cents"),
+            stop_price_cents=as_int(
+                item["stop_price_cents"], "holdings.stop_price_cents"
+            ),
         )
         for item in payload["holdings"]
     )
@@ -98,7 +106,9 @@ def build_account(payload: dict[str, Any], prev_total_cents: int | None) -> Acco
             source=str(item["source"]),
             op_type=str(item["op_type"]),
             price_cents=(
-                None if item["price_cents"] is None else as_int(item["price_cents"], "orders.price_cents")
+                None
+                if item["price_cents"] is None
+                else as_int(item["price_cents"], "orders.price_cents")
             ),
             deferred=bool(item["deferred"]),
             close_reason=str(item.get("close_reason") or ""),
@@ -185,9 +195,9 @@ def build_team(accounts: tuple[AccountSummary, ...]) -> TeamSummary:
     total_asset = sum(item.total_asset_cents for item in accounts)
     profit_day = sum(item.profit_day_cents for item in accounts)
     # 累计收益率分母恒为三份本金之和，不随总资产漂移（与 ledger.cumulative_return_pct 同口径）
-    cum_pct = ((Decimal(total_asset) / Decimal(principal) - Decimal(1)) * PERCENT_BASE).quantize(
-        RATIO_STEP, rounding=ROUND_HALF_UP
-    )
+    cum_pct = (
+        (Decimal(total_asset) / Decimal(principal) - Decimal(1)) * PERCENT_BASE
+    ).quantize(RATIO_STEP, rounding=ROUND_HALF_UP)
     if team_prev is None or team_prev <= 0:
         day_pct = Decimal(0).quantize(RATIO_STEP)
     else:
@@ -314,7 +324,9 @@ def build_funnel(stat: dict[str, int]) -> FunnelStat:
     )
 
 
-def check_team_balance(accounts: tuple[AccountSummary, ...], team: TeamSummary) -> str | None:
+def check_team_balance(
+    accounts: tuple[AccountSummary, ...], team: TeamSummary
+) -> str | None:
     """自检项 `team_balance`：三账户与团队的两条资产等式是否成立。
 
     功能：逐账户校验 `总资产 == 现金 + 市值`（式①），再校验团队
@@ -337,9 +349,7 @@ def check_team_balance(accounts: tuple[AccountSummary, ...], team: TeamSummary) 
         left = item.total_asset_cents
         right = item.cash_cents + item.market_value_cents
         if left != right:
-            return (
-                f"{item.trader_name} 式①不平：总资产 {left} ≠ 现金+市值 {right}（差 {left - right} 分）"
-            )
+            return f"{item.trader_name} 式①不平：总资产 {left} ≠ 现金+市值 {right}（差 {left - right} 分）"
     team_left = team.total_asset_cents
     team_right = team.cash_cents + team.market_value_cents
     if team_left != team_right:
@@ -365,7 +375,13 @@ def check_funnel(funnel: FunnelStat) -> str | None:
     异常：无。
     副作用：无。
     """
-    left = funnel.qual - funnel.no_data - funnel.too_short - funnel.pool_out - funnel.no_shape
+    left = (
+        funnel.qual
+        - funnel.no_data
+        - funnel.too_short
+        - funnel.pool_out
+        - funnel.no_shape
+    )
     if left != funnel.graded:
         return (
             f"漏斗不闭合：qual {funnel.qual} − no_data {funnel.no_data} − too_short "

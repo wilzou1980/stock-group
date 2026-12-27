@@ -53,7 +53,9 @@ from stockgroup.errors import GateFailure
 from stockgroup.traders import get_trader_class
 
 # 临时用例根目录：放仓库 data/tmp 下（已 gitignore），避开系统临时区 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_settle_sells"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_settle_sells"
+)
 
 # 仓库根：CLI 子进程的工作目录，`-m stockgroup` 靠它找到包
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
@@ -86,7 +88,9 @@ PARTIAL_NOW_UTC: str = "2026-12-13 01:00:00"
 FOUR_TABLES: tuple[str, ...] = ("trade", "holding", "ratchet", "stopcount")
 
 # 生产解释器：CLI 子进程用，避免与 pytest 进程的解释器差异
-PY_EXE: str = "D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+PY_EXE: str = (
+    "D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+)
 
 # 落库段的固定时间戳：只作 `created_at`/`updated_at` 取值，不参与任何判定
 NOW_UTC: str = "2026-12-12 00:00:00"
@@ -480,7 +484,9 @@ def test_partial_holding_deducts_cost_and_rounds_half_up(case_dir: Path) -> None
     # ② 成本总额 = 原值 − ROUND_HALF_UP(成本价 × 卖出股数)
     assert after[1] == 6459500 - 4306 * 500
     # ③ 剩余成本价 = ROUND_HALF_UP(剩余成本总额 / 剩余股数)，.5 进位到 4307
-    assert after[2] == 4307, "4306.5 必须按 ROUND_HALF_UP 进位成 4307（内置 round 会得 4306）"
+    assert after[2] == 4307, (
+        "4306.5 必须按 ROUND_HALF_UP 进位成 4307（内置 round 会得 4306）"
+    )
     # ④ 时间戳写成传入的 now_utc
     assert after[3] == PARTIAL_NOW_UTC
     # ⑤ results 里追加了一条 holding/update 回执
@@ -605,7 +611,10 @@ def test_commit_flag_absent_by_default() -> None:
     # help 文案必须写明「默认 false」（契约 §八 防误操作要求）
     commit_action = next(
         action
-    for action in cast("Any", parser._subparsers)._group_actions[0].choices["trader"]._actions
+        for action in cast("Any", parser._subparsers)
+        ._group_actions[0]
+        .choices["trader"]
+        ._actions
         if action.dest == "commit"
     )
     assert "默认 false" in commit_action.help
@@ -710,9 +719,7 @@ def test_cli_gate_failure_exits_two(
 
     monkeypatch.setattr(trader_run, "settle_sells", _raise)
 
-    exit_code = cli_main(
-        ["trader", TRADER_ID, AS_OF, "--db", str(db_path), "--commit"]
-    )
+    exit_code = cli_main(["trader", TRADER_ID, AS_OF, "--db", str(db_path), "--commit"])
 
     assert exit_code == 2
     assert _counts(db_path) == before_counts

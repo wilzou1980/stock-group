@@ -56,6 +56,7 @@ from tests.unit import _hub_sandbox
 # 仓库根：子进程跑 CLI 时的 cwd，也是 `python -m stockgroup` 能 import 到的前提
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 
+
 def _judgement(**overrides: object) -> StockJudgement:
     """造一只十判据全过的票，供单测按需覆盖个别字段。
 
@@ -148,13 +149,9 @@ def _result(*rows: StockJudgement, pool: int) -> ScreenResult:
 def test_grade_a_requires_p1_or_p2_not_pany() -> None:
     """A 档必须 `(P1 or P2)`，P3 单独成立不算——S-Q-04 用户已裁定。"""
     # P1/P2 皆假、P3 真：pAny 为真但 pShort 为假 → 只能到 B，不许升 A
-    assert grade(
-        f_all=True, m_pass=3, p_short=False, p_any=True, m1_known=True
-    ) == "B"
+    assert grade(f_all=True, m_pass=3, p_short=False, p_any=True, m1_known=True) == "B"
     # P1 真即够
-    assert grade(
-        f_all=True, m_pass=3, p_short=True, p_any=True, m1_known=True
-    ) == "A"
+    assert grade(f_all=True, m_pass=3, p_short=True, p_any=True, m1_known=True) == "A"
 
 
 def test_grade_b_and_c_differ_only_by_p_any() -> None:
@@ -165,16 +162,12 @@ def test_grade_b_and_c_differ_only_by_p_any() -> None:
 
 def test_grade_m1_unknown_falls_to_d_even_with_everything_else_true() -> None:
     """`m1_known` 为假必落 D——这条是 S-5b 的结构性保证，不许靠计数补救。"""
-    assert grade(
-        f_all=True, m_pass=3, p_short=True, p_any=True, m1_known=False
-    ) == "D"
+    assert grade(f_all=True, m_pass=3, p_short=True, p_any=True, m1_known=False) == "D"
 
 
 def test_grade_f_all_false_always_d() -> None:
     """F 不全过一律 D，即使 M 全过、P 全真。"""
-    assert grade(
-        f_all=False, m_pass=3, p_short=True, p_any=True, m1_known=True
-    ) == "D"
+    assert grade(f_all=False, m_pass=3, p_short=True, p_any=True, m1_known=True) == "D"
 
 
 def test_m1_known_is_m1_is_not_none_not_m1_mode() -> None:
@@ -240,7 +233,9 @@ def test_detail_columns_match_design_22_plus_m1_known() -> None:
 
 def test_rows_to_csv_lines_writes_empty_for_unknown_m1() -> None:
     """三态 M1 的「不可判」写空串，不写 0——写 0 会把「无数据」烧进明细。"""
-    probe = _result(_judgement(m1=None, m1_mode=M1_NONE, tier_main="D", tier_east="D"), pool=1)
+    probe = _result(
+        _judgement(m1=None, m1_mode=M1_NONE, tier_main="D", tier_east="D"), pool=1
+    )
     line = rows_to_csv_lines(probe)[0]
     index = {name: pos for pos, name in enumerate(detail_columns())}
     assert line[index["m1"]] == ""
@@ -251,7 +246,8 @@ def test_rows_to_csv_lines_writes_empty_for_unknown_m1() -> None:
 def test_rows_to_csv_lines_keeps_missing_semicolon_joined() -> None:
     """`missing` 多列用分号连接，空则空串。"""
     probe = _result(
-        _judgement(missing=("cf_to_np", "deduct_q"), tier_main="D", tier_east="D"), pool=1
+        _judgement(missing=("cf_to_np", "deduct_q"), tier_main="D", tier_east="D"),
+        pool=1,
     )
     line = rows_to_csv_lines(probe)[0]
     index = detail_columns().index("missing")
@@ -305,7 +301,9 @@ def test_self_check_catches_a_tier_without_p1_p2() -> None:
 
 def test_self_check_catches_none_split_mismatch() -> None:
     """S-11：none 的两成因（suspended + no_source）合计与 none 不等必须被抓出来。"""
-    probe = _result(_judgement(m1=None, m1_mode=M1_NONE, tier_main="D", tier_east="D"), pool=1)
+    probe = _result(
+        _judgement(m1=None, m1_mode=M1_NONE, tier_main="D", tier_east="D"), pool=1
+    )
     # 故意把成因挪走一只，制造不成立
     probe.m1_mode_none_no_source = 0
     ok, problems = self_check(probe)
@@ -377,7 +375,9 @@ def _run_cli(arguments: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.skipif(not config.DB_PATH.is_file(), reason="行情库缺失，无法验证库不存在分支")
+@pytest.mark.skipif(
+    not config.DB_PATH.is_file(), reason="行情库缺失，无法验证库不存在分支"
+)
 def test_screen_missing_db_exits_3() -> None:
     """库文件不存在属于「数据没到」，退 3 而不是 1 或 2（附录 B）。"""
     missing = PROJECT_ROOT / "data" / "tmp" / "w161" / "no_such.db"
@@ -436,21 +436,35 @@ def _assert_rows_match_expectation(day: str, result: ScreenResult) -> None:
             f"{code} 档位 {got.tier_main}/{got.tier_east}，"
             f"期望 {want.tier_main}/{want.tier_east}"
         )
-        assert got.m1_mode == want.mode, f"{code} m1_mode={got.m1_mode}，期望 {want.mode}"
+        assert got.m1_mode == want.mode, (
+            f"{code} m1_mode={got.m1_mode}，期望 {want.mode}"
+        )
         assert got.is_limit_up is (want.limit == "up"), f"{code} 涨停标记不符"
         assert got.is_limit_down is (want.limit == "down"), f"{code} 跌停标记不符"
 
 
-def _assert_summary_matches(day: str, result: ScreenResult, summary: dict[str, int]) -> None:
+def _assert_summary_matches(
+    day: str, result: ScreenResult, summary: dict[str, int]
+) -> None:
     """比对聚合计数：两套四档、m1_mode 三支与两条成因、涨跌停数。"""
     assert result.pool == summary["pool"]
-    assert (result.main.tier_a, result.main.tier_b, result.main.tier_c, result.main.tier_d) == (
+    assert (
+        result.main.tier_a,
+        result.main.tier_b,
+        result.main.tier_c,
+        result.main.tier_d,
+    ) == (
         summary["main_a"],
         summary["main_b"],
         summary["main_c"],
         summary["main_d"],
     )
-    assert (result.east.tier_a, result.east.tier_b, result.east.tier_c, result.east.tier_d) == (
+    assert (
+        result.east.tier_a,
+        result.east.tier_b,
+        result.east.tier_c,
+        result.east.tier_d,
+    ) == (
         summary["east_a"],
         summary["east_b"],
         summary["east_c"],
@@ -519,11 +533,17 @@ def test_screen_unknown_m1_never_in_active_tiers() -> None:
         assert result.pool == 10, f"{day} 可交易池 {result.pool} 只，沙箱夹具没造齐"
         for judgement in result.rows:
             if judgement.m1 is None:
-                assert judgement.tier_main == "D", f"{judgement.code} 落 {judgement.tier_main}"
+                assert judgement.tier_main == "D", (
+                    f"{judgement.code} 落 {judgement.tier_main}"
+                )
             if judgement.m1_east is None:
-                assert judgement.tier_east == "D", f"{judgement.code} 落 {judgement.tier_east}"
+                assert judgement.tier_east == "D", (
+                    f"{judgement.code} 落 {judgement.tier_east}"
+                )
             if judgement.m1_mode == M1_NONE:
-                assert judgement.tier_main == "D", f"{judgement.code} 落 {judgement.tier_main}"
+                assert judgement.tier_main == "D", (
+                    f"{judgement.code} 落 {judgement.tier_main}"
+                )
 
 
 def test_screen_limit_counts_match_snapshot_four_prices() -> None:

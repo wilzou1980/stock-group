@@ -176,7 +176,9 @@ def _run_all(args: argparse.Namespace) -> list[checks.K1Result]:
         raise DataMissingError(f"行情源目录不存在：{_display_path(src_root)}")
     db_path = _db_path(args)
     if not db_path.is_file():
-        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+        raise DataMissingError(
+            f"数据库文件不存在：{_display_path(db_path)}，请先执行 init"
+        )
 
     index = k1_source.scan_source(src_root)
     if index.files == 0:

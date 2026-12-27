@@ -39,12 +39,20 @@ def _holding(code: str, profit: int, name: str = "样本") -> dict[str, object]:
     副作用：无。
     """
     return {
-        "code": code, "name": name, "account_id": "rightlong",
-        "account_name": "右侧长期持有", "trader": None, "qty": 3500,
-        "cost_total_cents": 5801240, "cost_px_cents": 1657,
-        "stop_price_cents": 1500, "neckline_cents": 1700,
-        "buy_date": "2026-12-08", "last_cents": 1756,
-        "market_value_cents": 6146000, "profit_cents": profit,
+        "code": code,
+        "name": name,
+        "account_id": "rightlong",
+        "account_name": "右侧长期持有",
+        "trader": None,
+        "qty": 3500,
+        "cost_total_cents": 5801240,
+        "cost_px_cents": 1657,
+        "stop_price_cents": 1500,
+        "neckline_cents": 1700,
+        "buy_date": "2026-12-08",
+        "last_cents": 1756,
+        "market_value_cents": 6146000,
+        "profit_cents": profit,
     }
 
 
@@ -57,8 +65,12 @@ def test_holdings_table_cents_to_yuan_and_sign_color() -> None:
     异常：不符即 AssertionError。
     副作用：无。
     """
-    ui = {"holdings": {"rows": [_holding("002155", 344760), _holding("600036", -12345)],
-                       "price_date": PRICE_DATE}}
+    ui = {
+        "holdings": {
+            "rows": [_holding("002155", 344760), _holding("600036", -12345)],
+            "price_date": PRICE_DATE,
+        }
+    }
     html = _holdings_table(ui)
     assert "61,460.00" in html  # 市值 6,146,000 分
     assert "3,447.60" in html  # 浮盈 344,760 分
@@ -104,9 +116,20 @@ def test_curve_block_with_points_renders_rows() -> None:
     异常：不符即 AssertionError。
     副作用：无。
     """
-    html = _curve_block({"equity": {"ok": True, "points": [
-        {"date": "2026-12-11", "total_asset_cents": 20000000, "nav_pct": "0.00"},
-    ]}})
+    html = _curve_block(
+        {
+            "equity": {
+                "ok": True,
+                "points": [
+                    {
+                        "date": "2026-12-11",
+                        "total_asset_cents": 20000000,
+                        "nav_pct": "0.00",
+                    },
+                ],
+            }
+        }
+    )
     assert "200,000.00" in html
     assert "2026-12-11" in html
 
@@ -120,19 +143,43 @@ def test_gates_block_three_status_colors() -> None:
     异常：不符即 AssertionError。
     副作用：无。
     """
-    ui = {"gates": {"ok": True, "as_of": PRICE_DATE, "generated_at": "2026-12-11T19:55:00Z",
-                    "items": [
-                        {"key": "k1", "label": "团队四式", "status": "PASS",
-                         "message": "ok", "blocks_downstream": False, "stage": "gate"},
-                        {"key": "k2", "label": "漏斗闭合", "status": "FAIL",
-                         "message": "差 3 只", "blocks_downstream": True, "stage": "gate"},
-                        {"key": "k3", "label": "附件指纹", "status": "DEFERRED",
-                         "message": "未跑到", "blocks_downstream": False, "stage": "review"},
-                    ]}}
+    ui = {
+        "gates": {
+            "ok": True,
+            "as_of": PRICE_DATE,
+            "generated_at": "2026-12-11T19:55:00Z",
+            "items": [
+                {
+                    "key": "k1",
+                    "label": "团队四式",
+                    "status": "PASS",
+                    "message": "ok",
+                    "blocks_downstream": False,
+                    "stage": "gate",
+                },
+                {
+                    "key": "k2",
+                    "label": "漏斗闭合",
+                    "status": "FAIL",
+                    "message": "差 3 只",
+                    "blocks_downstream": True,
+                    "stage": "gate",
+                },
+                {
+                    "key": "k3",
+                    "label": "附件指纹",
+                    "status": "DEFERRED",
+                    "message": "未跑到",
+                    "blocks_downstream": False,
+                    "stage": "review",
+                },
+            ],
+        }
+    }
     html = _gates_block(ui)
-    assert "badge--full\">通过" in html
-    assert "badge--fail\">失败" in html
-    assert "badge--none\">未复核" in html
+    assert 'badge--full">通过' in html
+    assert 'badge--fail">失败' in html
+    assert 'badge--none">未复核' in html
     assert "不代表失败" in html
     assert "差 3 只" in html
 
@@ -160,9 +207,19 @@ def test_mode_block_renders_five_rows() -> None:
     异常：不符即 AssertionError。
     副作用：无。
     """
-    ui = {"screen": {"ok": True, "as_of": PRICE_DATE, "m1_mode": {
-        "full": 3965, "lite": 35, "none": 422,
-        "none_no_source": 420, "none_suspended": 2}}}
+    ui = {
+        "screen": {
+            "ok": True,
+            "as_of": PRICE_DATE,
+            "m1_mode": {
+                "full": 3965,
+                "lite": 35,
+                "none": 422,
+                "none_no_source": 420,
+                "none_suspended": 2,
+            },
+        }
+    }
     html = _mode_block(ui)
     assert "3,965" in html and "35" in html and "422" in html
     assert "跨段数字不可拼接比较" in html
@@ -178,14 +235,34 @@ def test_trades_table_filters_by_trade_date() -> None:
     副作用：无。
     """
     rows = [
-        {"trade_date": "2026-12-11", "code": "002155", "name": "湖南黄金",
-         "side": "买入", "qty": 3500, "price_raw_cents": 1657,
-         "cost_total_cents": 5801240, "net_proceeds_cents": None,
-         "fee_cents": 1740, "tax_cents": 0, "op_type": "建仓", "close_reason": None},
-        {"trade_date": "2026-12-07", "code": "600036", "name": "招商银行",
-         "side": "卖出", "qty": 1500, "price_raw_cents": 4224,
-         "cost_total_cents": None, "net_proceeds_cents": 6336000,
-         "fee_cents": 1900, "tax_cents": 31680, "op_type": "止盈", "close_reason": "估值分位"},
+        {
+            "trade_date": "2026-12-11",
+            "code": "002155",
+            "name": "湖南黄金",
+            "side": "买入",
+            "qty": 3500,
+            "price_raw_cents": 1657,
+            "cost_total_cents": 5801240,
+            "net_proceeds_cents": None,
+            "fee_cents": 1740,
+            "tax_cents": 0,
+            "op_type": "建仓",
+            "close_reason": None,
+        },
+        {
+            "trade_date": "2026-12-07",
+            "code": "600036",
+            "name": "招商银行",
+            "side": "卖出",
+            "qty": 1500,
+            "price_raw_cents": 4224,
+            "cost_total_cents": None,
+            "net_proceeds_cents": 6336000,
+            "fee_cents": 1900,
+            "tax_cents": 31680,
+            "op_type": "止盈",
+            "close_reason": "估值分位",
+        },
     ]
     ui = {"trades": {"ok": True, "rows": rows}}
     today = _trades_table(ui, "当日", only_as_of="2026-12-11")
@@ -204,15 +281,30 @@ def test_plans_conclusion_sign_color() -> None:
     异常：不符即 AssertionError。
     副作用：无。
     """
-    ui = {"plans": {"traders": [{
-        "trader_id": "rightlong", "ok": True, "trader": "右侧长期持有交易员",
-        "as_of": PRICE_DATE,
-        "summary": {"total_asset_cents": 7257458, "profit_day_cents": -5000,
-                    "profit_day_pct": -0.07, "profit_cum_cents": 344760,
-                    "cash_cents": 1111458, "market_value_cents": 6146000,
-                    "candidate_count": 32},
-        "sell_orders": [], "buy_orders": [], "candidates": [],
-    }]}}
+    ui = {
+        "plans": {
+            "traders": [
+                {
+                    "trader_id": "rightlong",
+                    "ok": True,
+                    "trader": "右侧长期持有交易员",
+                    "as_of": PRICE_DATE,
+                    "summary": {
+                        "total_asset_cents": 7257458,
+                        "profit_day_cents": -5000,
+                        "profit_day_pct": -0.07,
+                        "profit_cum_cents": 344760,
+                        "cash_cents": 1111458,
+                        "market_value_cents": 6146000,
+                        "candidate_count": 32,
+                    },
+                    "sell_orders": [],
+                    "buy_orders": [],
+                    "candidates": [],
+                }
+            ]
+        }
+    }
     html = _plans_conclusion(ui)
     assert "72,574.58" in html
     assert '<td class="is-num down">-50.00</td>' in html
@@ -229,12 +321,26 @@ def test_candidates_only_tier_a() -> None:
     副作用：无。
     """
     rows = [
-        {"trader_id": "right", "ok": True, "trader": "右侧交易员", "as_of": PRICE_DATE,
-         "summary": {}, "sell_orders": [], "buy_orders": [],
-         "candidates": [{"code": "600930", "name": "国投电力", "tier": "A"}]},
-        {"trader_id": "leftlong", "ok": True, "trader": "左侧长期持有交易员",
-         "as_of": PRICE_DATE, "summary": {}, "sell_orders": [], "buy_orders": [],
-         "candidates": [{"code": "300658", "name": "延江股份", "tier": ""}]},
+        {
+            "trader_id": "right",
+            "ok": True,
+            "trader": "右侧交易员",
+            "as_of": PRICE_DATE,
+            "summary": {},
+            "sell_orders": [],
+            "buy_orders": [],
+            "candidates": [{"code": "600930", "name": "国投电力", "tier": "A"}],
+        },
+        {
+            "trader_id": "leftlong",
+            "ok": True,
+            "trader": "左侧长期持有交易员",
+            "as_of": PRICE_DATE,
+            "summary": {},
+            "sell_orders": [],
+            "buy_orders": [],
+            "candidates": [{"code": "300658", "name": "延江股份", "tier": ""}],
+        },
     ]
     html = _screen_candidates({"plans": {"traders": rows}})
     assert "600930" in html and "300658" not in html
@@ -251,18 +357,37 @@ def test_ban_block_uses_last_five_trade_dates() -> None:
     异常：不符即 AssertionError。
     副作用：无。
     """
-    dates = ["2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-30", "2026-12-07"]
+    dates = [
+        "2026-11-24",
+        "2026-11-25",
+        "2026-11-26",
+        "2026-11-27",
+        "2026-11-30",
+        "2026-12-07",
+    ]
     rows = [
-        {"trade_date": date, "code": f"00000{index}", "name": "样本",
-         "op_type": "止损", "close_reason": "破颈线"}
+        {
+            "trade_date": date,
+            "code": f"00000{index}",
+            "name": "样本",
+            "op_type": "止损",
+            "close_reason": "破颈线",
+        }
         for index, date in enumerate(dates)
     ]
-    rows.append({"trade_date": "2026-12-07", "code": "600036", "name": "招商银行",
-                 "op_type": "止盈", "close_reason": "估值分位"})
+    rows.append(
+        {
+            "trade_date": "2026-12-07",
+            "code": "600036",
+            "name": "招商银行",
+            "op_type": "止盈",
+            "close_reason": "估值分位",
+        }
+    )
     html = _ban_block({"trades": {"ok": True, "rows": rows}})
     assert "2026-11-24" not in html  # 窗口外
-    assert "2026-12-07" in html      # 窗口内
-    assert "招商银行" not in html     # 非止损
+    assert "2026-12-07" in html  # 窗口内
+    assert "招商银行" not in html  # 非止损
 
 
 def test_screen_counts_lists_two_calibers() -> None:
@@ -274,9 +399,15 @@ def test_screen_counts_lists_two_calibers() -> None:
     异常：不符即 AssertionError。
     副作用：无。
     """
-    ui = {"screen": {"ok": True, "as_of": PRICE_DATE, "pool": 4422,
-                     "main": {"A": 35, "B": 87, "C": 22, "D": 4278, "sum": 4422},
-                     "east": {"A": 30, "B": 80, "C": 20, "D": 4292, "sum": 4422}}}
+    ui = {
+        "screen": {
+            "ok": True,
+            "as_of": PRICE_DATE,
+            "pool": 4422,
+            "main": {"A": 35, "B": 87, "C": 22, "D": 4278, "sum": 4422},
+            "east": {"A": 30, "B": 80, "C": 20, "D": 4292, "sum": 4422},
+        }
+    }
     html = _screen_counts(ui)
     assert "4,422" in html
     assert "main（主口径）" in html and "east（东财口径）" in html
@@ -292,13 +423,35 @@ def test_funnel_block_renders_layers_and_reasons() -> None:
     异常：不符即 AssertionError。
     副作用：无。
     """
-    ui = {"screen": {"ok": True, "as_of": PRICE_DATE, "funnel": [
-        {"stage": "全池 → 可交易池", "in": 4606, "out": 4422, "dropped": 184,
-         "reasons": {"tradable ≠ 1": 184}},
-        {"stage": "F 四项全过", "in": 4422, "out": 4380, "dropped": 42,
-         "reasons": {"F1 未过": 30, "F2 未过": 15}},
-        {"stage": "M1 可判", "in": 4380, "out": 4380, "dropped": 0, "reasons": {}},
-    ]}}
+    ui = {
+        "screen": {
+            "ok": True,
+            "as_of": PRICE_DATE,
+            "funnel": [
+                {
+                    "stage": "全池 → 可交易池",
+                    "in": 4606,
+                    "out": 4422,
+                    "dropped": 184,
+                    "reasons": {"tradable ≠ 1": 184},
+                },
+                {
+                    "stage": "F 四项全过",
+                    "in": 4422,
+                    "out": 4380,
+                    "dropped": 42,
+                    "reasons": {"F1 未过": 30, "F2 未过": 15},
+                },
+                {
+                    "stage": "M1 可判",
+                    "in": 4380,
+                    "out": 4380,
+                    "dropped": 0,
+                    "reasons": {},
+                },
+            ],
+        }
+    }
     html = _funnel_block(ui)
     assert "全池 → 可交易池" in html and "4,606" in html and "184" in html
     assert "F1 未过" in html and "F2 未过" in html

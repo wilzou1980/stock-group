@@ -52,12 +52,18 @@ def test_parse_date_accepts_both_formats(compact: str, dashed: str) -> None:
     异常：解析结果不等即断言失败。
     副作用：无。
     """
-    assert parse_date(compact) == parse_date(dashed), f"{compact} 与 {dashed} 归一化结果不一致"
-    assert isinstance(parse_date(compact), date), "parse_date 必须返回 datetime.date 对象"
+    assert parse_date(compact) == parse_date(dashed), (
+        f"{compact} 与 {dashed} 归一化结果不一致"
+    )
+    assert isinstance(parse_date(compact), date), (
+        "parse_date 必须返回 datetime.date 对象"
+    )
 
 
 @pytest.mark.parametrize(("compact", "dashed"), EQUIVALENT_PAIRS)
-def test_parse_date_normalizes_to_correct_calendar_day(compact: str, dashed: str) -> None:
+def test_parse_date_normalizes_to_correct_calendar_day(
+    compact: str, dashed: str
+) -> None:
     """归一化结果必须是那个真实的日历日，不是别的日。
 
     功能：防止两种写法都错成同一个日期（等价但错）。

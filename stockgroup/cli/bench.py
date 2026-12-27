@@ -581,7 +581,9 @@ def _read_date_facts(
     return {
         "min": str(span["lo"]) if span and span["lo"] else "",
         "max": str(span["hi"]) if span and span["hi"] else "",
-        "table_max": str(table_max_row[0]) if table_max_row and table_max_row[0] else "",
+        "table_max": str(table_max_row[0])
+        if table_max_row and table_max_row[0]
+        else "",
         "codes": int(codes_row[0]),
         "effective_start": min((day for day, _n in dense), default=""),
     }
@@ -710,9 +712,7 @@ def _check_sparse_tail(
     )
 
 
-def _sparse_facts(
-    distinct: int, histogram: list[tuple[str, int]]
-) -> dict[str, Any]:
+def _sparse_facts(distinct: int, histogram: list[tuple[str, int]]) -> dict[str, Any]:
     """现算 B-4 的稀疏段五元组。
 
     功能：
@@ -826,7 +826,9 @@ def _check_same_code(conn: sqlite3.Connection) -> CheckResult:
     if equal:
         problems.append(f"以下同码两类的收盘价相等，kind 未生效：{','.join(equal)}")
     state = _STATE_FAIL if problems else _STATE_PASS
-    shown = "，".join(f"{code} index={left} daily={right}" for code, left, right in pairs)
+    shown = "，".join(
+        f"{code} index={left} daily={right}" for code, left, right in pairs
+    )
     message = "；".join(problems) if problems else f"{shown}（全都不相等）"
     return CheckResult(
         name="same_code_check",
@@ -996,11 +998,15 @@ def _judge_queries(facts: dict[str, Any]) -> tuple[str, str]:
             f"单只 {facts['single_code'] or '（无 daily 码）'} 取不到 {_SINGLE_QUERY_BARS} 根"
         )
     elif facts["single_sec"] >= _MAX_SINGLE_QUERY_SEC:
-        problems.append(f"单只 {facts['single_sec']:.4f}s ≥ {_MAX_SINGLE_QUERY_SEC:.0f}s")
+        problems.append(
+            f"单只 {facts['single_sec']:.4f}s ≥ {_MAX_SINGLE_QUERY_SEC:.0f}s"
+        )
     if not facts["cross_rows"]:
         problems.append("最新交易日全截面查询无结果")
     elif facts["cross_sec"] >= _MAX_CROSS_QUERY_SEC:
-        problems.append(f"全截面 {facts['cross_sec']:.4f}s ≥ {_MAX_CROSS_QUERY_SEC:.0f}s")
+        problems.append(
+            f"全截面 {facts['cross_sec']:.4f}s ≥ {_MAX_CROSS_QUERY_SEC:.0f}s"
+        )
     if problems:
         return _STATE_FAIL, "；".join(problems)
     return (
@@ -1049,7 +1055,11 @@ def _check_valuation_percentile(hub_db_path: Path) -> CheckResult:
             state=_STATE_SKIP,
             message=(
                 "表不存在，跳过（不是性能问题）；缺的迁移："
-                + ("、".join(missing) if missing else "（未能比对出，见 schema_version）")
+                + (
+                    "、".join(missing)
+                    if missing
+                    else "（未能比对出，见 schema_version）"
+                )
             ),
             detail={
                 "hub_exists": True,
@@ -1171,9 +1181,7 @@ def _render_lines(checks: list[CheckResult]) -> list[str]:
     副作用：无（纯函数）。
     """
     return [
-        _console_safe(
-            f"[bench] {label} {check.name}: {check.state} — {check.message}"
-        )
+        _console_safe(f"[bench] {label} {check.name}: {check.state} — {check.message}")
         for label, check in zip(_CRITERION_LABELS, checks, strict=True)
     ]
 
@@ -1235,7 +1243,11 @@ def _payload(checks: list[CheckResult]) -> dict[str, Any]:
             {
                 "name": check.name,
                 "pass": check.passed,
-                "detail": {"state": check.state, "message": check.message, **check.detail},
+                "detail": {
+                    "state": check.state,
+                    "message": check.message,
+                    **check.detail,
+                },
             }
             for check in checks
         ],

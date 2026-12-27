@@ -164,7 +164,9 @@ class TraderBase(metaclass=_TraderMeta):
         """
         raise NotImplementedError
 
-    def should_exit(self, holding: Holding, as_of: date, data: DataPort) -> ExitDecision | None:
+    def should_exit(
+        self, holding: Holding, as_of: date, data: DataPort
+    ) -> ExitDecision | None:
         """插件的额外离场判断（默认不额外离场）。
 
         功能：
@@ -348,7 +350,9 @@ class TraderBase(metaclass=_TraderMeta):
                 # 吊灯线单列「吊灯离场」，其余两条结构线（止损价、颈线）归「主动止损」：
                 # 颈线属形态结构破坏，不是棘轮锁盈，不能与吊灯混在一起统计（Q-36 §3.3）
                 line_reason = (
-                    CLOSE_REASON_CHANDELIER if pending == LINE_CHANDELIER else CLOSE_REASON_ACTIVE_STOP
+                    CLOSE_REASON_CHANDELIER
+                    if pending == LINE_CHANDELIER
+                    else CLOSE_REASON_ACTIVE_STOP
                 )
                 decisions.append(
                     ExitDecision(

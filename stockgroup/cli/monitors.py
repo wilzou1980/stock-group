@@ -31,9 +31,7 @@ TRIGGER_RULE: str = (
 )
 
 
-def monitors_payload(
-    holdings: list[Holding], conn: Any | None
-) -> list[dict[str, Any]]:
+def monitors_payload(holdings: list[Holding], conn: Any | None) -> list[dict[str, Any]]:
     """把在手持仓装成 `monitors` 数组（每持仓一行 8 键）。
 
     功能：

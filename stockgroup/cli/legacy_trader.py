@@ -220,9 +220,13 @@ def _find_table(lines: list[str], required: list[str], what: str) -> _Table:
     for table in _parse_tables(lines, start_line=_body_start(lines)):
         if all(name in table.header for name in required):
             return table
-        seen.extend(name for name in required if name not in table.header and name not in seen)
+        seen.extend(
+            name for name in required if name not in table.header and name not in seen
+        )
     missing = [name for name in required if name not in seen] or seen
-    _fail(f"{what}表头缺少必需列：{', '.join(missing) if missing else ', '.join(required)}")
+    _fail(
+        f"{what}表头缺少必需列：{', '.join(missing) if missing else ', '.join(required)}"
+    )
     raise AssertionError("unreachable")
 
 
@@ -439,7 +443,15 @@ def _parse_orders(
     """解析次日交易计划表为程序 orders 数组（含 legacy 的 name 扩展键）。"""
     exec_date = _parse_exec_date(title, as_of_text)
     if kind == "right":
-        required = ["操作", "代码", "名称", "挂单方式", "参考价", "数量（股）", "触发依据"]
+        required = [
+            "操作",
+            "代码",
+            "名称",
+            "挂单方式",
+            "参考价",
+            "数量（股）",
+            "触发依据",
+        ]
         table = _find_table(body, required, "次日交易计划")
         idx_dir = _col(table, "操作")
         idx_qty = _col(table, "数量（股）")
@@ -484,7 +496,9 @@ def _parse_orders(
             # 卖出行：止盈关键词且不含任何止损关键词 → 止盈，否则必须命中止损
             full_text = " ".join(row)
             stop_words = ("止损", "吊灯", "颈线", "5%线")
-            if "止盈" in full_text and not any(word in full_text for word in stop_words):
+            if "止盈" in full_text and not any(
+                word in full_text for word in stop_words
+            ):
                 op_type = "止盈"
             elif "止损" in full_text:
                 op_type = "止损"
@@ -514,7 +528,9 @@ def _parse_orders(
     return orders
 
 
-def _parse_candidates_rightlong(title: str, body: list[str]) -> tuple[list[dict[str, Any]], int]:
+def _parse_candidates_rightlong(
+    title: str, body: list[str]
+) -> tuple[list[dict[str, Any]], int]:
     """右长候选：只校验「进入 N → 通过 0」，通过>0 按 U-2 退 2。"""
     text = _clean(title + "\n" + "\n".join(body))
     match = re.search(r"进入\s*(\d+)\s*→\s*通过\s*(\d+)", text)
@@ -540,8 +556,7 @@ def _parse_candidates_leftlong(
     # 正文里的「五门全过…N 只」若提到计数，必须与标题一致（两处不等退 2）
     whole_clean = _clean("\n".join(lines))
     body_counts = [
-        int(value)
-        for value in re.findall(r"五门全过\s*共?\s*(\d+)\s*只", whole_clean)
+        int(value) for value in re.findall(r"五门全过\s*共?\s*(\d+)\s*只", whole_clean)
     ]
     if any(value != total for value in body_counts):
         _fail(f"左长候选池计数与正文不一致：标题共 {total} 只，正文 {body_counts}")
@@ -604,7 +619,9 @@ def _parse_candidates_leftlong(
     return candidates, total
 
 
-def _parse_candidates_right(title: str, body: list[str]) -> tuple[list[dict[str, Any]], int]:
+def _parse_candidates_right(
+    title: str, body: list[str]
+) -> tuple[list[dict[str, Any]], int]:
     """右交候选：解析今日 A 级粗体行（`代码 名称`｜…）与标题计数，须相等。"""
     title_clean = _clean(title)
     count_match = re.search(r"今日\s*A\s*级（\s*(\d+)\s*只", title_clean)
@@ -618,7 +635,11 @@ def _parse_candidates_right(title: str, body: list[str]) -> tuple[list[dict[str,
         match = re.match(r"^(\d{6})\s+(.+?)｜(.*)$", cleaned)
         if match is None:
             continue
-        code, name, reason = match.group(1), match.group(2).strip(), match.group(3).strip()
+        code, name, reason = (
+            match.group(1),
+            match.group(2).strip(),
+            match.group(3).strip(),
+        )
         neckline = re.search(r"颈线\s*([+-]?\d+(?:\.\d+)?)", reason)
         if neckline is None:
             _fail(f"右交 A 级行缺少颈线数值：{code}")
@@ -629,7 +650,9 @@ def _parse_candidates_right(title: str, body: list[str]) -> tuple[list[dict[str,
                 "name": name,
                 "tier": "A",
                 "reason": reason,
-                "structure_cents": _price_to_cents(neckline.group(1), f"A 级行颈线 {code}"),
+                "structure_cents": _price_to_cents(
+                    neckline.group(1), f"A 级行颈线 {code}"
+                ),
             }
         )
     if len(candidates) != declared:
@@ -703,7 +726,9 @@ def _parse_scalars(
 
 
 def _check_balances(
-    scalars: dict[str, int | float], holdings: list[dict[str, Any]], orders: list[dict[str, Any]]
+    scalars: dict[str, int | float],
+    holdings: list[dict[str, Any]],
+    orders: list[dict[str, Any]],
 ) -> None:
     """一致性校验（F-3）：三个等式 + orders 必填键齐全；任一不过退 2。"""
     cash = int(scalars["cash_cents"])
@@ -737,7 +762,9 @@ def _check_balances(
             _fail(f"一致性校验失败：第 {index} 条 order 缺少必填键")
 
 
-def build_legacy_payload(account: Account, as_of_text: str, path: Path) -> dict[str, Any]:
+def build_legacy_payload(
+    account: Account, as_of_text: str, path: Path
+) -> dict[str, Any]:
     """读取一份旧 Bot md 并组装程序 trader payload（带 legacy_artifact 标记）。
 
     参数：

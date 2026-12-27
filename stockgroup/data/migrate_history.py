@@ -298,9 +298,7 @@ def find_invalid_hub_files(hub_src: Path) -> dict[str, str]:
             if "name" not in header:
                 continue
             name_index = header.index("name")
-            if any(
-                len(row) > name_index and row[name_index].strip() for row in reader
-            ):
+            if any(len(row) > name_index and row[name_index].strip() for row in reader):
                 continue
         meta_path = path.with_name(path.name[: -len(".csv")] + ".meta.json")
         meta: dict[str, Any] = {}
@@ -316,7 +314,9 @@ def find_invalid_hub_files(hub_src: Path) -> dict[str, str]:
                 f"{path.name} 的 name 列整列空白，且 meta 未标注 wind_quota_exhausted，"
                 "拒绝按「源侧缺口」跳过，请先核对源数据"
             )
-        invalid[f"估值/{path.name}"] = "name 列整列空白（meta.stop_reason=wind_quota_exhausted）"
+        invalid[f"估值/{path.name}"] = (
+            "name 列整列空白（meta.stop_reason=wind_quota_exhausted）"
+        )
         invalid[f"估值/{meta_path.name}"] = "随同名 CSV 一并跳过"
     return invalid
 
@@ -497,10 +497,24 @@ class OutputSpec:
 
 # 归档来源表：顺序即文档顺序，重复项不影响结果
 _OUTPUT_SPECS: tuple[OutputSpec, ...] = (
-    OutputSpec("rightlong_review", "右侧长期持有交易员/output", f"右侧长期持有_复盘与挂单_{_DAY_PLACEHOLDER}.md"),
-    OutputSpec("right_review", "右侧交易员/output", f"右侧交易员_复盘与挂单_{_DAY_PLACEHOLDER}.md"),
-    OutputSpec("right_ledger", "右侧交易员/output", "右侧交易员_成交台账.md", dated=False),
-    OutputSpec("leftlong_review", "左侧长期持有交易员/output", f"左侧长期持有_复盘_{_DAY_PLACEHOLDER}.md"),
+    OutputSpec(
+        "rightlong_review",
+        "右侧长期持有交易员/output",
+        f"右侧长期持有_复盘与挂单_{_DAY_PLACEHOLDER}.md",
+    ),
+    OutputSpec(
+        "right_review",
+        "右侧交易员/output",
+        f"右侧交易员_复盘与挂单_{_DAY_PLACEHOLDER}.md",
+    ),
+    OutputSpec(
+        "right_ledger", "右侧交易员/output", "右侧交易员_成交台账.md", dated=False
+    ),
+    OutputSpec(
+        "leftlong_review",
+        "左侧长期持有交易员/output",
+        f"左侧长期持有_复盘_{_DAY_PLACEHOLDER}.md",
+    ),
     OutputSpec(
         "leftlong_ledger",
         "左侧长期持有交易员/output",
@@ -631,7 +645,11 @@ def archive_outputs(
     by_day: dict[str, int] = {}
     for (target_day, name), (_, path) in sorted(chosen.items()):
         target = outputs_root / target_day / name
-        category = next(spec.category for spec in _OUTPUT_SPECS if spec.pattern == _pattern_for(name))
+        category = next(
+            spec.category
+            for spec in _OUTPUT_SPECS
+            if spec.pattern == _pattern_for(name)
+        )
         by_category[category] = by_category.get(category, 0) + 1
         by_day[target_day] = by_day.get(target_day, 0) + 1
         if target.is_file():
@@ -671,7 +689,9 @@ def _pattern_for(name: str) -> str:
     return _DAY_PATTERN.sub(_DAY_PLACEHOLDER, name, count=1)
 
 
-def run_migrate_history(args: Any, ingest_bar: Callable[[sqlite3.Connection], None]) -> int:
+def run_migrate_history(
+    args: Any, ingest_bar: Callable[[sqlite3.Connection], None]
+) -> int:
     """`migrate-history` 的处理主体：按分段跑迁移并输出结果。
 
     功能：
@@ -699,7 +719,9 @@ def run_migrate_history(args: Any, ingest_bar: Callable[[sqlite3.Connection], No
     sections = list(args.sections or SECTIONS)
     unknown = [name for name in sections if name not in SECTIONS]
     if unknown:
-        raise UsageError(f"未知分段：{', '.join(unknown)}；合法值：{', '.join(SECTIONS)}")
+        raise UsageError(
+            f"未知分段：{', '.join(unknown)}；合法值：{', '.join(SECTIONS)}"
+        )
 
     trade_src = Path(args.trade_src)
     hub_src = Path(args.hub_src)
@@ -709,14 +731,18 @@ def run_migrate_history(args: Any, ingest_bar: Callable[[sqlite3.Connection], No
             raise DataMissingError(f"{label}源目录不存在：{path}")
 
     db_path = Path(args.db) if getattr(args, "db", None) else config.DB_PATH
-    hub_db_path = Path(args.hub_db) if getattr(args, "hub_db", None) else config.HUB_DB_PATH
+    hub_db_path = (
+        Path(args.hub_db) if getattr(args, "hub_db", None) else config.HUB_DB_PATH
+    )
     dry_run = bool(getattr(args, "dry_run", False))
     report = MigrateReport()
 
     if "bar" in sections:
         conn = db.connect(db_path)
         try:
-            report.add("bar", migrate_bar(conn, lambda: ingest_bar(conn), dry_run=dry_run))
+            report.add(
+                "bar", migrate_bar(conn, lambda: ingest_bar(conn), dry_run=dry_run)
+            )
         finally:
             conn.close()
 
@@ -783,7 +809,11 @@ def _bar_line(payload: dict[str, Any]) -> str:
     kinds = after.get("kinds", {})
     parts = [f"{kind}={item['rows']}" for kind, item in kinds.items()]
     days = ", ".join(f"{kind}日数={item['days']}" for kind, item in kinds.items())
-    prefix = "[migrate-history] bar(dry-run)" if payload.get("dry_run") else "[migrate-history] bar"
+    prefix = (
+        "[migrate-history] bar(dry-run)"
+        if payload.get("dry_run")
+        else "[migrate-history] bar"
+    )
     return (
         f"{prefix} rows={after.get('rows_total', 0)} ({' '.join(parts)}) "
         f"{days} delta={payload.get('delta_rows', 0)} dups={after.get('dups', 0)}"
@@ -808,7 +838,9 @@ def _hub_line(payload: dict[str, Any]) -> str:
     )
     invalid = payload.get("skipped_invalid") or {}
     if invalid:
-        names = sorted({path.split("/")[-1] for path in invalid if path.endswith(".csv")})
+        names = sorted(
+            {path.split("/")[-1] for path in invalid if path.endswith(".csv")}
+        )
         text += f" skipped_invalid={len(names)}"
         if names:
             text += f"（{','.join(names)}）"
@@ -835,7 +867,9 @@ def _outputs_line(payload: dict[str, Any]) -> str:
     异常：无。
     副作用：无。
     """
-    categories = " ".join(f"{key}={value}" for key, value in sorted(payload["by_category"].items()))
+    categories = " ".join(
+        f"{key}={value}" for key, value in sorted(payload["by_category"].items())
+    )
     return (
         f"[migrate-history] outputs copied={payload['copied']} "
         f"unchanged={payload['unchanged']} days={len(payload['by_day'])} "

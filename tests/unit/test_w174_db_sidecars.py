@@ -190,7 +190,12 @@ class _FakeProc:
         progress = day_dir / "run_progress.json"
         progress.write_text(
             json.dumps(
-                {"as_of": RUN_DATE, "overall_status": "RUNNING", "exit_code": None, "stages": []},
+                {
+                    "as_of": RUN_DATE,
+                    "overall_status": "RUNNING",
+                    "exit_code": None,
+                    "stages": [],
+                },
                 ensure_ascii=False,
             ),
             encoding="utf-8",

@@ -71,7 +71,13 @@ GOLDEN_SHA256: str = "9a0b87dc915fde2cfd2e57fc44d1b5e17327869a0eb163f32497b9f967
 # 四张账本表，顺序固定用于计数与打印
 LEDGER_TABLES: tuple[str, ...] = ("trade", "holding", "ratchet", "stopcount")
 # 脚本依赖的表（缺任一即拒跑，避免在残缺库上写半套）
-REQUIRED_TABLES: tuple[str, ...] = ("account", "trade", "holding", "ratchet", "stopcount")
+REQUIRED_TABLES: tuple[str, ...] = (
+    "account",
+    "trade",
+    "holding",
+    "ratchet",
+    "stopcount",
+)
 # 阶段 1 seed 按表过滤后各表应有的条数（契约 §二）
 SEED_TABLE_COUNTS: dict[str, int] = {
     "trade": 24,
@@ -189,7 +195,9 @@ def _statement_head(statement: str) -> tuple[str, str] | None:
     副作用：无（纯函数）。
     """
     matched = re.match(
-        r"^\s*(INSERT\s+INTO|UPDATE)\s+([A-Za-z_][A-Za-z0-9_]*)", statement, re.IGNORECASE
+        r"^\s*(INSERT\s+INTO|UPDATE)\s+([A-Za-z_][A-Za-z0-9_]*)",
+        statement,
+        re.IGNORECASE,
     )
     if matched is None:
         return None
@@ -418,7 +426,9 @@ def _ratchet_keys(conn: sqlite3.Connection) -> set[tuple[str, str]]:
     return {(str(row["account_id"]), str(row["code"])) for row in rows}
 
 
-def _stopcount_map(conn: sqlite3.Connection) -> dict[tuple[str, str, str], tuple[int, str]]:
+def _stopcount_map(
+    conn: sqlite3.Connection,
+) -> dict[tuple[str, str, str], tuple[int, str]]:
     """取 stopcount 表每行的 `(below_days, last_date)`。
 
     功能：
@@ -476,7 +486,9 @@ def _target_tuple(golden_trade: dict[str, Any]) -> tuple[Any, ...]:
     )
 
 
-def _target_rows(conn: sqlite3.Connection, target: tuple[Any, ...]) -> list[sqlite3.Row]:
+def _target_rows(
+    conn: sqlite3.Connection, target: tuple[Any, ...]
+) -> list[sqlite3.Row]:
     """按七元组查 trade 中已存在的目标成交行。
 
     功能：
@@ -540,7 +552,9 @@ def _verify_golden_plan(plan: dict[str, Any], golden_trade: dict[str, Any]) -> N
         )
 
 
-def _verify_sell_plan_on_conn(conn: sqlite3.Connection, golden_trade: dict[str, Any]) -> None:
+def _verify_sell_plan_on_conn(
+    conn: sqlite3.Connection, golden_trade: dict[str, Any]
+) -> None:
     """在给定连接上预演阶段 2 的卖出计划并对照 golden。
 
     功能：
@@ -735,9 +749,13 @@ def _verify_final_state(
     mismatches: list[str] = []
     for column in GOLDEN_NUMERIC_COLUMNS:
         if int(row[column]) != int(golden_trade[column]):
-            mismatches.append(f"{column}: 库 {row[column]!r} != golden {golden_trade[column]!r}")
+            mismatches.append(
+                f"{column}: 库 {row[column]!r} != golden {golden_trade[column]!r}"
+            )
     if str(row["op_type"]) != str(golden_trade["op_type"]):
-        mismatches.append(f"op_type: 库 {row['op_type']!r} != golden {golden_trade['op_type']!r}")
+        mismatches.append(
+            f"op_type: 库 {row['op_type']!r} != golden {golden_trade['op_type']!r}"
+        )
     expected_identity = (
         str(golden_trade["account_id"]),
         str(golden_trade["code"]),
@@ -751,7 +769,9 @@ def _verify_final_state(
         str(row["side"]),
     )
     if actual_identity != expected_identity:
-        mismatches.append(f"身份四列: 库 {actual_identity!r} != golden {expected_identity!r}")
+        mismatches.append(
+            f"身份四列: 库 {actual_identity!r} != golden {expected_identity!r}"
+        )
     if row["close_reason"] is not None:
         mismatches.append(f"close_reason 必须为 NULL，实际 {row['close_reason']!r}")
     if mismatches:
@@ -802,7 +822,9 @@ def _require_tables(conn: sqlite3.Connection) -> None:
 
     副作用：无（只读）。
     """
-    rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+    ).fetchall()
     existing = {str(row["name"]) for row in rows}
     missing = [name for name in REQUIRED_TABLES if name not in existing]
     if missing:
@@ -943,7 +965,10 @@ def run_backfill(db_path: str | Path) -> dict[str, Any]:
             # 非全空不重放 seed：只校验已有 trade 七元组包含 seed 的 24 条
             existing_tuples = set(_trade_tuple_list(conn))
             seed_tuples = baseline["trade_tuples"]
-            if len(existing_tuples) < len(seed_tuples) or not seed_tuples <= existing_tuples:
+            if (
+                len(existing_tuples) < len(seed_tuples)
+                or not seed_tuples <= existing_tuples
+            ):
                 raise GateFailure(
                     f"账本非空但 trade 七元组不包含 seed 的 {len(seed_tuples)} 条，拒绝继续"
                 )
@@ -958,7 +983,9 @@ def run_backfill(db_path: str | Path) -> dict[str, Any]:
         target = _target_tuple(golden_trade)
         target_rows = _target_rows(conn, target)
         if len(target_rows) > 1:
-            raise GateFailure(f"目标七元组在 trade 中已有 {len(target_rows)} 行，拒绝继续")
+            raise GateFailure(
+                f"目标七元组在 trade 中已有 {len(target_rows)} 行，拒绝继续"
+            )
         if len(target_rows) == 1:
             # 已落库：其余三表与现金必须已是 §3.2 终态，否则退 2 零写入
             _verify_final_state(conn, golden_trade, baseline)

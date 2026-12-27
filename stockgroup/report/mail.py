@@ -56,7 +56,9 @@ BODY_CLOSE: str = "\n</div>\n"
 CELL_STYLE: str = 'style="border:1px solid #d8d8d8;vertical-align:top"'
 
 # 表头单元格样式
-HEAD_STYLE: str = 'style="border:1px solid #d8d8d8;vertical-align:top;background:#f5f5f5"'
+HEAD_STYLE: str = (
+    'style="border:1px solid #d8d8d8;vertical-align:top;background:#f5f5f5"'
+)
 
 # markdown 表格的分隔行（`|---|---:|` 这一类），用于把它从数据行里挑出去
 TABLE_SEP: re.Pattern[str] = re.compile(r"^\|[\s:\-|]+\|$")
@@ -184,7 +186,9 @@ def write_mail_log(log_path: Path, record: MailRecord) -> None:
 
     副作用：追加写 `log_path`（utf-8、`\n` 换行）。
     """
-    if len(record.brief_md5) != 32 or not all(c in "0123456789abcdef" for c in record.brief_md5):
+    if len(record.brief_md5) != 32 or not all(
+        c in "0123456789abcdef" for c in record.brief_md5
+    ):
         raise ValueError(f"简报 md5 不是 32 位十六进制小写：{record.brief_md5!r}")
     if record.html_bytes < 0:
         raise ValueError(f"html 字节数不能为负：{record.html_bytes}")
@@ -252,7 +256,7 @@ def _emit_table(lines: list[str], index: int, out: list[str]) -> int:
     header_cells = _split_row(lines[index].strip())
     out.append("<table>\n<tr>")
     for cell in header_cells:
-        out.append(f'<th {HEAD_STYLE}>{_inline(cell)}</th>')
+        out.append(f"<th {HEAD_STYLE}>{_inline(cell)}</th>")
     out.append("</tr>\n")
 
     index += 2  # 跳过表头行与分隔行
@@ -261,7 +265,7 @@ def _emit_table(lines: list[str], index: int, out: list[str]) -> int:
         out.append("<tr>")
         for column in range(len(header_cells)):
             value = cells[column] if column < len(cells) else ""
-            out.append(f'<td {CELL_STYLE}>{_inline(value)}</td>')
+            out.append(f"<td {CELL_STYLE}>{_inline(value)}</td>")
         out.append("</tr>\n")
         index += 1
 

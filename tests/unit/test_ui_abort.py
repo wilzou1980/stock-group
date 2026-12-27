@@ -348,7 +348,9 @@ def test_abort_terminates_child_and_restores_db_and_outputs(
         assert not path.exists(), f"子进程写出的文件必须被回滚删掉：{path}"
 
 
-def test_abort_leaves_no_launch_record(sandbox: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_abort_leaves_no_launch_record(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """终止后不得留下「还在跑」的记录：再点一次终止必须 409，不能重复回滚。"""
     from stockgroup.ui import server as srv
 
@@ -402,7 +404,9 @@ def test_status_reports_aborted_after_abort(
     )
 
 
-def test_abort_does_not_touch_data_collect(sandbox: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_abort_does_not_touch_data_collect(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """回滚不得动 `data/collect/`（需求 §四）：它的内容与摘要必须原样保留。"""
     from stockgroup.ui import server as srv
 
@@ -446,7 +450,9 @@ def _snapshot_dirs() -> list[Path]:
     return sorted(p for p in root.iterdir() if p.is_dir())
 
 
-def test_abort_keeps_snapshot_for_later(sandbox: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_abort_keeps_snapshot_for_later(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """终止并回滚之后，本次快照必须仍在（供人工取证/再回滚），只受 keep=3 轮换。"""
     from stockgroup.ui import server as srv
 
@@ -660,7 +666,9 @@ def test_restore_puts_back_lock_that_existed_before(sandbox: Any) -> None:
     )
 
 
-def test_abort_restores_collect_dir(sandbox: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_abort_restores_collect_dir(
+    sandbox: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """`data/collect/` 必须整目录还原：跑批重写的文件回到跑前内容，新增文件消失。
 
     这是 W136 缺陷 2 的回归：真机实测 20:20 那次 run 重写了 `collect/universe.csv`
@@ -762,5 +770,7 @@ def test_restore_cleans_tmp_residue_in_collect(sandbox: Any) -> None:
     assert good.is_file() and _sha256(good) == good_before, "正常文件必须原样保留"
     assert not (sandbox.collect / "bars.csv-tmp").exists(), "`-tmp` 半成品文件必须清掉"
     assert not (sandbox.collect / "snapshot-tmp").exists(), "`-tmp` 半成品目录必须清掉"
-    assert "bars.csv-tmp" in facts["removed_files"], f"须如实记入 removed_files：{facts}"
+    assert "bars.csv-tmp" in facts["removed_files"], (
+        f"须如实记入 removed_files：{facts}"
+    )
     assert facts["collect_action"] == "restored", f"采集目录应报 restored：{facts}"

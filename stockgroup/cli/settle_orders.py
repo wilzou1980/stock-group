@@ -139,7 +139,9 @@ def _run_impl(args: argparse.Namespace) -> int:
     """
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
-        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+        raise DataMissingError(
+            f"数据库文件不存在：{_display_path(db_path)}，请先执行 init"
+        )
     trader_id = str(args.trader_id)
     as_of_text = args.as_of.strftime(config.DATE_FORMAT_DASHED)
     commit = bool(getattr(args, "commit", False))
@@ -203,8 +205,9 @@ def _settle_step(
     kept_carry, superseded = _drop_superseded(new_orders, carry_orders)
     all_orders = list(new_orders) + kept_carry
     verdict = settle_orders_fill.judge_orders(port, all_orders, as_of_text)
-    payload = _build_payload(trader_id, as_of_text, commit, prev, carry_from, superseded,
-                             all_orders, verdict)
+    payload = _build_payload(
+        trader_id, as_of_text, commit, prev, carry_from, superseded, all_orders, verdict
+    )
     skipped_lines: list[str] = []
     if commit:
         filled, skipped, skipped_lines, inserted = settle_orders_fill.commit_fills(
@@ -332,7 +335,9 @@ def _load_prev_orders(trader_id: str, prev_text: str) -> list[dict[str, Any]]:
         raise GateFailure("trader=legacy：旧 Bot 产物不进入程序执行链")
     orders = payload.get("orders")
     if not isinstance(orders, list):
-        raise DataMissingError(f"上一交易日挂单计划缺 orders 数组：{_display_path(path)}")
+        raise DataMissingError(
+            f"上一交易日挂单计划缺 orders 数组：{_display_path(path)}"
+        )
     for index, order in enumerate(orders):
         if not isinstance(order, dict):
             raise GateFailure(
@@ -375,7 +380,9 @@ def _load_carry(trader_id: str, prev_text: str) -> tuple[str, list[dict[str, Any
                 continue
             if day > prev_compact:
                 continue
-            candidate = day_dir / _CARRY_FILE_TEMPLATE.format(trader_id=trader_id, day=day)
+            candidate = day_dir / _CARRY_FILE_TEMPLATE.format(
+                trader_id=trader_id, day=day
+            )
             if candidate.is_file() and day > best_day:
                 best_day = day
                 best_path = candidate
@@ -384,7 +391,9 @@ def _load_carry(trader_id: str, prev_text: str) -> tuple[str, list[dict[str, Any
     payload = load_json_object(best_path, "历史顺延 carry 文件")
     orders = payload.get("orders")
     if not isinstance(orders, list):
-        raise DataMissingError(f"历史顺延 carry 文件缺 orders 数组：{_display_path(best_path)}")
+        raise DataMissingError(
+            f"历史顺延 carry 文件缺 orders 数组：{_display_path(best_path)}"
+        )
     for index, order in enumerate(orders):
         if not isinstance(order, dict):
             raise GateFailure(
@@ -419,7 +428,9 @@ def _reject_caliber_change(conn: Any, prev_text: str, as_of_text: str) -> None:
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'caliber'"
     ).fetchone()
     if row is None:
-        raise GateFailure("库缺 caliber 表，无法核对跨日口径变更（请先执行 init 与迁移）")
+        raise GateFailure(
+            "库缺 caliber 表，无法核对跨日口径变更（请先执行 init 与迁移）"
+        )
     rows = conn.execute(
         "SELECT effective_date, item FROM caliber"
         " WHERE effective_date > ? AND effective_date <= ?"
@@ -590,9 +601,13 @@ def _print_payload(
             f"qty={item.get('qty', 0)}"
         )
     for item in payload["untouched"]:
-        print(f"untouched  {item['code']}/{item['side']}  price_cents={item['price_cents']}")
+        print(
+            f"untouched  {item['code']}/{item['side']}  price_cents={item['price_cents']}"
+        )
     for item in payload["deferred"]:
-        print(f"deferred  {item['code']}/{item['side']}  cause={item.get('cause', '停牌顺延')}")
+        print(
+            f"deferred  {item['code']}/{item['side']}  cause={item.get('cause', '停牌顺延')}"
+        )
     for text in payload["superseded"]:
         print(f"superseded={text}")
     for line in skipped_lines:

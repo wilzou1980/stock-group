@@ -109,7 +109,8 @@ def build_conn() -> sqlite3.Connection:
     conn.executescript(SCHEMA_SQL)
     for day in TRADING_DAYS:
         conn.execute(
-            "INSERT INTO bar (kind, code, trade_date) VALUES ('daily', '000000', ?)", (day,)
+            "INSERT INTO bar (kind, code, trade_date) VALUES ('daily', '000000', ?)",
+            (day,),
         )
     conn.execute(
         "INSERT INTO bar (kind, code, trade_date) VALUES ('index', '000001', '2026-12-05')"
@@ -194,7 +195,16 @@ def add_sell(
         "INSERT INTO trade (account_id, code, name, side, qty, price_raw_cents,"
         " cost_total_cents, net_proceeds_cents, fee_cents, tax_cents, trade_date,"
         " op_type, reason) VALUES ('rightlong', ?, ?, '卖出', ?, ?, NULL, ?, ?, ?, ?, '止损', '用例')",
-        (code, code, qty, price_cents, amount - fee_cents - tax_cents, fee_cents, tax_cents, day),
+        (
+            code,
+            code,
+            qty,
+            price_cents,
+            amount - fee_cents - tax_cents,
+            fee_cents,
+            tax_cents,
+            day,
+        ),
     )
     conn.commit()
 
@@ -243,7 +253,9 @@ def test_load_account_raises_when_absent() -> None:
     副作用：仅内存。
     """
     conn = build_conn()
-    assert trader_run.load_account(conn, "rightlong").cash_cents == 1, "应原样读出库内现金"
+    assert trader_run.load_account(conn, "rightlong").cash_cents == 1, (
+        "应原样读出库内现金"
+    )
     with pytest.raises(GateFailure):
         trader_run.load_account(conn, "leftlong")
 

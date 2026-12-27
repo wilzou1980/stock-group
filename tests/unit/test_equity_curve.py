@@ -237,9 +237,7 @@ def test_现金变动后重跑按主键覆盖不新增(tmp_path: Path) -> None:
     db_path = tmp_path / "equity.db"
     conn = _new_db(db_path)
     try:
-        conn.execute(
-            "UPDATE account SET cash_cents = 5_000_000 WHERE id = 'rightlong'"
-        )
+        conn.execute("UPDATE account SET cash_cents = 5_000_000 WHERE id = 'rightlong'")
         _add_holding(conn, "rightlong", 100, 1000)
         _add_bar(conn, 1100)
     finally:
@@ -248,9 +246,7 @@ def test_现金变动后重跑按主键覆盖不新增(tmp_path: Path) -> None:
     _write_equity_snapshot(db_path, TRADE_DATE)
     conn = db.connect(db_path)
     try:
-        conn.execute(
-            "UPDATE account SET cash_cents = 4_000_000 WHERE id = 'rightlong'"
-        )
+        conn.execute("UPDATE account SET cash_cents = 4_000_000 WHERE id = 'rightlong'")
     finally:
         conn.close()
     _write_equity_snapshot(db_path, TRADE_DATE)
@@ -266,17 +262,13 @@ def test_无持仓市值为零(tmp_path: Path) -> None:
     db_path = tmp_path / "equity.db"
     conn = _new_db(db_path)
     try:
-        conn.execute(
-            "UPDATE account SET cash_cents = 19_500_000 WHERE id = 'leftlong'"
-        )
+        conn.execute("UPDATE account SET cash_cents = 19_500_000 WHERE id = 'leftlong'")
     finally:
         conn.close()
 
     assert _write_equity_snapshot(db_path, TRADE_DATE) == (0, 0)
     rows = {row[0]: row for row in _rows(db.connect(db_path))}
-    assert rows["leftlong"] == (
-        "leftlong", TRADE_DATE, 19_500_000, 0, 19_500_000
-    )
+    assert rows["leftlong"] == ("leftlong", TRADE_DATE, 19_500_000, 0, 19_500_000)
 
 
 def test_当日无收盘价有历史收盘按最近收盘价计值并报笔数(tmp_path: Path) -> None:
@@ -284,9 +276,7 @@ def test_当日无收盘价有历史收盘按最近收盘价计值并报笔数(t
     db_path = tmp_path / "equity.db"
     conn = _new_db(db_path)
     try:
-        conn.execute(
-            "UPDATE account SET cash_cents = 5_000_000 WHERE id = 'rightlong'"
-        )
+        conn.execute("UPDATE account SET cash_cents = 5_000_000 WHERE id = 'rightlong'")
         _add_holding(conn, "rightlong", 200, 950)
         # 当日 bar 故意不写；前一日（2026-12-18）有一根收盘 1000 分的日 K
         _add_bar(conn, 1000, "2026-12-18")
@@ -305,9 +295,7 @@ def test_当日与历史都无收盘价按成本价兜底并报笔数(tmp_path: 
     db_path = tmp_path / "equity.db"
     conn = _new_db(db_path)
     try:
-        conn.execute(
-            "UPDATE account SET cash_cents = 5_000_000 WHERE id = 'rightlong'"
-        )
+        conn.execute("UPDATE account SET cash_cents = 5_000_000 WHERE id = 'rightlong'")
         _add_holding(conn, "rightlong", 200, 950)
         # 故意不写当日 bar，也不写任何历史 bar
     finally:
@@ -356,9 +344,7 @@ def test_read_equity_series_按日聚合算净值百分比(
     db_path = tmp_path / "equity.db"
     conn = _new_db(db_path)
     try:
-        conn.execute(
-            "UPDATE account SET cash_cents = 5_000_000 WHERE id = 'rightlong'"
-        )
+        conn.execute("UPDATE account SET cash_cents = 5_000_000 WHERE id = 'rightlong'")
         _add_holding(conn, "rightlong", 100, 1000)
         _add_bar(conn, 1100)
     finally:

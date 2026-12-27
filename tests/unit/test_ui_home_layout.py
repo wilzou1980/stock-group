@@ -158,11 +158,31 @@ def page_html() -> str:
                 "ok": True,
                 "error": None,
                 "points": [
-                    {"date": "2026-12-14", "total_asset_cents": 58_900_00, "nav_pct": "-2.55%"},
-                    {"date": "2026-12-15", "total_asset_cents": 58_950_00, "nav_pct": "-2.42%"},
-                    {"date": "2026-12-16", "total_asset_cents": 58_880_00, "nav_pct": "-2.53%"},
-                    {"date": "2026-12-17", "total_asset_cents": 58_800_00, "nav_pct": "-2.67%"},
-                    {"date": "2026-12-18", "total_asset_cents": 58_707_13, "nav_pct": "-2.15%"},
+                    {
+                        "date": "2026-12-14",
+                        "total_asset_cents": 58_900_00,
+                        "nav_pct": "-2.55%",
+                    },
+                    {
+                        "date": "2026-12-15",
+                        "total_asset_cents": 58_950_00,
+                        "nav_pct": "-2.42%",
+                    },
+                    {
+                        "date": "2026-12-16",
+                        "total_asset_cents": 58_880_00,
+                        "nav_pct": "-2.53%",
+                    },
+                    {
+                        "date": "2026-12-17",
+                        "total_asset_cents": 58_800_00,
+                        "nav_pct": "-2.67%",
+                    },
+                    {
+                        "date": "2026-12-18",
+                        "total_asset_cents": 58_707_13,
+                        "nav_pct": "-2.15%",
+                    },
                 ],
             },
         },
@@ -254,9 +274,9 @@ def test_detail_table_is_seven_fixed_columns(page_html: str, css_text: str) -> N
         ("67px", ".c-mv"),
         ("76px", ".c-pl"),
     ):
-        assert re.search(rf"\.grid colgroup {re.escape(name)} \{{\s*width: {width};", css_text), (
-            f"{name} 应定宽 {width}"
-        )
+        assert re.search(
+            rf"\.grid colgroup {re.escape(name)} \{{\s*width: {width};", css_text
+        ), f"{name} 应定宽 {width}"
     assert "font-size: 13px" in css_text
     assert "height: 32px" in css_text
     assert "border-collapse: collapse" in css_text
@@ -302,7 +322,9 @@ def test_dock_button_is_fixed_bottom_right(page_html: str, css_text: str) -> Non
     assert re.search(r"\.launch-dock \{[^}]*right: 24px;", css_text, re.DOTALL)
     assert re.search(r"\.launch-dock \{[^}]*bottom: 24px;", css_text, re.DOTALL)
     # 按钮本体不带附加类（W137b 定），48px 由 `.launch-dock > .btn` 兜住
-    assert re.search(r"\.launch-dock > \.btn \{[^}]*min-height: 48px;", css_text, re.DOTALL)
+    assert re.search(
+        r"\.launch-dock > \.btn \{[^}]*min-height: 48px;", css_text, re.DOTALL
+    )
 
 
 def test_dialog_skeleton_is_eight_stage_and_clean(page_html: str) -> None:

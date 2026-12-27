@@ -308,7 +308,11 @@ def write_dataset(
     day_csv.write_bytes(payload)
     registered = ensure_bom_registered(out_root, prefix)
     shutil.copyfile(day_csv, latest_csv)
-    full_checks: dict[str, object] = {"md5": digest, "bytes": len(payload), "rows": len(rows)}
+    full_checks: dict[str, object] = {
+        "md5": digest,
+        "bytes": len(payload),
+        "rows": len(rows),
+    }
     full_checks.update(checks)
     if registered:
         full_checks["registered_bom"] = True

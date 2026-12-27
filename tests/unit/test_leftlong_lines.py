@@ -109,7 +109,11 @@ def _struct(min_low: int) -> int:
 
     副作用：无。
     """
-    return int((Decimal(min_low) * Decimal("0.99")).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP))
+    return int(
+        (Decimal(min_low) * Decimal("0.99")).quantize(
+            _PRICE_STEP, rounding=ROUND_HALF_UP
+        )
+    )
 
 
 def test_window_excludes_today() -> None:
@@ -132,7 +136,9 @@ def test_window_excludes_today() -> None:
     today = _bar(400, 500)
     bars = history + [today]
     neckline, stop_cents = _left_lines(bars)
-    assert neckline == 980, f"颈线应取前 10 日最低收盘 1000 × 0.98 = 980，实得 {neckline}"
+    assert neckline == 980, (
+        f"颈线应取前 10 日最低收盘 1000 × 0.98 = 980，实得 {neckline}"
+    )
     # ATR 在这里非 0（当日从 1000 跌到 400/500），故初始止损取两者较高者
     assert stop_cents is not None and stop_cents >= _struct(900), (
         f"初始止损不得低于结构止损 {_struct(900)}，实得 {stop_cents}"
@@ -158,7 +164,9 @@ def test_neckline_is_min_close_times_098() -> None:
     """
     bars = _flat_bars(config.LEFTLONG_B5_WINDOW, 1725) + [_bar(1646, 1756)]
     neckline, _ = _left_lines(bars)
-    assert neckline == 1690, f"1725 × 0.98 = 1690.50 应按契约样例得 1690，实得 {neckline}"
+    assert neckline == 1690, (
+        f"1725 × 0.98 = 1690.50 应按契约样例得 1690，实得 {neckline}"
+    )
 
 
 def test_structure_stop_is_min_low_times_099() -> None:
@@ -264,7 +272,12 @@ def test_contract_sample_numbers() -> None:
     connection = sqlite3.connect(f"file:{REAL_DB}?mode=ro", uri=True)
     connection.row_factory = sqlite3.Row
     try:
-        for code, (gold_neck, gold_struct, gold_atr, gold_init) in CONTRACT_SAMPLE.items():
+        for code, (
+            gold_neck,
+            gold_struct,
+            gold_atr,
+            gold_init,
+        ) in CONTRACT_SAMPLE.items():
             rows = connection.execute(
                 "SELECT trade_date, high_cents, low_cents, close_cents FROM bar "
                 "WHERE code=? AND kind='daily' AND trade_date<=? "
@@ -285,9 +298,17 @@ def test_contract_sample_numbers() -> None:
                     Decimal(int(bars[-1]["close_cents"])) - Decimal(2 * atr_cents)
                 ).quantize(_PRICE_STEP, rounding=ROUND_HALF_UP)
             )
-            assert neckline == gold_neck, f"{code} 颈线 实得 {neckline}，契约 {gold_neck}"
-            assert struct == gold_struct, f"{code} 结构止损 实得 {struct}，契约 {gold_struct}"
-            assert atr_stop == gold_atr, f"{code} 2×ATR止损 实得 {atr_stop}，契约 {gold_atr}"
-            assert stop_cents == gold_init, f"{code} 初始止损 实得 {stop_cents}，契约 {gold_init}"
+            assert neckline == gold_neck, (
+                f"{code} 颈线 实得 {neckline}，契约 {gold_neck}"
+            )
+            assert struct == gold_struct, (
+                f"{code} 结构止损 实得 {struct}，契约 {gold_struct}"
+            )
+            assert atr_stop == gold_atr, (
+                f"{code} 2×ATR止损 实得 {atr_stop}，契约 {gold_atr}"
+            )
+            assert stop_cents == gold_init, (
+                f"{code} 初始止损 实得 {stop_cents}，契约 {gold_init}"
+            )
     finally:
         connection.close()

@@ -38,7 +38,9 @@ from stockgroup.cli import k1, k1_ingest, parser, report_run
 from stockgroup.ui import sources as ui_sources
 
 # 用例自建临时目录根：用仓库 `data/tmp/` 避开系统临时区 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_w6_trade_data_root"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_w6_trade_data_root"
+)
 
 
 @pytest.fixture()
@@ -116,11 +118,19 @@ def test_trade_data_root_follows_ingest_switch(
     trade = case_dir / "trade"
     monkeypatch.setattr(config, "COLLECT_OUT_DIR", collect)
     monkeypatch.setattr(config, "TRADE_DATA_DIR", trade)
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw.json", ingest_value="program"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw.json", ingest_value="program"),
+    )
     assert config.trade_data_root() == collect
     assert config.TRADE_DATA_DIR == trade, "TRADE_DATA_DIR 常量本身不得被改写"
 
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw2.json", ingest_value="legacy"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw2.json", ingest_value="legacy"),
+    )
     assert config.trade_data_root() == trade
     assert config.trade_data_root() != collect
 
@@ -138,14 +148,26 @@ def test_data_meta_reads_collect_in_program_and_trade_in_legacy(
     # gaps 走 hub_root()，指到空临时目录避免读到真实派生层
     monkeypatch.setattr(config, "DATA_HUB_BUILT_DIR", case_dir / "hub")
     monkeypatch.setattr(config, "DATA_HUB_DIR", case_dir / "hub_legacy")
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw.json", ingest_value="program"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw.json", ingest_value="program"),
+    )
 
     meta = report_run._data_meta("20261225")
-    assert (meta.stocks, meta.last_day) == (100, "2026-12-25"), "program 须读 COLLECT_OUT_DIR 的 meta"
+    assert (meta.stocks, meta.last_day) == (100, "2026-12-25"), (
+        "program 须读 COLLECT_OUT_DIR 的 meta"
+    )
 
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw2.json", ingest_value="legacy"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw2.json", ingest_value="legacy"),
+    )
     legacy_meta = report_run._data_meta("20261225")
-    assert (legacy_meta.stocks, legacy_meta.last_day) == (999, "2026-12-18"), "legacy 须回落 TRADE_DATA_DIR"
+    assert (legacy_meta.stocks, legacy_meta.last_day) == (999, "2026-12-18"), (
+        "legacy 须回落 TRADE_DATA_DIR"
+    )
 
 
 def test_ui_trade_meta_reads_collect_in_program_and_trade_in_legacy(
@@ -158,17 +180,27 @@ def test_ui_trade_meta_reads_collect_in_program_and_trade_in_legacy(
     _write_meta(trade, stocks=888, last_day="2026-12-17")
     monkeypatch.setattr(config, "COLLECT_OUT_DIR", collect)
     monkeypatch.setattr(config, "TRADE_DATA_DIR", trade)
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw.json", ingest_value="program"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw.json", ingest_value="program"),
+    )
 
     result = ui_sources.read_trade_data_meta()
     assert result["ok"] is True
     assert result["meta"]["stocks"] == 200, f"program 须读 COLLECT_OUT_DIR：{result}"
     assert result["meta"]["last_day"] == "2026-12-25"
 
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw2.json", ingest_value="legacy"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw2.json", ingest_value="legacy"),
+    )
     legacy_result = ui_sources.read_trade_data_meta()
     assert legacy_result["ok"] is True
-    assert legacy_result["meta"]["stocks"] == 888, f"legacy 须回落 TRADE_DATA_DIR：{legacy_result}"
+    assert legacy_result["meta"]["stocks"] == 888, (
+        f"legacy 须回落 TRADE_DATA_DIR：{legacy_result}"
+    )
 
 
 def test_k1_src_default_and_source_is_default_follow_switch(
@@ -179,7 +211,11 @@ def test_k1_src_default_and_source_is_default_follow_switch(
     trade = case_dir / "trade"
     monkeypatch.setattr(config, "COLLECT_OUT_DIR", collect)
     monkeypatch.setattr(config, "TRADE_DATA_DIR", trade)
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw.json", ingest_value="program"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw.json", ingest_value="program"),
+    )
     args = cast("Any", SimpleNamespace(src=None))
 
     assert k1._src_path(args) == collect, "program 下 k1 缺省源须为本仓 collect"
@@ -190,7 +226,11 @@ def test_k1_src_default_and_source_is_default_follow_switch(
         == case_dir / "custom"
     )
 
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw2.json", ingest_value="legacy"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw2.json", ingest_value="legacy"),
+    )
     assert k1._src_path(args) == trade, "legacy 下 k1 缺省源须回落 TRADE_DATA_DIR"
     assert k1_ingest.source_is_default(trade) is True
     assert k1_ingest.source_is_default(collect) is False
@@ -205,7 +245,9 @@ def test_parser_src_help_mentions_trade_data_root() -> None:
         if action.dest == "command" and getattr(action, "choices", None)
     )
     k1_parser = cast("Any", subparsers_action).choices["k1"]
-    help_text = next(action.help for action in k1_parser._actions if action.dest == "src")
+    help_text = next(
+        action.help for action in k1_parser._actions if action.dest == "src"
+    )
     assert help_text is not None
     assert "缺省 config.TRADE_DATA_DIR" not in help_text
     assert "缺省取行情层根目录" in help_text, f"帮助须说明缺省按开关取根：{help_text!r}"
@@ -224,7 +266,11 @@ def test_probe_ingest_uses_trade_data_root_and_restores(
     monkeypatch.setattr(config, "COLLECT_OUT_DIR", collect)
     monkeypatch.setattr(config, "TRADE_DATA_DIR", trade)
     monkeypatch.setattr(config, "PROJECT_ROOT", case_dir / "proj")
-    monkeypatch.setattr(config, "SWITCHES_FILE", _write_switches(case_dir / "sw.json", ingest_value="program"))
+    monkeypatch.setattr(
+        config,
+        "SWITCHES_FILE",
+        _write_switches(case_dir / "sw.json", ingest_value="program"),
+    )
 
     seen_roots: list[Path] = []
 

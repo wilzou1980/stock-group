@@ -92,7 +92,9 @@ def _run_trader(db_path: Path, trader_id: str) -> dict:
         env={**os.environ, "PYTHONPATH": str(REPO_ROOT), "PYTHONIOENCODING": "utf-8"},
     )
     assert result.returncode == 0, f"trader {trader_id} 失败：{result.stderr}"
-    lines = [line for line in result.stdout.splitlines() if line.strip().startswith("{")]
+    lines = [
+        line for line in result.stdout.splitlines() if line.strip().startswith("{")
+    ]
     assert lines, f"trader {trader_id} 未输出 JSON：{result.stdout}"
     return json.loads(lines[-1])
 
@@ -104,7 +106,9 @@ def seeded_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.mark.parametrize("trader_id", TRADER_IDS)
-def test_20261204_trader_total_asset_matches_golden(seeded_db: Path, trader_id: str) -> None:
+def test_20261204_trader_total_asset_matches_golden(
+    seeded_db: Path, trader_id: str
+) -> None:
     """每个账户的总资产、现金、市值、累计盈亏逐字等于 golden。"""
     golden = load_golden(AS_OF)["accounts"][trader_id]
     actual = _run_trader(seeded_db, trader_id)
@@ -142,7 +146,9 @@ def test_20261204_team_totals_match_golden(seeded_db: Path) -> None:
     assert total == gold_team["total_asset_cents"], (
         f"team 总资产：actual={total} golden={gold_team['total_asset_cents']}"
     )
-    assert cash == gold_team["cash_cents"], f"team 现金：actual={cash} golden={gold_team['cash_cents']}"
+    assert cash == gold_team["cash_cents"], (
+        f"team 现金：actual={cash} golden={gold_team['cash_cents']}"
+    )
     assert market == gold_team["market_value_cents"], (
         f"team 市值：actual={market} golden={gold_team['market_value_cents']}"
     )

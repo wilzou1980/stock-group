@@ -48,7 +48,9 @@ from stockgroup.pipeline.progress import (
 )
 
 # 临时用例根：放仓库 data/tmp 下（已 gitignore），避开系统临时区 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_pipeline_progress"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_pipeline_progress"
+)
 
 # 跑批日与紧凑形式
 AS_OF: date = date(2026, 12, 4)
@@ -187,7 +189,9 @@ def _install_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
         ("_stage_report", STAGE_REPORT),
     )
     # 采集阶段替身不调 begin：首版 begin 已由 run_pipeline 在取锁后写好
-    monkeypatch.setattr(runner, "_stage_collect", _stage_stub(STAGE_COLLECT, begin=False))
+    monkeypatch.setattr(
+        runner, "_stage_collect", _stage_stub(STAGE_COLLECT, begin=False)
+    )
     for fn_name, stage in plan:
         monkeypatch.setattr(runner, fn_name, _stage_stub(stage, begin=True))
     monkeypatch.setattr(runner, "_stage_gates_recheck", _recheck_stub)
@@ -247,18 +251,26 @@ def _assert_consistent(version: dict[str, Any], index: int) -> None:
     副作用：无。
     """
     by_name = {item["name"]: item for item in version["stages"]}
-    running = [item["name"] for item in version["stages"] if item["status"] == "RUNNING"]
+    running = [
+        item["name"] for item in version["stages"] if item["status"] == "RUNNING"
+    ]
     current = version["current_stage"]
     assert len(running) <= 1, f"第 {index + 1} 版有多个 RUNNING 阶段：{running}"
     if current is None:
-        assert running == [], f"第 {index + 1} 版 current_stage=null 但仍有 RUNNING：{running}"
+        assert running == [], (
+            f"第 {index + 1} 版 current_stage=null 但仍有 RUNNING：{running}"
+        )
         return
-    assert current in by_name, f"第 {index + 1} 版 current_stage={current} 不是七阶段之一"
+    assert current in by_name, (
+        f"第 {index + 1} 版 current_stage={current} 不是七阶段之一"
+    )
     assert by_name[current]["status"] == "RUNNING", (
         f"第 {index + 1} 版 current_stage={current} 但该项状态为 "
         f"{by_name[current]['status']}（应为 RUNNING）"
     )
-    assert running == [current], f"第 {index + 1} 版 RUNNING 列表 {running} 与 current_stage={current} 不一致"
+    assert running == [current], (
+        f"第 {index + 1} 版 RUNNING 列表 {running} 与 current_stage={current} 不一致"
+    )
 
 
 def test_first_progress_version_marks_current_stage_running(
@@ -310,12 +322,16 @@ def test_first_progress_version_marks_current_stage_running(
         f"首版采集阶段 message 应为当前动作，实得 {first_stage['message']!r}"
     )
     for item in first["stages"][1:]:
-        assert item["status"] == "PENDING", f"首版 {item['name']} 应为 PENDING，实得 {item['status']}"
+        assert item["status"] == "PENDING", (
+            f"首版 {item['name']} 应为 PENDING，实得 {item['status']}"
+        )
         assert item["started_at"] is None
         assert item["finished_at"] is None
         assert item["elapsed_sec"] is None
     # 落盘文件此刻已是后续版本（最终 SUCCESS），与快照分开：这里只确认文件确实写过
-    written = json.loads((sandbox.out_dir / PROGRESS_FILE_NAME).read_text(encoding="utf-8"))
+    written = json.loads(
+        (sandbox.out_dir / PROGRESS_FILE_NAME).read_text(encoding="utf-8")
+    )
     assert written["overall_status"] == "SUCCESS"
 
 
@@ -351,8 +367,16 @@ def test_every_written_version_keeps_current_stage_consistent(
     for index, version in enumerate(versions):
         _assert_consistent(version, index)
     first = versions[0]
-    assert len(first["started_at"]) == 19 and first["started_at"][4] == "-" and first["started_at"][10] == " "
-    assert len(first["updated_at"]) == 19 and first["updated_at"][4] == "-" and first["updated_at"][10] == " "
+    assert (
+        len(first["started_at"]) == 19
+        and first["started_at"][4] == "-"
+        and first["started_at"][10] == " "
+    )
+    assert (
+        len(first["updated_at"]) == 19
+        and first["updated_at"][4] == "-"
+        and first["updated_at"][10] == " "
+    )
     last = versions[-1]
     assert last["overall_status"] == "SUCCESS"
     assert last["current_stage"] is None

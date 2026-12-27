@@ -341,11 +341,7 @@ def main(argv: list[str]) -> int:
     for item in wal_files:
         print(f"WAL 残留: {item}")
 
-    passed = (
-        not comment_problems
-        and len(pragma_hits) >= 1
-        and not wal_files
-    )
+    passed = not comment_problems and len(pragma_hits) >= 1 and not wal_files
     existing_dirs = [item for item in migrations_dirs if item.is_dir()]
     if not existing_dirs:
         print(

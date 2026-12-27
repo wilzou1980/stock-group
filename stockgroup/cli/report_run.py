@@ -97,7 +97,15 @@ from stockgroup.report.wechat import find_forbidden, render_wechat
 from stockgroup.traders.right import scan_shape_pool
 
 # 星期几的中文写法：索引与 `date.weekday()` 对齐（0 = 周一）
-WEEKDAY_NAMES: tuple[str, ...] = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+WEEKDAY_NAMES: tuple[str, ...] = (
+    "周一",
+    "周二",
+    "周三",
+    "周四",
+    "周五",
+    "周六",
+    "周日",
+)
 
 # 附件短名 → 只读区 Bot 目录名。两套名字不能混用，故集中一张对照表
 DIRECTORY_NAMES: dict[str, str] = {
@@ -153,7 +161,9 @@ def run_report(args: argparse.Namespace) -> int:
 
     db_path = Path(args.db) if args.db else config.DB_PATH
     if not db_path.exists():
-        raise DataMissingError(f"数据库文件不存在：{_display_path(db_path)}，请先执行 init")
+        raise DataMissingError(
+            f"数据库文件不存在：{_display_path(db_path)}，请先执行 init"
+        )
 
     as_of: date = args.as_of
     as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
@@ -203,7 +213,11 @@ def run_report(args: argparse.Namespace) -> int:
         detail_csv_path=_display_path(detail_path),
         attachments=attachments,
         # 先占位，等微信版两副本 md5 算完再用真值重装——这是唯一需要「后置」的一项
-        self_check={"team_balance": "未计算", "funnel": "未计算", "copies_md5": "未计算"},
+        self_check={
+            "team_balance": "未计算",
+            "funnel": "未计算",
+            "copies_md5": "未计算",
+        },
         skip_flag=None,
         mail_note=MAIL_NOTE_PLANNED if args.send_mail else "",
     )
@@ -431,7 +445,9 @@ def _data_meta(as_of_compact: str) -> DataMeta:
         except (OSError, json.JSONDecodeError):
             meta = None
         if isinstance(meta, dict):
-            last_day = meta.get("last_day") if isinstance(meta.get("last_day"), str) else None
+            last_day = (
+                meta.get("last_day") if isinstance(meta.get("last_day"), str) else None
+            )
             stocks = meta.get("stocks") if isinstance(meta.get("stocks"), int) else None
             fail = meta.get("fail") if isinstance(meta.get("fail"), int) else None
             validate = meta.get("validate")

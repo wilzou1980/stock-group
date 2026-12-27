@@ -335,7 +335,9 @@ def _drive(
         return outcome
 
     # ---------- 阶段 4：交易员决策 ----------
-    if not _stage_traders(progress, outcome, args, as_of, as_of_text, as_of_compact, out_dir):
+    if not _stage_traders(
+        progress, outcome, args, as_of, as_of_text, as_of_compact, out_dir
+    ):
         return outcome
 
     # ---------- 阶段 5：全轮校验（阶段 5 时点，报告两项 DEFERRED） ----------
@@ -343,7 +345,9 @@ def _drive(
         return outcome
 
     # ---------- 阶段 6：报告（含发信由阶段 7 单独判） ----------
-    if not _stage_report(progress, outcome, args, as_of, as_of_text, as_of_compact, out_dir):
+    if not _stage_report(
+        progress, outcome, args, as_of, as_of_text, as_of_compact, out_dir
+    ):
         return outcome
 
     # ---------- 阶段 6 后复核：附件指纹与两处副本 ----------
@@ -471,7 +475,9 @@ def _result_payload(
         "stages": stages,
         "total_elapsed_sec": elapsed,
         "failed_json": (
-            str(out_dir / FAILED_FILE_NAME) if outcome.failed_stage is not None else None
+            str(out_dir / FAILED_FILE_NAME)
+            if outcome.failed_stage is not None
+            else None
         ),
         "progress_json": str(out_dir / "run_progress.json"),
     }
@@ -589,7 +595,11 @@ def _make_collect_sink(progress: RunProgress) -> Callable[[int, int], None]:
         now = time.monotonic()
         is_last = total > 0 and done >= total
         previous = last_written[0]
-        if previous is not None and not is_last and now - previous < PROGRESS_MIN_INTERVAL_SEC:
+        if (
+            previous is not None
+            and not is_last
+            and now - previous < PROGRESS_MIN_INTERVAL_SEC
+        ):
             return
         progress.set_progress(STAGE_COLLECT, done, total)
         last_written[0] = now
@@ -623,10 +633,12 @@ def _collect_progress_hook(sink: Callable[[int, int], None]) -> Iterator[None]:
     except (TypeError, ValueError):
         accepts_progress = False
     if accepts_progress:
+
         def _wrapped(*a: Any, **kw: Any) -> Any:
             """带回调转调原 `collect_all`；调用方已显式给回调时尊重之。"""
             kw.setdefault("on_progress", sink)
             return original(*a, **kw)
+
         fetch.collect_all = _wrapped  # type: ignore[assignment]
     try:
         yield
@@ -972,15 +984,14 @@ def _commit_one_trader(
     before_tables = _count_rows(conn)
     before_cash = _account_cash(conn, str(account.account_id))
     # Q-6 共用入口：sell 落库 + 棘轮/stopcount 刷新（refresh 需 port，缺省为 None 时跳过刷新）
-    writes = trader_run.commit_one(
-        conn, account, payload, as_of, as_of_text, port
-    )
+    writes = trader_run.commit_one(conn, account, payload, as_of, as_of_text, port)
     receipts = writes["receipts"]
     after_tables = _count_rows(conn)
     after_cash = _account_cash(conn, str(account.account_id))
     return {
         "tables": {
-            name: after_tables[name] - before_tables[name] for name in COMMIT_TABLE_NAMES
+            name: after_tables[name] - before_tables[name]
+            for name in COMMIT_TABLE_NAMES
         },
         "cash_cents": after_cash - before_cash,
         "receipts": {
@@ -1336,9 +1347,7 @@ def _write_equity_snapshot(db_path: Path, trade_date: str) -> tuple[int, int]:
                     market_value_cents,
                     extra_last_close,
                     extra_cost_fallback,
-                ) = _account_equity(
-                    conn, trader_id, trade_date
-                )
+                ) = _account_equity(conn, trader_id, trade_date)
                 last_close_rows += extra_last_close
                 cost_fallback_rows += extra_cost_fallback
                 conn.execute(
@@ -1401,7 +1410,9 @@ def _stage_traders(
             兜底日志分「按最近有效收盘价计值」与「按成本价计值」两类笔数上报）。
     """
     progress.begin(
-        STAGE_TRADERS, f"三位交易员决策（{' '.join(TRADER_IDS)}）", total=len(TRADER_IDS)
+        STAGE_TRADERS,
+        f"三位交易员决策（{' '.join(TRADER_IDS)}）",
+        total=len(TRADER_IDS),
     )
     db_path = Path(args.db) if args.db else config.DB_PATH
     # 契约 §9.0.2：缺省 false 时凡与 commit 相关的分支一个都不进
@@ -1428,7 +1439,9 @@ def _stage_traders(
         if not ok:
             return False
         # W300：每完成一位交易员，步骤内计数 +1（真实子项数 3）
-        progress.set_progress(STAGE_TRADERS, TRADER_IDS.index(trader_id) + 1, len(TRADER_IDS))
+        progress.set_progress(
+            STAGE_TRADERS, TRADER_IDS.index(trader_id) + 1, len(TRADER_IDS)
+        )
     if commit_enabled:
         try:
             last_close_rows, cost_fallback_rows = _write_equity_snapshot(
@@ -1505,12 +1518,19 @@ def _stage_gates(
     if result is None:
         # 上面已把所有失败收成 error；走到这里说明 `_call_gates` 违反了它自己的约定
         _mark_failure(
-            progress, outcome, STAGE_GATES, "gate_failure", "门禁结论缺失（内部错误）", 2
+            progress,
+            outcome,
+            STAGE_GATES,
+            "gate_failure",
+            "门禁结论缺失（内部错误）",
+            2,
         )
         return False
     outcome.gates = result
     if result.blocks_downstream:
-        _mark_failure(progress, outcome, STAGE_GATES, "gate_failure", result.summary_line(), 2)
+        _mark_failure(
+            progress, outcome, STAGE_GATES, "gate_failure", result.summary_line(), 2
+        )
         return False
     message = result.summary_line()
     progress.end(STAGE_GATES, "OK", message)
@@ -1648,7 +1668,12 @@ def _stage_gates_recheck(
     if result is None:
         # 同 `_stage_gates`：走到这里说明 `_call_gates` 违反了它自己的约定
         _mark_failure(
-            progress, outcome, STAGE_GATES, "gate_failure", "门禁结论缺失（内部错误）", 2
+            progress,
+            outcome,
+            STAGE_GATES,
+            "gate_failure",
+            "门禁结论缺失（内部错误）",
+            2,
         )
         return False
     outcome.gates = result
@@ -1796,7 +1821,9 @@ def _write_gates_detail(
     return target
 
 
-def _stage_mail(progress: RunProgress, outcome: _Outcome, args: argparse.Namespace) -> None:
+def _stage_mail(
+    progress: RunProgress, outcome: _Outcome, args: argparse.Namespace
+) -> None:
     """阶段 7：邮件。
 
     功能：
@@ -1836,7 +1863,9 @@ def _stage_mail(progress: RunProgress, outcome: _Outcome, args: argparse.Namespa
         html_text = html_path.read_text(encoding="utf-8")
         payload = deliver_mail(True, html_text, out_dir, md5_of(brief_path), as_of_text)
     except OSError as err:
-        _mark_failure(progress, outcome, STAGE_MAIL, "gate_failure", f"邮件读不动：{err}", 2)
+        _mark_failure(
+            progress, outcome, STAGE_MAIL, "gate_failure", f"邮件读不动：{err}", 2
+        )
         return
     sent = bool(payload and payload.get("sent"))
     if not sent:
@@ -1905,7 +1934,10 @@ def _finish_failure(
     )
     print(f"[run] {stage}  FAIL  {outcome.failed_message}", file=sys.stderr)
     print(f"[run] FAILED.json → {_display_path(failed_path)}", file=sys.stderr)
-    print(f"[run] total elapsed {elapsed}s → 退出码 {outcome.failed_exit_code}", file=sys.stderr)
+    print(
+        f"[run] total elapsed {elapsed}s → 退出码 {outcome.failed_exit_code}",
+        file=sys.stderr,
+    )
     return outcome.failed_exit_code
 
 

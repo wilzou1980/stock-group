@@ -179,7 +179,9 @@ def _write_trader_file(
     """
     compact = day_dashed.replace("-", "")
     path = outputs / compact / f"trader_{trader_id}_{compact}.json"
-    return _write_json(path, {"trader_id": trader_id, "as_of": day_dashed, "orders": orders})
+    return _write_json(
+        path, {"trader_id": trader_id, "as_of": day_dashed, "orders": orders}
+    )
 
 
 def _write_carry_file(
@@ -201,7 +203,12 @@ def _write_carry_file(
     path = outputs / compact / f"orders_carry_{trader_id}_{compact}.json"
     return _write_json(
         path,
-        {"trader_id": trader_id, "as_of": day_dashed, "carry_from": "none", "orders": orders},
+        {
+            "trader_id": trader_id,
+            "as_of": day_dashed,
+            "carry_from": "none",
+            "orders": orders,
+        },
     )
 
 
@@ -470,7 +477,9 @@ def _run_json(
 # ---------------------------------------------------------------- O-2 注册与帮助
 
 
-def test_help_lists_settle_orders_and_commit(capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_lists_settle_orders_and_commit(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """O-2：顶层 -h 列出 settle-orders，子命令 -h 含 --commit 与 --json。
 
     功能：子命令注册与六个位置/选项可见，不依赖任何数据。
@@ -560,8 +569,13 @@ def test_readonly_mode_writes_nothing(
     副作用：无（不 commit）。
     """
     _insert_bar(
-        sandbox.db, "600519", EXEC_DAY, open_cents=1005, high_cents=1010,
-        low_cents=1001, close_cents=1005,
+        sandbox.db,
+        "600519",
+        EXEC_DAY,
+        open_cents=1005,
+        high_cents=1010,
+        low_cents=1001,
+        close_cents=1005,
     )
     plan = _buy_plan("600519", "贵州茅台", 100, 1000, 100030, 30, SEED_DAY)
     _write_trader_file(sandbox.outputs, SEED_DAY, "right", [_buy_order(plan)])
@@ -599,16 +613,28 @@ def test_a_class_sell_fills_at_open_price(
     副作用：向临时库写一笔卖出（事务内）。
     """
     _insert_bar(
-        sandbox.db, "600036", EXEC_DAY, open_cents=4100, high_cents=4200,
-        low_cents=4000, close_cents=4150,
+        sandbox.db,
+        "600036",
+        EXEC_DAY,
+        open_cents=4100,
+        high_cents=4200,
+        low_cents=4000,
+        close_cents=4150,
     )
     order = _sell_order("600036", None, True, op_type="止损")
     _write_trader_file(sandbox.outputs, SEED_DAY, "rightlong", [order])
 
     exit_code, payload = _run_json(
         capsys,
-        ["settle-orders", "rightlong", EXEC_DAY, "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "rightlong",
+            EXEC_DAY,
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
 
     assert exit_code == 0
@@ -649,21 +675,36 @@ def test_b_class_buy_fills_at_limit_price_not_open(
     副作用：向临时库写一笔买入。
     """
     _insert_bar(
-        sandbox.db, "600519", EXEC_DAY, open_cents=950, high_cents=1010,
-        low_cents=940, close_cents=980,
+        sandbox.db,
+        "600519",
+        EXEC_DAY,
+        open_cents=950,
+        high_cents=1010,
+        low_cents=940,
+        close_cents=980,
     )
     plan = _buy_plan("600519", "贵州茅台", 100, 1000, 100030, 30, SEED_DAY)
     _write_trader_file(sandbox.outputs, SEED_DAY, "right", [_buy_order(plan)])
 
     exit_code, payload = _run_json(
         capsys,
-        ["settle-orders", "right", EXEC_DAY, "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "right",
+            EXEC_DAY,
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
 
     assert exit_code == 0
     assert payload["filled"][0] == {
-        "code": "600519", "side": "买入", "price_cents": 1000, "qty": 100,
+        "code": "600519",
+        "side": "买入",
+        "price_cents": 1000,
+        "qty": 100,
     }
     row = _query_one(
         sandbox.db,
@@ -710,16 +751,28 @@ def test_b_class_sell_boundary_high_price(
     副作用：成交分支向临时库写一笔卖出；未成交分支只写 carry。
     """
     _insert_bar(
-        sandbox.db, "601398", EXEC_DAY, open_cents=1950, high_cents=high_cents,
-        low_cents=1900, close_cents=1990,
+        sandbox.db,
+        "601398",
+        EXEC_DAY,
+        open_cents=1950,
+        high_cents=high_cents,
+        low_cents=1900,
+        close_cents=1990,
     )
     order = _sell_order("601398", 2000, False, op_type="止盈")
     _write_trader_file(sandbox.outputs, SEED_DAY, "rightlong", [order])
 
     exit_code, payload = _run_json(
         capsys,
-        ["settle-orders", "rightlong", EXEC_DAY, "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "rightlong",
+            EXEC_DAY,
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
 
     assert exit_code == 0
@@ -770,8 +823,15 @@ def test_suspended_day_deferred_keeps_price_and_no_write(
 
     exit_code, payload = _run_json(
         capsys,
-        ["settle-orders", "rightlong", EXEC_DAY, "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "rightlong",
+            EXEC_DAY,
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
 
     assert exit_code == 0
@@ -805,15 +865,27 @@ def test_untouched_order_stays_in_carry_for_seven_trading_days(
     异常：断言失败即 AssertionError。
     副作用：逐日写 carry 文件；库不写（未触及）。
     """
-    days = ("2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10",
-            "2026-12-11", "2026-12-14", "2026-12-15")
+    days = (
+        "2026-12-07",
+        "2026-12-08",
+        "2026-12-09",
+        "2026-12-10",
+        "2026-12-11",
+        "2026-12-14",
+        "2026-12-15",
+    )
     plan = _buy_plan("600519", "贵州茅台", 100, 1000, 100030, 30, SEED_DAY)
     order = _buy_order(plan)
     _write_trader_file(sandbox.outputs, SEED_DAY, "right", [order])
     for day in days:
         _insert_bar(
-            sandbox.db, "600519", day, open_cents=1005, high_cents=1010,
-            low_cents=1001, close_cents=1005,
+            sandbox.db,
+            "600519",
+            day,
+            open_cents=1005,
+            high_cents=1010,
+            low_cents=1001,
+            close_cents=1005,
         )
     trade_before = _counts(sandbox.db)
 
@@ -823,8 +895,15 @@ def test_untouched_order_stays_in_carry_for_seven_trading_days(
             _write_trader_file(sandbox.outputs, days[index - 1], "right", [])
         exit_code, payload = _run_json(
             capsys,
-            ["settle-orders", "right", day, "--db", str(sandbox.db),
-             "--json", "--commit"],
+            [
+                "settle-orders",
+                "right",
+                day,
+                "--db",
+                str(sandbox.db),
+                "--json",
+                "--commit",
+            ],
         )
         assert exit_code == 0
         assert len(payload["untouched"]) == 1, (day, payload)
@@ -865,8 +944,15 @@ def test_buy_order_without_plan_is_gate_failure(
 
     exit_code, payload = _run_json(
         capsys,
-        ["settle-orders", "right", EXEC_DAY, "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "right",
+            EXEC_DAY,
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
 
     assert exit_code == 2
@@ -979,13 +1065,25 @@ def test_commit_rerun_skips_and_rewrites_carry_identically(
     副作用：第一次向临时库写一笔卖出；第二次只读。
     """
     _insert_bar(
-        sandbox.db, "600036", EXEC_DAY, open_cents=4100, high_cents=4200,
-        low_cents=4000, close_cents=4150,
+        sandbox.db,
+        "600036",
+        EXEC_DAY,
+        open_cents=4100,
+        high_cents=4200,
+        low_cents=4000,
+        close_cents=4150,
     )
     order = _sell_order("600036", None, True, op_type="止损")
     _write_trader_file(sandbox.outputs, SEED_DAY, "rightlong", [order])
-    argv = ["settle-orders", "rightlong", EXEC_DAY, "--db", str(sandbox.db),
-            "--json", "--commit"]
+    argv = [
+        "settle-orders",
+        "rightlong",
+        EXEC_DAY,
+        "--db",
+        str(sandbox.db),
+        "--json",
+        "--commit",
+    ]
 
     code1, _ = _run_json(capsys, argv)
     assert code1 == 0
@@ -1022,12 +1120,22 @@ def test_new_order_supersedes_same_code_and_side_carry(
     副作用：向临时库写一笔卖出并写 carry。
     """
     _insert_bar(
-        sandbox.db, "600036", "2026-12-07", open_cents=2050, high_cents=2100,
-        low_cents=2000, close_cents=2080,
+        sandbox.db,
+        "600036",
+        "2026-12-07",
+        open_cents=2050,
+        high_cents=2100,
+        low_cents=2000,
+        close_cents=2080,
     )
     _insert_bar(
-        sandbox.db, "600036", "2026-12-08", open_cents=2050, high_cents=2200,
-        low_cents=2000, close_cents=2150,
+        sandbox.db,
+        "600036",
+        "2026-12-08",
+        open_cents=2050,
+        high_cents=2200,
+        low_cents=2000,
+        close_cents=2150,
     )
     old_order = _sell_order("600036", 2000, False, op_type="止盈")
     _write_carry_file(sandbox.outputs, "2026-12-07", "rightlong", [old_order])
@@ -1036,8 +1144,15 @@ def test_new_order_supersedes_same_code_and_side_carry(
 
     exit_code, payload = _run_json(
         capsys,
-        ["settle-orders", "rightlong", "2026-12-08", "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "rightlong",
+            "2026-12-08",
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
 
     assert exit_code == 0
@@ -1053,7 +1168,9 @@ def test_new_order_supersedes_same_code_and_side_carry(
         (),
     ) == (2100,)
     carry = json.loads(
-        _carry_path(sandbox.outputs, "2026-12-08", "rightlong").read_text(encoding="utf-8")
+        _carry_path(sandbox.outputs, "2026-12-08", "rightlong").read_text(
+            encoding="utf-8"
+        )
     )
     assert carry["orders"] == []
 
@@ -1072,8 +1189,13 @@ def test_duplicate_keys_inside_carry_is_gate_failure(
     副作用：无（门禁在落库前退出）。
     """
     _insert_bar(
-        sandbox.db, "600036", "2026-12-07", open_cents=2050, high_cents=2100,
-        low_cents=2000, close_cents=2080,
+        sandbox.db,
+        "600036",
+        "2026-12-07",
+        open_cents=2050,
+        high_cents=2100,
+        low_cents=2000,
+        close_cents=2080,
     )
     dup_orders = [
         _sell_order("600036", 2000, False, op_type="止盈"),
@@ -1085,8 +1207,15 @@ def test_duplicate_keys_inside_carry_is_gate_failure(
 
     exit_code, payload = _run_json(
         capsys,
-        ["settle-orders", "rightlong", "2026-12-08", "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "rightlong",
+            "2026-12-08",
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
 
     assert exit_code == 2
@@ -1113,8 +1242,13 @@ def test_text_mode_uses_will_carry_and_carried_labels(
     副作用：commit 模式写一份 carry 文件。
     """
     _insert_bar(
-        sandbox.db, "600519", EXEC_DAY, open_cents=1005, high_cents=1010,
-        low_cents=1001, close_cents=1005,
+        sandbox.db,
+        "600519",
+        EXEC_DAY,
+        open_cents=1005,
+        high_cents=1010,
+        low_cents=1001,
+        close_cents=1005,
     )
     plan = _buy_plan("600519", "贵州茅台", 100, 1000, 100030, 30, SEED_DAY)
     _write_trader_file(sandbox.outputs, SEED_DAY, "right", [_buy_order(plan)])
@@ -1158,8 +1292,13 @@ def test_a_class_buy_recomputes_fee_at_open_price(
     """
     # 开盘 425 触发 A 类按开盘价成交；最低 420 也低于参考价，但 A 类不看 low
     _insert_bar(
-        sandbox.db, "600930", EXEC_DAY, open_cents=425, high_cents=430,
-        low_cents=420, close_cents=428,
+        sandbox.db,
+        "600930",
+        EXEC_DAY,
+        open_cents=425,
+        high_cents=430,
+        low_cents=420,
+        close_cents=428,
     )
     plan = _buy_plan("600930", "华电新能", 15700, 424, 6658797, 1997, SEED_DAY)
     a_order = {
@@ -1174,8 +1313,15 @@ def test_a_class_buy_recomputes_fee_at_open_price(
 
     exit_code, payload = _run_json(
         capsys,
-        ["settle-orders", "right", EXEC_DAY, "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "right",
+            EXEC_DAY,
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
 
     assert exit_code == 0
@@ -1215,8 +1361,13 @@ def test_a_class_buy_recompute_is_idempotent_value(
     副作用：向临时库写一笔买入。
     """
     _insert_bar(
-        sandbox.db, "600930", EXEC_DAY, open_cents=425, high_cents=430,
-        low_cents=420, close_cents=428,
+        sandbox.db,
+        "600930",
+        EXEC_DAY,
+        open_cents=425,
+        high_cents=430,
+        low_cents=420,
+        close_cents=428,
     )
     plan = _buy_plan("600930", "华电新能", 15700, 425, 6674502, 2002, SEED_DAY)
     a_order = {
@@ -1231,8 +1382,15 @@ def test_a_class_buy_recompute_is_idempotent_value(
 
     exit_code, _ = _run_json(
         capsys,
-        ["settle-orders", "right", EXEC_DAY, "--db", str(sandbox.db),
-         "--json", "--commit"],
+        [
+            "settle-orders",
+            "right",
+            EXEC_DAY,
+            "--db",
+            str(sandbox.db),
+            "--json",
+            "--commit",
+        ],
     )
     assert exit_code == 0
     assert _query_one(

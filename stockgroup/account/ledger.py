@@ -200,7 +200,9 @@ def sell_cost_deduction(held_qty: int, held_cost_cents: int, sell_qty: int) -> i
     cost_px = (Decimal(held_cost_cents) / Decimal(held_qty)).quantize(
         _CENT_STEP, rounding=ROUND_HALF_UP
     )
-    return int((cost_px * Decimal(sell_qty)).quantize(_CENT_STEP, rounding=ROUND_HALF_UP))
+    return int(
+        (cost_px * Decimal(sell_qty)).quantize(_CENT_STEP, rounding=ROUND_HALF_UP)
+    )
 
 
 def replay_realized_cents(
@@ -353,7 +355,9 @@ def buy_budget_cents(amount_cents: int) -> int:
     if amount_cents < 0:
         raise ValueError(f"成交额不能为负，收到 {amount_cents} 分")
     total = buy_cost_total(Decimal(amount_cents) / Decimal(_CENTS_PER_YUAN))
-    return int((total * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return int(
+        (total * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    )
 
 
 def sell_income_cents(amount_cents: int) -> int:
@@ -374,4 +378,6 @@ def sell_income_cents(amount_cents: int) -> int:
     if amount_cents < 0:
         raise ValueError(f"成交额不能为负，收到 {amount_cents} 分")
     net = sell_net_proceeds(Decimal(amount_cents) / Decimal(_CENTS_PER_YUAN))
-    return int((net * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return int(
+        (net * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    )

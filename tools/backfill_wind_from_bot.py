@@ -114,7 +114,11 @@ def _read_csv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
         rows: list[dict[str, str]] = []
         for raw in reader:
             rows.append(
-                {key: (value or "").strip() for key, value in raw.items() if key is not None}
+                {
+                    key: (value or "").strip()
+                    for key, value in raw.items()
+                    if key is not None
+                }
             )
     return header, rows
 
@@ -230,7 +234,9 @@ def apply_day(plan: DayPlan) -> None:
     _write_csv(plan.dst_path, plan.header, plan.rows)
 
 
-def _parse_days(days: str | None, day_from: str | None, day_to: str | None) -> list[str]:
+def _parse_days(
+    days: str | None, day_from: str | None, day_to: str | None
+) -> list[str]:
     """把 `--days` 或 `--from/--to` 归一成八位日期列表。
 
     参数：
@@ -288,7 +294,9 @@ def _calendar_iter(start: int, end: int) -> list[str]:
     return picked
 
 
-def run(days: list[str], src_dir: Path, dst_dir: Path, apply: bool) -> dict[str, object]:
+def run(
+    days: list[str], src_dir: Path, dst_dir: Path, apply: bool
+) -> dict[str, object]:
     """对多日执行干跑或实跑并汇总。
 
     参数：
@@ -347,7 +355,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--to", dest="day_to", default=None, help="结束八位日期")
     parser.add_argument("--src", default=str(DEFAULT_SRC), help="BOT 资金流目录")
     parser.add_argument("--dst", default=str(DEFAULT_DST), help="本仓库 hub 资金流目录")
-    parser.add_argument("--apply", action="store_true", help="写回目标文件（缺省只干跑）")
+    parser.add_argument(
+        "--apply", action="store_true", help="写回目标文件（缺省只干跑）"
+    )
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     args = parser.parse_args(argv)
 

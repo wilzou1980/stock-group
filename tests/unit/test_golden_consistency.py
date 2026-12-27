@@ -81,7 +81,9 @@ def test_golden_yuan_string_matches_cents(as_of: str) -> None:
     data = load_golden(as_of)
     for account_id in ACCOUNT_IDS:
         item = data["accounts"][account_id]
-        expected = (Decimal(item["total_asset_cents"]) / Decimal(100)).quantize(Decimal("0.01"))
+        expected = (Decimal(item["total_asset_cents"]) / Decimal(100)).quantize(
+            Decimal("0.01")
+        )
         assert Decimal(item["total_asset_yuan"]) == expected, (
             f"{as_of} {account_id} 元字符串 {item['total_asset_yuan']} 与整数分 "
             f"{item['total_asset_cents']} 换算不符"
@@ -104,7 +106,9 @@ def test_golden_total_asset_equals_cash_plus_market_value(as_of: str) -> None:
         item = data["accounts"][account_id]
         if "cash_cents" not in item:
             continue
-        assert item["total_asset_cents"] == item["cash_cents"] + item["market_value_cents"], (
+        assert (
+            item["total_asset_cents"] == item["cash_cents"] + item["market_value_cents"]
+        ), (
             f"{as_of} {account_id} 等式①不成立：{item['total_asset_cents']} != "
             f"{item['cash_cents']} + {item['market_value_cents']}"
         )
@@ -122,10 +126,16 @@ def test_golden_1204_team_equals_sum_of_accounts() -> None:
     data = load_golden("2026-12-04")
     accounts = data["accounts"]
     team = data["team"]
-    assert team["total_asset_cents"] == sum(accounts[i]["total_asset_cents"] for i in ACCOUNT_IDS)
+    assert team["total_asset_cents"] == sum(
+        accounts[i]["total_asset_cents"] for i in ACCOUNT_IDS
+    )
     assert team["cash_cents"] == sum(accounts[i]["cash_cents"] for i in ACCOUNT_IDS)
-    assert team["market_value_cents"] == sum(accounts[i]["market_value_cents"] for i in ACCOUNT_IDS)
-    assert team["profit_cum_cents"] == sum(accounts[i]["profit_cum_cents"] for i in ACCOUNT_IDS)
+    assert team["market_value_cents"] == sum(
+        accounts[i]["market_value_cents"] for i in ACCOUNT_IDS
+    )
+    assert team["profit_cum_cents"] == sum(
+        accounts[i]["profit_cum_cents"] for i in ACCOUNT_IDS
+    )
 
 
 def test_golden_1204_profit_equals_realized_plus_unrealized() -> None:
@@ -142,7 +152,10 @@ def test_golden_1204_profit_equals_realized_plus_unrealized() -> None:
         item = data["accounts"][account_id]
         if item.get("realized_cents") is None or item.get("unrealized_cents") is None:
             continue
-        assert item["profit_cum_cents"] == item["realized_cents"] + item["unrealized_cents"], (
+        assert (
+            item["profit_cum_cents"]
+            == item["realized_cents"] + item["unrealized_cents"]
+        ), (
             f"{account_id} 等式②不成立：{item['profit_cum_cents']} != "
             f"{item['realized_cents']} + {item['unrealized_cents']}"
         )
@@ -160,11 +173,13 @@ def test_golden_1204_pct_uses_principal_and_prior_asset() -> None:
     data = load_golden("2026-12-04")
     for account_id in ACCOUNT_IDS:
         item = data["accounts"][account_id]
-        assert _pct(item["total_asset_cents"], PRINCIPAL_CENTS) == Decimal(item["profit_cum_pct"]), (
-            f"{account_id} 累计收益率重算不符"
-        )
+        assert _pct(item["total_asset_cents"], PRINCIPAL_CENTS) == Decimal(
+            item["profit_cum_pct"]
+        ), f"{account_id} 累计收益率重算不符"
     team = data["team"]
-    assert _pct(team["total_asset_cents"], team["principal_cents"]) == Decimal(team["profit_cum_pct"])
+    assert _pct(team["total_asset_cents"], team["principal_cents"]) == Decimal(
+        team["profit_cum_pct"]
+    )
 
 
 def test_golden_tier_sum_equals_pool() -> None:
@@ -179,12 +194,18 @@ def test_golden_tier_sum_equals_pool() -> None:
     for as_of in ("2026-12-03", "2026-12-04"):
         data = load_golden(as_of)
         tier = data["tier"]
-        assert tier["pool"] == data["tradable_pool"], f"{as_of} 分档池与可交易池口径不一致"
+        assert tier["pool"] == data["tradable_pool"], (
+            f"{as_of} 分档池与可交易池口径不一致"
+        )
         for name in ("main", "east"):
             block = tier[name]
             total = block["A"] + block["B"] + block["C"] + block["D"]
-            assert total == tier["pool"], f"{as_of} {name} 口径合计 {total} != 池 {tier['pool']}"
-            assert block["sum"] == total, f"{as_of} {name} 口径 sum 字段 {block['sum']} != {total}"
+            assert total == tier["pool"], (
+                f"{as_of} {name} 口径合计 {total} != 池 {tier['pool']}"
+            )
+            assert block["sum"] == total, (
+                f"{as_of} {name} 口径 sum 字段 {block['sum']} != {total}"
+            )
 
 
 def test_golden_1204_m1_mode_sum_equals_pool() -> None:
@@ -200,7 +221,9 @@ def test_golden_1204_m1_mode_sum_equals_pool() -> None:
     mode = data["m1_mode"]
     total = mode["full"] + mode["lite"] + mode["none"]
     assert total == mode["sum"], f"m1_mode 三项之和 {total} != sum 字段 {mode['sum']}"
-    assert total == data["tradable_pool"], f"m1_mode 三项之和 {total} != 池 {data['tradable_pool']}"
+    assert total == data["tradable_pool"], (
+        f"m1_mode 三项之和 {total} != 池 {data['tradable_pool']}"
+    )
 
 
 def test_golden_1203_right_shape_funnel_closes_to_zero() -> None:
@@ -214,7 +237,9 @@ def test_golden_1203_right_shape_funnel_closes_to_zero() -> None:
     """
     data = load_golden("2026-12-03")
     shape = data["right_shape"]
-    assert shape["funnel"][0]["remain"] == shape["pool"], "漏斗起始 remain 必须等于可交易池"
+    assert shape["funnel"][0]["remain"] == shape["pool"], (
+        "漏斗起始 remain 必须等于可交易池"
+    )
     previous = shape["funnel"][0]["remain"]
     for step in shape["funnel"][1:]:
         assert step["remain"] == previous - step["removed"], (
@@ -247,7 +272,9 @@ def test_golden_1203_funnel_labels_match_counters() -> None:
         ("形态池", "graded"),
     ]
     data = load_golden("2026-12-03")
-    actual = [(step["step"], step.get("counter")) for step in data["right_shape"]["funnel"]]
+    actual = [
+        (step["step"], step.get("counter")) for step in data["right_shape"]["funnel"]
+    ]
     assert actual == expected, f"漏斗标签/顺序错位。实得 {actual}，期望 {expected}"
 
 

@@ -130,10 +130,14 @@ def effective_stop_line(
     副作用：只读数据库（吊灯线查一次 `ratchet` 表）。
     """
     # 三个线价缺省时取持仓上的现值；吊灯线的 live 门槛在 chandelier_line_cents 里
-    stop_value = holding.stop_price_cents if stop_price_cents is None else stop_price_cents
+    stop_value = (
+        holding.stop_price_cents if stop_price_cents is None else stop_price_cents
+    )
     neck_value = holding.neckline_cents if neckline_cents is None else neckline_cents
     chandelier_value = (
-        chandelier_line_cents(holding, conn) if chandelier_cents is None else chandelier_cents
+        chandelier_line_cents(holding, conn)
+        if chandelier_cents is None
+        else chandelier_cents
     )
     line_cents = effective_stop_cents(
         stop_value, neck_value, chandelier_value, holding.cost_px_cents
@@ -142,7 +146,9 @@ def effective_stop_line(
         return 0, ""
     # 吊灯线只在高于含费成本价时算有效防线，线名判定沿用同一门槛
     live_chandelier = (
-        chandelier_value if chandelier_value > 0 and chandelier_value > holding.cost_px_cents else 0
+        chandelier_value
+        if chandelier_value > 0 and chandelier_value > holding.cost_px_cents
+        else 0
     )
     # 线名按 LINE_TYPES 顺序取第一条「有效且值等于有效线」的线
     limits = {

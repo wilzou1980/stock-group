@@ -95,16 +95,101 @@ BAR_ROWS: tuple[tuple[Any, ...], ...] = (
 # id4 右侧：12-12 买 601398 100 股，当日故意无 bar → 缺价分支
 # id5 左长：12-11 买 000807 2600 股但成本列 NULL → 作废记录分支
 TRADE_ROWS: tuple[tuple[Any, ...], ...] = (
-    (1, "rightlong", "600036", "招商银行", "买入", 1000, 5000, 500000, None, 150, 0,
-     "2026-12-10", "买入", "首次建仓", None, TS, TS),
-    (2, "rightlong", "600036", "招商银行", "卖出", 1000, 5300, None, 530000, 159, 265,
-     "2026-12-11", "止盈", "估值分位止盈", "止盈离场", TS, TS),
-    (3, "leftlong", "002155", "湖南黄金", "买入", 2000, 1700, 3400000, None, 1020, 0,
-     "2026-12-10", "买入", "首次建仓", None, TS, TS),
-    (4, "right", "601398", "工商银行", "买入", 100, 900, 90000, None, 27, 0,
-     "2026-12-12", "买入", "试仓", None, TS, TS),
-    (5, "leftlong", "000807", "云铝股份", "买入", 2600, 2488, None, None, 0, 0,
-     "2026-12-11", "买入", "作废记录", None, TS, TS),
+    (
+        1,
+        "rightlong",
+        "600036",
+        "招商银行",
+        "买入",
+        1000,
+        5000,
+        500000,
+        None,
+        150,
+        0,
+        "2026-12-10",
+        "买入",
+        "首次建仓",
+        None,
+        TS,
+        TS,
+    ),
+    (
+        2,
+        "rightlong",
+        "600036",
+        "招商银行",
+        "卖出",
+        1000,
+        5300,
+        None,
+        530000,
+        159,
+        265,
+        "2026-12-11",
+        "止盈",
+        "估值分位止盈",
+        "止盈离场",
+        TS,
+        TS,
+    ),
+    (
+        3,
+        "leftlong",
+        "002155",
+        "湖南黄金",
+        "买入",
+        2000,
+        1700,
+        3400000,
+        None,
+        1020,
+        0,
+        "2026-12-10",
+        "买入",
+        "首次建仓",
+        None,
+        TS,
+        TS,
+    ),
+    (
+        4,
+        "right",
+        "601398",
+        "工商银行",
+        "买入",
+        100,
+        900,
+        90000,
+        None,
+        27,
+        0,
+        "2026-12-12",
+        "买入",
+        "试仓",
+        None,
+        TS,
+        TS,
+    ),
+    (
+        5,
+        "leftlong",
+        "000807",
+        "云铝股份",
+        "买入",
+        2600,
+        2488,
+        None,
+        None,
+        0,
+        0,
+        "2026-12-11",
+        "买入",
+        "作废记录",
+        None,
+        TS,
+        TS,
+    ),
 )
 
 # 净值快照：只造 12-18 一天，三账户都在；左长金额与回放无关（其流水有 NULL 行）
@@ -118,8 +203,19 @@ SNAPSHOT_ROWS: tuple[tuple[Any, ...], ...] = (
 
 # 持仓表行：只给左长（其流水含 NULL 行、无法重放），用于测「最新快照日」的明细兜底
 HOLDING_ROWS: tuple[tuple[Any, ...], ...] = (
-    ("leftlong", "000807", "云铝股份", 2600, 6468140, 2488, 2380, 2410,
-     "2026-11-10", TS, TS),
+    (
+        "leftlong",
+        "000807",
+        "云铝股份",
+        2600,
+        6468140,
+        2488,
+        2380,
+        2410,
+        "2026-11-10",
+        TS,
+        TS,
+    ),
 )
 
 
@@ -153,19 +249,22 @@ def _seed_db(db_path: Path) -> None:
         conn.executescript(SCHEMA_SQL)
         conn.executemany(
             "INSERT INTO account (id, trader, principal_cents, cash_cents, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)", ACCOUNT_ROWS
+            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            ACCOUNT_ROWS,
         )
         conn.executemany(
             "INSERT INTO bar (code, kind, trade_date, open_cents, high_cents, "
             "low_cents, close_cents, vol, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", BAR_ROWS
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            BAR_ROWS,
         )
         conn.executemany(
             "INSERT INTO trade (id, account_id, code, name, side, qty, "
             "price_raw_cents, cost_total_cents, net_proceeds_cents, fee_cents, "
             "tax_cents, trade_date, op_type, reason, close_reason, "
             "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-            "?, ?, ?, ?, ?, ?)", TRADE_ROWS
+            "?, ?, ?, ?, ?, ?)",
+            TRADE_ROWS,
         )
         conn.executemany(
             "INSERT INTO equity_curve (account_id, trade_date, cash_cents, "
@@ -495,7 +594,9 @@ def test_差额在快照与回放不一致时如实报出(env: Any) -> None:
 # ============ 五、失败分支与只读自证 ============
 
 
-def test_非法日期与库缺失一律返回失败(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_非法日期与库缺失一律返回失败(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """日期形状非法、日期不存在、库文件缺失：全部 ok=False 且不抛。
 
     功能：钉住输入校验与「库不存在」错误分支的返回形状一致。
@@ -516,9 +617,7 @@ def test_非法日期与库缺失一律返回失败(env: Any, monkeypatch: pytes
     assert bad_day["ok"] is False
     assert "日期格式非法" in bad_day["error"], bad_day["error"]
 
-    monkeypatch.setattr(
-        "stockgroup.config.DB_PATH", env["root"] / "missing.db"
-    )
+    monkeypatch.setattr("stockgroup.config.DB_PATH", env["root"] / "missing.db")
     missing = sources.read_portfolio_on("2026-12-18")
     assert missing["ok"] is False
     assert "数据库不存在" in missing["error"], missing["error"]
@@ -539,5 +638,9 @@ def test_读取不写库且可用日期升序去重(env: Any) -> None:
     after = _snapshot_db(env["db"])
     assert before == after, "read_portfolio_on 不得写库"
     assert result["available_dates"] == [
-        "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-17", "2026-12-18",
+        "2026-12-10",
+        "2026-12-11",
+        "2026-12-12",
+        "2026-12-17",
+        "2026-12-18",
     ], result["available_dates"]

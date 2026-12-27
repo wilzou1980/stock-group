@@ -123,7 +123,9 @@ def _fetch_report(report: str, trade_date: date) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     total = 0
     for page in range(1, _MAX_PAGES + 1):
-        text = get_text(_report_url(report, trade_date, page), _HEADERS, timeout=30, retries=3)
+        text = get_text(
+            _report_url(report, trade_date, page), _HEADERS, timeout=30, retries=3
+        )
         try:
             payload = json.loads(text, parse_float=str, parse_int=str)
         except ValueError as err:
@@ -137,7 +139,10 @@ def _fetch_report(report: str, trade_date: date) -> list[dict[str, str]]:
         for item in data:
             if isinstance(item, dict):
                 rows.append(
-                    {str(key): ("" if value is None else str(value)) for key, value in item.items()}
+                    {
+                        str(key): ("" if value is None else str(value))
+                        for key, value in item.items()
+                    }
                 )
         total = int(result.get("count") or 0)
         if not data or len(rows) >= total:
@@ -242,7 +247,9 @@ def _lhb_rows(raw: list[dict[str, str]]) -> list[dict[str, str]]:
                 "turnover_rate": _raw_text(item.get("TURNOVERRATE")),
             }
         )
-    rows.sort(key=lambda row: (-_amount_key(row["net_amt"]), row["code"], row["reason"]))
+    rows.sort(
+        key=lambda row: (-_amount_key(row["net_amt"]), row["code"], row["reason"])
+    )
     return rows
 
 
@@ -283,12 +290,19 @@ def _block_rows(raw: list[dict[str, str]]) -> list[dict[str, str]]:
             }
         )
     rows.sort(
-        key=lambda row: (-_amount_key(row["amount"]), row["code"], row["buyer"], row["seller"])
+        key=lambda row: (
+            -_amount_key(row["amount"]),
+            row["code"],
+            row["buyer"],
+            row["seller"],
+        )
     )
     return rows
 
 
-def load_lhb(trade_date: date) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
+def load_lhb(
+    trade_date: date,
+) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
     """取当日龙虎榜并映射成当日份。
 
     参数：
@@ -313,7 +327,9 @@ def load_lhb(trade_date: date) -> tuple[list[dict[str, str]], dict[str, object],
     return rows, checks, []
 
 
-def load_block(trade_date: date) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
+def load_block(
+    trade_date: date,
+) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
     """取当日大宗交易并映射成当日份。
 
     参数：

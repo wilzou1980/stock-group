@@ -454,7 +454,9 @@ def test_right_long_rejects_add_position_on_held_code() -> None:
     """
     decision = check(trader_id="rightlong")
     assert not decision.allowed, "右长已持仓不得加仓（契约 §2.7①）"
-    assert "不支持加仓" in decision.reason, f"拒绝理由应点明账户不支持，实得 {decision.reason!r}"
+    assert "不支持加仓" in decision.reason, (
+        f"拒绝理由应点明账户不支持，实得 {decision.reason!r}"
+    )
 
 
 def test_right_trader_rejects_add_position_on_held_code() -> None:
@@ -469,7 +471,9 @@ def test_right_trader_rejects_add_position_on_held_code() -> None:
     """
     decision = check(trader_id="right")
     assert not decision.allowed, "右交已持仓不得加仓（契约 §2.7①）"
-    assert "不支持加仓" in decision.reason, f"拒绝理由应点明账户不支持，实得 {decision.reason!r}"
+    assert "不支持加仓" in decision.reason, (
+        f"拒绝理由应点明账户不支持，实得 {decision.reason!r}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -508,7 +512,9 @@ def test_buy_returns_none_for_held_code_on_right_accounts(
         valuation=good_valuation(),
         indicators=good_indicators(),
     )
-    assert plan is expected, f"{trader_cls.__name__} 对已持仓代码必须返回 None，实得 {plan}"
+    assert plan is expected, (
+        f"{trader_cls.__name__} 对已持仓代码必须返回 None，实得 {plan}"
+    )
 
 
 def test_buy_allows_add_position_for_left_long() -> None:
@@ -615,7 +621,9 @@ def test_gate_one_rejects_when_fundamentals_missing() -> None:
     """
     decision = check(indicators=None)
     assert not decision.allowed, "财务指标取不到时不得加仓"
-    assert "基本面门槛" in decision.reason, f"拒绝理由应点明基本面门槛，实得 {decision.reason!r}"
+    assert "基本面门槛" in decision.reason, (
+        f"拒绝理由应点明基本面门槛，实得 {decision.reason!r}"
+    )
 
 
 def test_gate_one_rejects_when_roe_below_limit() -> None:
@@ -731,7 +739,9 @@ def test_forbidden_when_sold_same_day() -> None:
     conn = build_conn(sell_today=AS_OF_AFTER_SIX_DAYS)
     decision = check(conn=conn)
     assert not decision.allowed, "同一标的当日既买又卖必须禁止"
-    assert "当日已有卖出" in decision.reason, f"拒绝理由应点明当日已卖出，实得 {decision.reason!r}"
+    assert "当日已有卖出" in decision.reason, (
+        f"拒绝理由应点明当日已卖出，实得 {decision.reason!r}"
+    )
 
 
 def test_forbidden_when_ma60_deviation_exceeds_limit() -> None:
@@ -756,7 +766,9 @@ def test_forbidden_when_ma60_deviation_exceeds_limit() -> None:
     )
     decision = check(bars=bars)
     assert not decision.allowed, "距 MA60 正乖离超 30% 时不得加仓"
-    assert "MA60" in decision.reason, f"拒绝理由应点明 MA60 乖离，实得 {decision.reason!r}"
+    assert "MA60" in decision.reason, (
+        f"拒绝理由应点明 MA60 乖离，实得 {decision.reason!r}"
+    )
 
 
 def test_add_position_requires_connection() -> None:

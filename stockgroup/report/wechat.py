@@ -146,9 +146,16 @@ def _holding_line(item: HoldingLine) -> str:
         parts.append("浮盈亏 无收盘价不可算")
     else:
         word = "浮盈" if pnl_cents >= 0 else "浮亏"
-        parts.append(f"{word} {yuan_text(pnl_cents, signed=True)}（{ratio_text(pnl_pct)}%）")
+        parts.append(
+            f"{word} {yuan_text(pnl_cents, signed=True)}（{ratio_text(pnl_pct)}%）"
+        )
     parts.append(
-        "市值 " + (yuan_text(item.market_value_cents) if item.market_value_cents is not None else "\u2014")
+        "市值 "
+        + (
+            yuan_text(item.market_value_cents)
+            if item.market_value_cents is not None
+            else "\u2014"
+        )
     )
     return "｜".join(parts)
 

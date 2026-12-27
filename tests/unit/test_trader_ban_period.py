@@ -34,11 +34,11 @@ from stockgroup.traders.rightlong import RightLongTrader
 # 逐日判定用例：止损日 2026-12-01，离场日计第 1 日，D6 = 2026-12-08 解禁。
 # 2026-12-05/06 是周末休市，故 D5 落在 2026-12-07（周一）。
 BAN_CASES: tuple[tuple[str, bool], ...] = (
-    ("2026-12-01", True),   # 离场当日即 D1，禁买
-    ("2026-12-02", True),   # D2
-    ("2026-12-03", True),   # D3
-    ("2026-12-04", True),   # D4
-    ("2026-12-07", True),   # D5（前一交易日 12-04 之后的第一个交易日）
+    ("2026-12-01", True),  # 离场当日即 D1，禁买
+    ("2026-12-02", True),  # D2
+    ("2026-12-03", True),  # D3
+    ("2026-12-04", True),  # D4
+    ("2026-12-07", True),  # D5（前一交易日 12-04 之后的第一个交易日）
     ("2026-12-08", False),  # D6，解禁
     ("2026-12-09", False),
     ("2026-12-10", False),
@@ -66,7 +66,9 @@ def _ban(trader: RightLongTrader, code: str, as_of: str) -> bool:
     """
     result = trader.check_ban_period(code, date.fromisoformat(as_of))
     if not isinstance(result, bool):
-        raise TypeError(f"check_ban_period 必须返回 bool 字面量，收到 {type(result).__name__}（契约 :229）")
+        raise TypeError(
+            f"check_ban_period 必须返回 bool 字面量，收到 {type(result).__name__}（契约 :229）"
+        )
     return result
 
 
@@ -86,7 +88,9 @@ def test_ban_period_uses_trader_id_as_account_id() -> None:
         for cls in PLUGIN_CLASSES:
             trader = cls()
             trader.conn = conn
-            results[trader.trader_id] = trader.check_ban_period("600036", date(2026, 12, 2))
+            results[trader.trader_id] = trader.check_ban_period(
+                "600036", date(2026, 12, 2)
+            )
         assert results["rightlong"] is True, (
             f"止损记录挂在 rightlong 名下，2026-12-02 应判禁买，实得 {results['rightlong']}"
             "（契约 :220 account_id = self.trader_id）"
@@ -94,7 +98,9 @@ def test_ban_period_uses_trader_id_as_account_id() -> None:
         assert results["leftlong"] is False, (
             f"leftlong 无止损记录，不得被 rightlong 的止损牵连，实得 {results['leftlong']}"
         )
-        assert results["right"] is False, f"right 无止损记录，不得被判禁买，实得 {results['right']}"
+        assert results["right"] is False, (
+            f"right 无止损记录，不得被判禁买，实得 {results['right']}"
+        )
     finally:
         conn.close()
 
@@ -143,7 +149,9 @@ def test_contract_example_matches_trading_day_rule() -> None:
         f"例子多出 {sorted(set(CONTRACT_EXAMPLE_BANNED) - rule_banned)}，"
         f"规则多出 {sorted(rule_banned - set(CONTRACT_EXAMPLE_BANNED))}"
     )
-    assert "2026-12-05" not in rule_banned, "2026-12-05 是周六休市，不应出现在禁买日集合中"
+    assert "2026-12-05" not in rule_banned, (
+        "2026-12-05 是周六休市，不应出现在禁买日集合中"
+    )
     assert "2026-12-07" in rule_banned, "按交易日规则 12-07 是 D5，应在禁买期内"
 
 

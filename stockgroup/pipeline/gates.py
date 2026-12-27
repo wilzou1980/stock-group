@@ -99,7 +99,9 @@ GATE_NAMES: tuple[str, ...] = (
 )
 
 # 依赖阶段 6 产物的两项：阶段 5 时点只能 DEFERRED
-REPORT_DEPENDENT_GATES: frozenset[str] = frozenset({GATE_ATTACHMENT_MD5, GATE_COPIES_MD5})
+REPORT_DEPENDENT_GATES: frozenset[str] = frozenset(
+    {GATE_ATTACHMENT_MD5, GATE_COPIES_MD5}
+)
 
 # 当日全量明细 CSV 的文件名模板（与 `cli/report_io.product_names` 同值）
 DETAIL_CSV_TEMPLATE: str = "全量明细_{compact}.csv"
@@ -111,9 +113,7 @@ BRIEF_TEMPLATE: str = "复盘简报_{compact}.md"
 WECHAT_TEMPLATE: str = "微信待推送_复盘_{compact}.txt"
 
 # 简报第八节附件行的形状：`| 1 | 全量明细 | \`路径\` | 346,424 | \`md5\` |`
-ATTACHMENT_ROW_PATTERN: str = (
-    r"^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*`([^`]+)`\s*\|\s*([^|]+?)\s*\|\s*`([0-9a-f]{32})`\s*\|$"
-)
+ATTACHMENT_ROW_PATTERN: str = r"^\|\s*(\d+)\s*\|\s*([^|]+?)\s*\|\s*`([^`]+)`\s*\|\s*([^|]+?)\s*\|\s*`([0-9a-f]{32})`\s*\|$"
 
 
 @dataclass(frozen=True)
@@ -399,7 +399,9 @@ def _gate_team_equations(trader_payloads: dict[str, dict[str, Any]]) -> GateItem
     if problems:
         return _item(GATE_TEAM_EQUATIONS, ITEM_FAIL, "；".join(problems))
     # 团队合计是三个账户之和，独立相加后与各账户本金之和比较，差额必须为 0
-    principal_sum = sum(int(trader_payloads[tid]["principal_cents"]) for tid in expected_ids)
+    principal_sum = sum(
+        int(trader_payloads[tid]["principal_cents"]) for tid in expected_ids
+    )
     profit_sum = total_sum - principal_sum
     # P-1（用户 2026-12-13 拍板选 b）：rightlong 两分项不参与与 golden 的比对，
     # 但必须打印 SKIP 原因，不许静默；其余账户式② 按自身载荷照常校验
@@ -442,7 +444,9 @@ def _gate_tier_sum(screen_payload: dict[str, Any]) -> GateItem:
             continue
         parts.append(f"{key} {total}={pool}")
         if int(total) != int(pool):
-            problems.append(f"{key} 合计 {total} ≠ 可交易池 {pool}（差 {int(total) - int(pool)}）")
+            problems.append(
+                f"{key} 合计 {total} ≠ 可交易池 {pool}（差 {int(total) - int(pool)}）"
+            )
     if problems:
         return _item(GATE_TIER_SUM, ITEM_FAIL, "；".join(problems))
     return _item(GATE_TIER_SUM, ITEM_OK, "，".join(parts))
@@ -621,7 +625,9 @@ def _gate_attachment_md5(
         return _item(GATE_ATTACHMENT_MD5, ITEM_FAIL, "简报第八节未解析到任何附件行")
     if problems:
         return _item(GATE_ATTACHMENT_MD5, ITEM_FAIL, "；".join(problems))
-    return _item(GATE_ATTACHMENT_MD5, ITEM_OK, f"{checked} 份附件字节数与 md5 全部实算相符")
+    return _item(
+        GATE_ATTACHMENT_MD5, ITEM_OK, f"{checked} 份附件字节数与 md5 全部实算相符"
+    )
 
 
 def _gate_copies_md5(
@@ -788,14 +794,18 @@ def _gate_ban_period(trader_payloads: dict[str, dict[str, Any]]) -> GateItem:
             for order in payload.get("orders") or ()
             if order.get("op_type") == OP_TYPE_STOP_LOSS
         }
-        candidate_codes = {str(item.get("code")) for item in payload.get("candidates") or ()}
+        candidate_codes = {
+            str(item.get("code")) for item in payload.get("candidates") or ()
+        }
         checked += len(candidate_codes)
         overlap = stop_codes & candidate_codes
         if overlap:
             problems.append(f"{trader_id} 同日止损又推荐：{sorted(overlap)}")
     if problems:
         return _item(GATE_BAN_PERIOD, ITEM_FAIL, "；".join(problems))
-    return _item(GATE_BAN_PERIOD, ITEM_OK, f"三账户当日候选共 {checked} 只次，无一与止损单重合")
+    return _item(
+        GATE_BAN_PERIOD, ITEM_OK, f"三账户当日候选共 {checked} 只次，无一与止损单重合"
+    )
 
 
 __all__ = [

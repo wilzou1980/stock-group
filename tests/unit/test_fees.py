@@ -35,7 +35,11 @@ def _to_cents(value: object) -> int:
         ArithmeticError: 无法换算时抛出。
     副作用：无。
     """
-    return int((Decimal(str(value)) * Decimal(100)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return int(
+        (Decimal(str(value)) * Decimal(100)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
+    )
 
 
 def test_fee_constants_exist_in_config() -> None:
@@ -47,9 +51,17 @@ def test_fee_constants_exist_in_config() -> None:
     异常：常量缺失或取值不符时断言失败。
     副作用：无。
     """
-    names = [name for name in dir(config) if name.isupper() and "0.0003" in str(getattr(config, name))]
+    names = [
+        name
+        for name in dir(config)
+        if name.isupper() and "0.0003" in str(getattr(config, name))
+    ]
     assert names, "config.py 中找不到取值为 0.0003 的费率常量（万三手续费）"
-    names_tax = [name for name in dir(config) if name.isupper() and "0.0005" in str(getattr(config, name))]
+    names_tax = [
+        name
+        for name in dir(config)
+        if name.isupper() and "0.0005" in str(getattr(config, name))
+    ]
     assert names_tax, "config.py 中找不到取值为 0.0005 的费率常量（卖出印花税）"
 
 
@@ -63,9 +75,13 @@ def test_buy_cost_total_formula() -> None:
     副作用：无。
     """
     amount_cents = 6839109  # 68,391.09 元，12-04 右长的单笔上限
-    fee, tax = TraderBase.compute_fees(cast("Any", TraderBase), "买入", Decimal("68391.09"))
+    fee, tax = TraderBase.compute_fees(
+        cast("Any", TraderBase), "买入", Decimal("68391.09")
+    )
     expected_fee_cents = int(
-        (Decimal(amount_cents) * Decimal("0.0003")).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        (Decimal(amount_cents) * Decimal("0.0003")).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
     )
     assert _to_cents(tax) == 0, f"买入印花税必须为 0，实得 {tax}"
     assert abs(_to_cents(fee) - expected_fee_cents) <= 1, (
@@ -82,12 +98,22 @@ def test_sell_proceeds_formula() -> None:
     异常：结果不符即断言失败。
     副作用：无。
     """
-    fee, tax = TraderBase.compute_fees(cast("Any", TraderBase), "卖出", Decimal("68391.09"))
+    fee, tax = TraderBase.compute_fees(
+        cast("Any", TraderBase), "卖出", Decimal("68391.09")
+    )
     amount = Decimal("68391.09")
-    expected_tax = (amount * Decimal("0.0005")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    expected_fee = (amount * Decimal("0.0003")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    assert Decimal(str(tax)).quantize(Decimal("0.01")) == expected_tax, f"卖出印花税 {tax}，期望 {expected_tax}"
-    assert Decimal(str(fee)).quantize(Decimal("0.01")) == expected_fee, f"卖出手续费 {fee}，期望 {expected_fee}"
+    expected_tax = (amount * Decimal("0.0005")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    expected_fee = (amount * Decimal("0.0003")).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    assert Decimal(str(tax)).quantize(Decimal("0.01")) == expected_tax, (
+        f"卖出印花税 {tax}，期望 {expected_tax}"
+    )
+    assert Decimal(str(fee)).quantize(Decimal("0.01")) == expected_fee, (
+        f"卖出手续费 {fee}，期望 {expected_fee}"
+    )
 
 
 def test_tax_is_charged_on_sell_only() -> None:
@@ -99,10 +125,16 @@ def test_tax_is_charged_on_sell_only() -> None:
     异常：买入税非 0 即断言失败。
     副作用：无。
     """
-    _, buy_tax = TraderBase.compute_fees(cast("Any", TraderBase), "买入", Decimal("10000.00"))
-    _, sell_tax = TraderBase.compute_fees(cast("Any", TraderBase), "卖出", Decimal("10000.00"))
+    _, buy_tax = TraderBase.compute_fees(
+        cast("Any", TraderBase), "买入", Decimal("10000.00")
+    )
+    _, sell_tax = TraderBase.compute_fees(
+        cast("Any", TraderBase), "卖出", Decimal("10000.00")
+    )
     assert _to_cents(buy_tax) == 0
-    assert _to_cents(sell_tax) == 500, f"10,000.00 元卖出印花税应为 5.00 元 = 500 分，实得 {sell_tax}"
+    assert _to_cents(sell_tax) == 500, (
+        f"10,000.00 元卖出印花税应为 5.00 元 = 500 分，实得 {sell_tax}"
+    )
 
 
 def test_fee_is_charged_on_both_sides() -> None:
@@ -114,10 +146,18 @@ def test_fee_is_charged_on_both_sides() -> None:
     异常：任一边为 0 即断言失败。
     副作用：无。
     """
-    buy_fee, _ = TraderBase.compute_fees(cast("Any", TraderBase), "买入", Decimal("10000.00"))
-    sell_fee, _ = TraderBase.compute_fees(cast("Any", TraderBase), "卖出", Decimal("10000.00"))
-    assert _to_cents(buy_fee) == 300, f"10,000.00 元买入手续费应为 3.00 元 = 300 分，实得 {buy_fee}"
-    assert _to_cents(sell_fee) == 300, f"10,000.00 元卖出手续费应为 3.00 元 = 300 分，实得 {sell_fee}"
+    buy_fee, _ = TraderBase.compute_fees(
+        cast("Any", TraderBase), "买入", Decimal("10000.00")
+    )
+    sell_fee, _ = TraderBase.compute_fees(
+        cast("Any", TraderBase), "卖出", Decimal("10000.00")
+    )
+    assert _to_cents(buy_fee) == 300, (
+        f"10,000.00 元买入手续费应为 3.00 元 = 300 分，实得 {buy_fee}"
+    )
+    assert _to_cents(sell_fee) == 300, (
+        f"10,000.00 元卖出手续费应为 3.00 元 = 300 分，实得 {sell_fee}"
+    )
 
 
 @pytest.mark.parametrize("bad_side", ["买", "BUY", "sell", "", "持有"])
@@ -146,12 +186,19 @@ def test_buy_and_sell_cost_differ_by_tax_only() -> None:
     """
     amount = Decimal("68391.09")
     buy_fee, buy_tax = TraderBase.compute_fees(cast("Any", TraderBase), "买入", amount)
-    sell_fee, sell_tax = TraderBase.compute_fees(cast("Any", TraderBase), "卖出", amount)
+    sell_fee, sell_tax = TraderBase.compute_fees(
+        cast("Any", TraderBase), "卖出", amount
+    )
 
     cost_total = amount + Decimal(str(buy_fee)) + Decimal(str(buy_tax))
     net_proceeds = amount - Decimal(str(sell_fee)) - Decimal(str(sell_tax))
     difference_cents = _to_cents(cost_total) - _to_cents(net_proceeds)
-    expected_cents = _to_cents(buy_fee) + _to_cents(sell_fee) + _to_cents(sell_tax) - _to_cents(buy_tax)
+    expected_cents = (
+        _to_cents(buy_fee)
+        + _to_cents(sell_fee)
+        + _to_cents(sell_tax)
+        - _to_cents(buy_tax)
+    )
     assert difference_cents == expected_cents, (
         f"成本与净得差额 {difference_cents} 分，应等于两边手续费加卖出税 {expected_cents} 分"
     )

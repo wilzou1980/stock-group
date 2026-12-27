@@ -64,7 +64,9 @@ def test_apply_stops_second_rule_wins_over_first() -> None:
     data = FakeData({held.code: bars})
     trader = RightLongTrader()
     decisions = trader.apply_stops([held], date(2026, 12, 2), data)
-    assert len(decisions) == 1, f"同一持仓当日只应产出一条离场判定，实得 {len(decisions)} 条"
+    assert len(decisions) == 1, (
+        f"同一持仓当日只应产出一条离场判定，实得 {len(decisions)} 条"
+    )
     assert "乙" in decisions[0].source, (
         f"同日满足甲乙时必须按乙记，实得 source={decisions[0].source!r}（契约 :254 乙优先级最高）"
     )
@@ -85,12 +87,17 @@ def test_apply_stops_five_percent_line_uses_cost_price() -> None:
     held = holding(cost_px_cents=5000, stop_price_cents=0)
     # 最低价 4760 分高于 4750 分线，不触发
     safe_bars = [bar(4900, 4910, 4760, 4800)]
-    assert trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: safe_bars})) == [], (
+    assert (
+        trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: safe_bars}))
+        == []
+    ), (
         "最低价 47.60 元高于 5% 线 47.50 元，不应触发乙（契约 :249 five = cost_px × 0.95）"
     )
     # 最低价 4740 分低于 4750 分线，触发
     hit_bars = [bar(4900, 4910, 4740, 4760)]
-    decisions = trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: hit_bars}))
+    decisions = trader.apply_stops(
+        [held], date(2026, 12, 2), FakeData({held.code: hit_bars})
+    )
     assert len(decisions) == 1, "最低价 47.40 元已跌破 5% 线 47.50 元，必须触发乙"
 
 
@@ -106,7 +113,9 @@ def test_apply_stops_uses_open_price_when_open_below_five_line() -> None:
     held = holding(cost_px_cents=5000, stop_price_cents=0)
     # 5% 线 4750 分；开盘 4600 分低于该线
     bars = [bar(4600, 4650, 4580, 4620)]
-    decisions = RightLongTrader().apply_stops([held], date(2026, 12, 2), FakeData({held.code: bars}))
+    decisions = RightLongTrader().apply_stops(
+        [held], date(2026, 12, 2), FakeData({held.code: bars})
+    )
     assert len(decisions) == 1, "最低价 4580 分跌破 5% 线 4750 分，必须触发乙"
     assert decisions[0].price_cents == 4600, (
         f"开盘价 4600 分低于 5% 线 4750 分时应按开盘价成交，实得 {decisions[0].price_cents}"
@@ -125,7 +134,9 @@ def test_apply_stops_second_rule_defers_on_buy_day() -> None:
     """
     held = holding(cost_px_cents=5000, stop_price_cents=0, buy_date="2026-12-02")
     bars = [bar(4900, 4910, 4600, 4650)]
-    decisions = RightLongTrader().apply_stops([held], date(2026, 12, 2), FakeData({held.code: bars}))
+    decisions = RightLongTrader().apply_stops(
+        [held], date(2026, 12, 2), FakeData({held.code: bars})
+    )
     assert len(decisions) == 1, "最低价跌破 5% 线，必须产出离场判定"
     assert decisions[0].deferred is True, (
         "买入当日触发乙必须记触发日、执行顺延 T+1，deferred 应为 True"
@@ -154,16 +165,21 @@ def test_apply_stops_first_rule_needs_three_consecutive_closes() -> None:
         bar(4950, 4960, 4800, 4890),
         bar(4890, 4900, 4800, 4880),
     ]
-    assert trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: two_days})) == [], (
-        "收盘仅 2 个交易日低于止损价 49.00 元，不应触发甲（契约 :255-257 需连续 3 日）"
-    )
+    assert (
+        trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: two_days}))
+        == []
+    ), "收盘仅 2 个交易日低于止损价 49.00 元，不应触发甲（契约 :255-257 需连续 3 日）"
     three_days = [
         bar(4950, 4960, 4800, 4890),
         bar(4890, 4900, 4800, 4880),
         bar(4880, 4890, 4800, 4870),
     ]
-    decisions = trader.apply_stops([held], date(2026, 12, 2), FakeData({held.code: three_days}))
-    assert len(decisions) == 1, "收盘连续 3 个交易日低于止损价，必须触发甲（契约 :255-257）"
+    decisions = trader.apply_stops(
+        [held], date(2026, 12, 2), FakeData({held.code: three_days})
+    )
+    assert len(decisions) == 1, (
+        "收盘连续 3 个交易日低于止损价，必须触发甲（契约 :255-257）"
+    )
 
 
 def test_apply_stops_counts_three_lines_independently() -> None:
@@ -183,11 +199,17 @@ def test_apply_stops_counts_three_lines_independently() -> None:
     distinct_assignments = [
         line
         for line in source.splitlines()
-        if "LINE_STOP_PRICE" in line or "LINE_NECKLINE" in line or "LINE_CHANDELIER" in line
+        if "LINE_STOP_PRICE" in line
+        or "LINE_NECKLINE" in line
+        or "LINE_CHANDELIER" in line
     ]
-    assert distinct_assignments, "未找到三条线名与线价的映射（契约 :262 要求止损价/颈线/吊灯各自计数）"
+    assert distinct_assignments, (
+        "未找到三条线名与线价的映射（契约 :262 要求止损价/颈线/吊灯各自计数）"
+    )
     holding_attrs = {
-        line.split(":", 1)[1].strip().rstrip(",") for line in distinct_assignments if ":" in line
+        line.split(":", 1)[1].strip().rstrip(",")
+        for line in distinct_assignments
+        if ":" in line
     }
     assert len(holding_attrs) >= 2, (
         "止损价/颈线/吊灯三条线取到了同一个来源，等价于合并成一个计数器，"
@@ -209,7 +231,9 @@ def test_apply_stops_counts_three_lines_independently() -> None:
         (5000, 4999, True),
     ],
 )
-def test_ratchet_peak_epsilon_boundary(new_cents: int, peak_cents: int, expected: bool) -> None:
+def test_ratchet_peak_epsilon_boundary(
+    new_cents: int, peak_cents: int, expected: bool
+) -> None:
     """棘轮只上不下，持平不算新高（data-model.md:447 的 1e-9 容差）。
 
     功能：整数分上 1 分的差已远大于 1e-9，因此边界表现为「严格大于才算新高」。
@@ -315,5 +339,9 @@ def test_compute_fees_signature_matches_contract() -> None:
     """
     trader = RightLongTrader()
     result = trader.compute_fees("买入", Decimal(10000))
-    assert isinstance(result, tuple), f"compute_fees 必须返回元组，实得 {type(result).__name__}"
-    assert len(result) == 2, f"compute_fees 必须返回 (fee, tax) 两项，实得 {len(result)} 项"
+    assert isinstance(result, tuple), (
+        f"compute_fees 必须返回元组，实得 {type(result).__name__}"
+    )
+    assert len(result) == 2, (
+        f"compute_fees 必须返回 (fee, tax) 两项，实得 {len(result)} 项"
+    )

@@ -45,7 +45,11 @@ DAY: date = date(2026, 12, 22)
 COMPACT: str = DAY.strftime("%Y%m%d")
 
 EXISTING: list[dict[str, str]] = [
-    {"code": "ALL(4606)", "field": "pe_pct/pb_pct/ps_pct/dv_ratio", "error": "只有 Wind 有"},
+    {
+        "code": "ALL(4606)",
+        "field": "pe_pct/pb_pct/ps_pct/dv_ratio",
+        "error": "只有 Wind 有",
+    },
     {"code": "ALL(4606)", "field": "wind_main_net_20d", "error": "Wind 六列不可用"},
     {"code": "002717", "field": "zljlr/d5_net", "error": "腾讯排行榜未返回"},
 ]
@@ -66,7 +70,9 @@ def case_dir() -> Iterator[Path]:
 def _write_gaps(path: Path, gaps: list[dict[str, str]], bare: bool = False) -> None:
     """按对象形（默认）或裸数组写一份既有 gaps 文件。"""
     payload: object = gaps if bare else gaps_payload(DAY, gaps)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def test_subset_build_merges_existing_gaps(case_dir: Path) -> None:

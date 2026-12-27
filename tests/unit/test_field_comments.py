@@ -167,7 +167,9 @@ def test_bad_sample_reports_exact_count() -> None:
     副作用：运行子进程。
     """
     result = _run_checker(str(BAD_SAMPLE))
-    expected_summary = f"D-01-EXT 缺注释的 dataclass 字段数={len(EXPECTED_MISSING_FIELDS)}"
+    expected_summary = (
+        f"D-01-EXT 缺注释的 dataclass 字段数={len(EXPECTED_MISSING_FIELDS)}"
+    )
 
     assert expected_summary in result.stdout, (
         f"缺注释字段数不为 {len(EXPECTED_MISSING_FIELDS)}\n"
@@ -231,7 +233,13 @@ def test_missing_target_directory_does_not_crash() -> None:
     )
 
 
-@pytest.mark.parametrize("target", ["tests/fixtures/field_comments/good_sample.py", "tests/fixtures/field_comments/bad_sample.py"])
+@pytest.mark.parametrize(
+    "target",
+    [
+        "tests/fixtures/field_comments/good_sample.py",
+        "tests/fixtures/field_comments/bad_sample.py",
+    ],
+)
 def test_checker_is_read_only(target: str) -> None:
     """检查器只读，运行前后目标文件的字节内容必须完全一致。
 

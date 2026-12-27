@@ -153,8 +153,12 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--golden", required=True, help="旧产物 CSV")
     parser.add_argument("--new", required=True, help="待验产物 CSV")
-    parser.add_argument("--gaps", default=None, help="该日 gaps JSON（剔除被点名的当日缺行票）")
-    parser.add_argument("--examples", type=int, default=3, help="打印前几例差异（缺省 3）")
+    parser.add_argument(
+        "--gaps", default=None, help="该日 gaps JSON（剔除被点名的当日缺行票）"
+    )
+    parser.add_argument(
+        "--examples", type=int, default=3, help="打印前几例差异（缺省 3）"
+    )
     return parser
 
 
@@ -184,9 +188,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     compared, diffs, missing_in_new, missing_in_old, golden_failed = compare(
         golden, new, tolerated
     )
-    print(f"比对 {compared} 只 / diff {len(diffs)} 只 / 缺于新 {len(missing_in_new)} 只 / 缺于旧 {len(missing_in_old)} 只")
+    print(
+        f"比对 {compared} 只 / diff {len(diffs)} 只 / 缺于新 {len(missing_in_new)} 只 / 缺于旧 {len(missing_in_old)} 只"
+    )
     if golden_failed:
-        print(f"旧产物自身取数失败 {len(golden_failed)} 只（src=取数失败，不算口径差异）：{','.join(golden_failed)}")
+        print(
+            f"旧产物自身取数失败 {len(golden_failed)} 只（src=取数失败，不算口径差异）：{','.join(golden_failed)}"
+        )
     if tolerated:
         print(f"缺口点名剔除 {len(tolerated)} 只（当日批量缺该只行）")
     for item in diffs[: max(0, args.examples)]:

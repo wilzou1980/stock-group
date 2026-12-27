@@ -25,7 +25,9 @@ from stockgroup.traders.base import TraderBase
 
 # 插件允许定义的名字（除 Python 自动补齐的元属性）
 ALLOWED_PLUGIN_MEMBERS: frozenset[str] = frozenset({"scan_candidates", "should_exit"})
-ALLOWED_DUNDERS: frozenset[str] = frozenset({"__module__", "__qualname__", "__doc__", "_plugin_name"})
+ALLOWED_DUNDERS: frozenset[str] = frozenset(
+    {"__module__", "__qualname__", "__doc__", "_plugin_name"}
+)
 
 # 基类提供、插件不得覆盖的八个方法
 PROTECTED_METHODS: tuple[str, ...] = (
@@ -59,7 +61,11 @@ def _iter_plugin_classes(module: object) -> list[type[TraderBase]]:
     """
     found: list[type[TraderBase]] = []
     for obj in vars(module).values():
-        if inspect.isclass(obj) and issubclass(obj, TraderBase) and obj is not TraderBase:
+        if (
+            inspect.isclass(obj)
+            and issubclass(obj, TraderBase)
+            and obj is not TraderBase
+        ):
             found.append(obj)
     return found
 
@@ -81,7 +87,9 @@ def test_plugin_defines_a_traderbase_subclass(plugin_name: str, module: object) 
 
 
 @pytest.mark.parametrize(("plugin_name", "module"), PLUGIN_MODULES)
-def test_plugin_does_not_override_protected_methods(plugin_name: str, module: object) -> None:
+def test_plugin_does_not_override_protected_methods(
+    plugin_name: str, module: object
+) -> None:
     """插件不得覆盖基类的八个受保护方法。
 
     功能：逐名检查类字典里是否出现了受保护方法名。
@@ -94,7 +102,9 @@ def test_plugin_does_not_override_protected_methods(plugin_name: str, module: ob
     """
     for cls in _iter_plugin_classes(module):
         overridden = sorted(set(vars(cls)) & set(PROTECTED_METHODS))
-        assert not overridden, f"{plugin_name}.{cls.__name__} 越权覆盖了受保护方法：{overridden}"
+        assert not overridden, (
+            f"{plugin_name}.{cls.__name__} 越权覆盖了受保护方法：{overridden}"
+        )
 
 
 @pytest.mark.parametrize(("plugin_name", "module"), PLUGIN_MODULES)
@@ -114,11 +124,14 @@ def test_plugin_has_no_extra_members(plugin_name: str, module: object) -> None:
         assert not extra, f"{plugin_name}.{cls.__name__} 越权成员：{sorted(extra)}"
 
 
-@pytest.mark.parametrize(("plugin_name", "module", "expected_id"), [
-    ("rightlong", rightlong, "rightlong"),
-    ("leftlong", leftlong, "leftlong"),
-    ("right", right, "right"),
-])
+@pytest.mark.parametrize(
+    ("plugin_name", "module", "expected_id"),
+    [
+        ("rightlong", rightlong, "rightlong"),
+        ("leftlong", leftlong, "leftlong"),
+        ("right", right, "right"),
+    ],
+)
 def test_plugin_declares_trader_id_and_display_name(
     plugin_name: str, module: object, expected_id: str
 ) -> None:
@@ -140,7 +153,9 @@ def test_plugin_declares_trader_id_and_display_name(
         f"{plugin_name} 的 trader_id 应为 {expected_id!r}，实得 {getattr(cls, 'trader_id', None)!r}"
     )
     display_name = getattr(cls, "display_name", None)
-    assert isinstance(display_name, str) and display_name, f"{plugin_name} 未声明非空 display_name"
+    assert isinstance(display_name, str) and display_name, (
+        f"{plugin_name} 未声明非空 display_name"
+    )
     assert re.search(r"[\u4e00-\u9fff]", display_name), (
         f"{plugin_name} 的 display_name 必须是中文名，实得 {display_name!r}"
     )
@@ -159,7 +174,9 @@ def test_plugin_implements_scan_candidates(plugin_name: str, module: object) -> 
     副作用：无。
     """
     for cls in _iter_plugin_classes(module):
-        assert "scan_candidates" in vars(cls), f"{plugin_name}.{cls.__name__} 未实现 scan_candidates"
+        assert "scan_candidates" in vars(cls), (
+            f"{plugin_name}.{cls.__name__} 未实现 scan_candidates"
+        )
 
 
 def test_traders_package_does_not_import_csv_or_sqlite() -> None:
@@ -173,7 +190,10 @@ def test_traders_package_does_not_import_csv_or_sqlite() -> None:
     """
     traders_dir = Path(__file__).resolve().parents[2] / "stockgroup" / "traders"
     assert traders_dir.is_dir(), f"目录不存在：{traders_dir}"
-    pattern = re.compile(r"^\s*(?:import\s+(?:csv|sqlite3)\b|from\s+(?:csv|sqlite3)\s+import)", re.MULTILINE)
+    pattern = re.compile(
+        r"^\s*(?:import\s+(?:csv|sqlite3)\b|from\s+(?:csv|sqlite3)\s+import)",
+        re.MULTILINE,
+    )
     offenders: list[str] = []
     for path in sorted(traders_dir.glob("*.py")):
         text = path.read_text(encoding="utf-8", errors="replace")

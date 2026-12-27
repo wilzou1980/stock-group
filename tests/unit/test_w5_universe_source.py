@@ -10,6 +10,7 @@
 全部用例把 `config.COLLECT_OUT_DIR` 指到仓库内临时目录，不读真 `data/collect`、
 不写真实产物；`tmp_path` 在本机沙箱 ACL 下可能不可写，沿用仓库内 `data/tmp/`。
 """
+
 from __future__ import annotations
 
 import inspect
@@ -54,7 +55,9 @@ def test_candidates_are_repo_local_and_old_bot_constant_removed() -> None:
         text = str(path)
         assert "BOT" not in text, f"候选源不得指向 BOT：{text}"
         assert "universe.json" not in text, f"候选源不得再读 JSON：{text}"
-    assert candidates[0] == config.COLLECT_OUT_DIR / "universe.csv", "首选应为自采 universe.csv"
+    assert candidates[0] == config.COLLECT_OUT_DIR / "universe.csv", (
+        "首选应为自采 universe.csv"
+    )
     assert candidates[1] == fetch.UNIVERSE_SEED, "兜底应为仓库内种子"
     assert fetch.UNIVERSE_SEED.is_file(), "种子文件必须随仓库跟踪存在"
     source = inspect.getsource(fetch)
@@ -68,7 +71,9 @@ def test_seed_has_contract_header_and_4606_clean_rows(tmp_collect: Path) -> None
     rows = fetch.load_universe()
     assert len(rows) == _SEED_ROWS, f"种子清洗后应为 {_SEED_ROWS} 行，实得 {len(rows)}"
     first_line = fetch.UNIVERSE_SEED.read_text(encoding="utf-8").splitlines()[0]
-    assert first_line == _HEADER.strip(), f"种子表头应为 {_HEADER.strip()!r}，实得 {first_line!r}"
+    assert first_line == _HEADER.strip(), (
+        f"种子表头应为 {_HEADER.strip()!r}，实得 {first_line!r}"
+    )
     assert rows == sorted(rows, key=lambda row: row.code), "结果必须按 code 升序"
     assert len({row.code for row in rows}) == len(rows), "结果不得有重复 code"
 
@@ -94,7 +99,9 @@ def test_cleaning_filters_and_recomputes_columns(tmp_collect: Path) -> None:
     (tmp_collect / "universe.csv").write_text(_HEADER + body, encoding="utf-8")
     rows = fetch.load_universe()
     by_code = {row.code: row for row in rows}
-    assert [row.code for row in rows] == ["300001", "600000", "600001"], "应按 code 排序去重"
+    assert [row.code for row in rows] == ["300001", "600000", "600001"], (
+        "应按 code 排序去重"
+    )
     assert "688001" not in by_code and "920001" not in by_code, "科创与北交所必须剔除"
     assert by_code["600000"].name == "浦发银行", "名称中的空格必须去掉"
     assert by_code["600000"].market == "sh" and by_code["600000"].board == "沪主板"

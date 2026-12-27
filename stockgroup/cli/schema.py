@@ -190,7 +190,9 @@ def _verify_schema(
     for table_name, expected_columns in expected.items():
         actual_columns = tuple(
             str(row["name"])
-            for row in conn.execute("SELECT name FROM pragma_table_info(?)", (table_name,))
+            for row in conn.execute(
+                "SELECT name FROM pragma_table_info(?)", (table_name,)
+            )
         )
         if not actual_columns:
             raise db.MigrationError(f"表结构不符：表 {table_name} 不存在")
@@ -217,5 +219,7 @@ def _current_schema_version(conn: sqlite3.Connection) -> int:
         sqlite3.Error: 查询失败时抛出。
     副作用：无（只读）。
     """
-    row = conn.execute(f"SELECT coalesce(max(version), 0) AS v FROM {SCHEMA_VERSION_TABLE}").fetchone()
+    row = conn.execute(
+        f"SELECT coalesce(max(version), 0) AS v FROM {SCHEMA_VERSION_TABLE}"
+    ).fetchone()
     return int(row["v"])

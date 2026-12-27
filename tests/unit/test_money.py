@@ -58,8 +58,12 @@ def test_yuan_to_cents_returns_int_cents(yuan: str, expected_cents: int) -> None
     副作用：无。
     """
     actual = yuan_to_cents(yuan)
-    assert isinstance(actual, int), f"yuan_to_cents 必须返回 int，收到 {type(actual).__name__}"
-    assert actual == expected_cents, f"yuan_to_cents({yuan!r}) = {actual}，期望 {expected_cents}"
+    assert isinstance(actual, int), (
+        f"yuan_to_cents 必须返回 int，收到 {type(actual).__name__}"
+    )
+    assert actual == expected_cents, (
+        f"yuan_to_cents({yuan!r}) = {actual}，期望 {expected_cents}"
+    )
 
 
 def test_yuan_to_cents_accepts_decimal_and_float_inputs() -> None:
@@ -92,7 +96,9 @@ def test_yuan_to_cents_rejects_unparsable_input(bad: object) -> None:
 
 
 @pytest.mark.parametrize(("yuan", "expected_cents"), YUAN_TO_CENTS_CASES)
-def test_cents_to_yuan_is_inverse_of_yuan_to_cents(yuan: str, expected_cents: int) -> None:
+def test_cents_to_yuan_is_inverse_of_yuan_to_cents(
+    yuan: str, expected_cents: int
+) -> None:
     """分转元必须是元转分的逆运算，且保留两位小数。
 
     功能：两个方向的换算必须自洽，否则报告金额与库内金额会对不上。
@@ -104,7 +110,9 @@ def test_cents_to_yuan_is_inverse_of_yuan_to_cents(yuan: str, expected_cents: in
     副作用：无。
     """
     actual = cents_to_yuan(expected_cents)
-    assert isinstance(actual, Decimal), f"cents_to_yuan 必须返回 Decimal，收到 {type(actual).__name__}"
+    assert isinstance(actual, Decimal), (
+        f"cents_to_yuan 必须返回 Decimal，收到 {type(actual).__name__}"
+    )
     # 期望侧必须显式给 ROUND_HALF_UP：Decimal.quantize 默认走 ROUND_HALF_EVEN（银行家舍入），
     # 会把 1.005 舍成 1.00，与契约要求的 ROUND_HALF_UP（1.01）不一致，导致正确的实现被判失败。
     assert actual == Decimal(yuan).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP), (
@@ -136,7 +144,17 @@ def test_cents_round_trip_over_real_delivery_values() -> None:
     异常：任一分之差不符即断言失败。
     副作用：无。
     """
-    delivered_cents = (20517327, 926527, 19590800, 17962075, 81175, 17880900, 58479402, 21007702, 37471700)
+    delivered_cents = (
+        20517327,
+        926527,
+        19590800,
+        17962075,
+        81175,
+        17880900,
+        58479402,
+        21007702,
+        37471700,
+    )
     for amount_cents in delivered_cents:
         assert yuan_to_cents(str(cents_to_yuan(amount_cents))) == amount_cents, (
             f"{amount_cents} 分往返换算后不再相等"

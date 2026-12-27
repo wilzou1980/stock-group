@@ -120,7 +120,9 @@ def merge_cost(
     副作用：无（纯计算）。
     """
     if qty_old <= 0 or batch_qty <= 0:
-        raise ValueError(f"合并成本要求股数为正，实得旧 {qty_old} 股、本批 {batch_qty} 股")
+        raise ValueError(
+            f"合并成本要求股数为正，实得旧 {qty_old} 股、本批 {batch_qty} 股"
+        )
     qty_new = qty_old + batch_qty
     cost_total_new_cents = cost_total_old_cents + batch_cost_total_cents
     # 成本价一律由总成本 ÷ 股数反算：分/股取整到分，元价再按 4 位小数呈现
@@ -165,7 +167,10 @@ def _fundamental_gates(indicators: dict[str, Any] | None) -> tuple[bool, str]:
     # F1 扣非归母净利为正
     np_kcf_ytd = _as_decimal(indicators.get("np_kcf_ytd"))
     if np_kcf_ytd is None or np_kcf_ytd <= 0:
-        return False, f"F1 扣非归母净利不为正（np_kcf_ytd={indicators.get('np_kcf_ytd')!r}）"
+        return (
+            False,
+            f"F1 扣非归母净利不为正（np_kcf_ytd={indicators.get('np_kcf_ytd')!r}）",
+        )
     # F2 单季扣非为正且环比为正
     deduct_q = _as_decimal(indicators.get("deduct_q"))
     deduct_qoq = _as_decimal(indicators.get("deduct_qoq"))
@@ -176,14 +181,20 @@ def _fundamental_gates(indicators: dict[str, Any] | None) -> tuple[bool, str]:
     # F3 加权 ROE 不低于 8%
     roe_w = _as_decimal(indicators.get("roe_w"))
     if roe_w is None or roe_w < config.FUNDAMENTAL_ROE_MIN:
-        return False, f"F3 加权 ROE {indicators.get('roe_w')!r} 低于 {config.FUNDAMENTAL_ROE_MIN}%"
+        return (
+            False,
+            f"F3 加权 ROE {indicators.get('roe_w')!r} 低于 {config.FUNDAMENTAL_ROE_MIN}%",
+        )
     # F4 现金流状态正常且现金/净利不低于 0.5
     cf_status = str(indicators.get("cf_to_np_status") or "").strip()
     cf_to_np = _as_decimal(indicators.get("cf_to_np"))
     if cf_status != "正常":
         return False, f"F4 现金流状态 {cf_status!r} 不是「正常」"
     if cf_to_np is None or cf_to_np < config.FUNDAMENTAL_CF_TO_NP_MIN:
-        return False, f"F4 现金/净利 {indicators.get('cf_to_np')!r} 低于 {config.FUNDAMENTAL_CF_TO_NP_MIN}"
+        return (
+            False,
+            f"F4 现金/净利 {indicators.get('cf_to_np')!r} 低于 {config.FUNDAMENTAL_CF_TO_NP_MIN}",
+        )
     return True, ""
 
 
@@ -214,7 +225,9 @@ def _as_decimal(value: Any) -> Decimal | None:
     return parsed
 
 
-def _last_buy_date(conn: Any, account_id: str, code: str, as_of_text: str) -> str | None:
+def _last_buy_date(
+    conn: Any, account_id: str, code: str, as_of_text: str
+) -> str | None:
     """取该标的最近一笔买入的成交日（契约 §2.7② 条件 3 的数据来源）。
 
     功能：
@@ -241,7 +254,9 @@ def _last_buy_date(conn: Any, account_id: str, code: str, as_of_text: str) -> st
     return str(row[0]) if row is not None and row[0] is not None else None
 
 
-def _last_buy_cost_total(conn: Any, account_id: str, code: str, as_of_text: str) -> int | None:
+def _last_buy_cost_total(
+    conn: Any, account_id: str, code: str, as_of_text: str
+) -> int | None:
     """取该标的最近一笔买入的含费成交金额（契约 §2.7② 条件 4 的数据来源）。
 
     功能：
@@ -430,14 +445,20 @@ def check_add_position(
     # 条件 1：当日重新通过 L_S 五门 + 四道基本面门槛
     gates_ok, gates_reason = recheck_five_gates(valuation, bars)
     if not gates_ok:
-        return AddPositionDecision(allowed=False, reason=f"条件①4/4 门槛不过：{gates_reason}")
+        return AddPositionDecision(
+            allowed=False, reason=f"条件①4/4 门槛不过：{gates_reason}"
+        )
     fundamentals_ok, fundamentals_reason = _fundamental_gates(indicators)
     if not fundamentals_ok:
-        return AddPositionDecision(allowed=False, reason=f"条件①4/4 门槛不过：{fundamentals_reason}")
+        return AddPositionDecision(
+            allowed=False, reason=f"条件①4/4 门槛不过：{fundamentals_reason}"
+        )
 
     # 禁止项：同一标的同日既买又卖
     if _traded_today(conn, trader_id, holding.code, as_of_text):
-        return AddPositionDecision(allowed=False, reason="禁止项：同一标的当日已有卖出，不得再买")
+        return AddPositionDecision(
+            allowed=False, reason="禁止项：同一标的当日已有卖出，不得再买"
+        )
 
     # 禁止项：距 MA60 正乖离 > 30% 属高位追涨
     deviation = _ma60_deviation(bars)
@@ -452,7 +473,9 @@ def check_add_position(
     # 条件 3：批间距 —— 上一批日计第 1 日，第 6 个交易日才可加
     last_buy = _last_buy_date(conn, trader_id, holding.code, as_of_text)
     if last_buy is None:
-        return AddPositionDecision(allowed=False, reason="条件③批间距：查不到任何买入成交，无法定上一批")
+        return AddPositionDecision(
+            allowed=False, reason="条件③批间距：查不到任何买入成交，无法定上一批"
+        )
     span_days = _trading_days_between(conn, last_buy, as_of_text)
     if span_days <= config.ADD_POSITION_MIN_TRADING_DAYS:
         return AddPositionDecision(
@@ -462,13 +485,17 @@ def check_add_position(
         )
 
     # 条件 2 与 5 的两条金额上限：预算（建仓时口径）与当前总资产 1/3
-    budget = budget_cents if budget_cents is not None else _budget_cents(total_asset_cents)
+    budget = (
+        budget_cents if budget_cents is not None else _budget_cents(total_asset_cents)
+    )
     total_cap_cents = _budget_cents(total_asset_cents)
     # 条件 4：每批上限 = min(上一批实际成交金额 × 80%, 预算 ÷ 3)（Q-35 拍板）
     # 基数必须是「上一批实际成交金额」——取 trade 表最近一笔 side='买入' 的
     # cost_total_cents，**不是** holding.cost_total_cents（那是累计成本，
     # 乘 0.8 会越算越松）。W59 按契约 §2.7② 条件 4 订正。
-    last_batch_cost_total = _last_buy_cost_total(conn, trader_id, holding.code, as_of_text)
+    last_batch_cost_total = _last_buy_cost_total(
+        conn, trader_id, holding.code, as_of_text
+    )
     if last_batch_cost_total is None:
         # fail-closed：拿不到上一批金额就拒绝加仓，不许退化成累计成本
         return AddPositionDecision(
@@ -483,7 +510,8 @@ def check_add_position(
     remaining_total = total_cap_cents - holding.cost_total_cents
     if remaining_budget <= 0:
         return AddPositionDecision(
-            allowed=False, reason=f"条件②预算内：累计投入 {holding.cost_total_cents} 分已用满预算 {budget} 分"
+            allowed=False,
+            reason=f"条件②预算内：累计投入 {holding.cost_total_cents} 分已用满预算 {budget} 分",
         )
     if remaining_total <= 0:
         return AddPositionDecision(
@@ -500,8 +528,14 @@ def check_add_position(
             reason=f"条件④每批上限：可用额度 {cap_cents} 分不足一手（{price_cents} 分/股 × {LOT_SIZE} 股）",
         )
     amount_cents = price_cents * qty
-    fee_yuan, _tax_yuan = compute_fees(SIDE_BUY, Decimal(amount_cents) / Decimal(_CENTS_PER_YUAN))
-    fee_cents = int((fee_yuan * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    fee_yuan, _tax_yuan = compute_fees(
+        SIDE_BUY, Decimal(amount_cents) / Decimal(_CENTS_PER_YUAN)
+    )
+    fee_cents = int(
+        (fee_yuan * Decimal(_CENTS_PER_YUAN)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
+    )
     cost_total_cents = amount_cents + fee_cents
     # 含费后若超出最紧上限，退一手再算（佣金会让「成交额刚好卡线」超出去几分）
     while cost_total_cents > cap_cents and qty > LOT_SIZE:
@@ -511,7 +545,9 @@ def check_add_position(
             SIDE_BUY, Decimal(amount_cents) / Decimal(_CENTS_PER_YUAN)
         )
         fee_cents = int(
-            (fee_yuan * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+            (fee_yuan * Decimal(_CENTS_PER_YUAN)).quantize(
+                Decimal(1), rounding=ROUND_HALF_UP
+            )
         )
         cost_total_cents = amount_cents + fee_cents
     if cost_total_cents > cap_cents:
@@ -556,7 +592,11 @@ def _budget_cents(total_asset_cents: int) -> int:
     副作用：无（纯计算）。
     """
     limit_yuan = position_limit(Decimal(total_asset_cents) / Decimal(_CENTS_PER_YUAN))
-    return int((limit_yuan * Decimal(_CENTS_PER_YUAN)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    return int(
+        (limit_yuan * Decimal(_CENTS_PER_YUAN)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
+    )
 
 
 def first_batch_budget_cents(budget_cents: int) -> int:
@@ -628,9 +668,9 @@ def per_batch_cap_cents(budget_cents: int, last_batch_cost_total_cents: int) -> 
             f"上一批实际成交金额必须为正，实得 {last_batch_cost_total_cents} 分"
         )
     decay_cap = int(
-        (Decimal(last_batch_cost_total_cents) * config.ADD_POSITION_DECAY_RATIO).quantize(
-            Decimal(1), rounding=ROUND_HALF_UP
-        )
+        (
+            Decimal(last_batch_cost_total_cents) * config.ADD_POSITION_DECAY_RATIO
+        ).quantize(Decimal(1), rounding=ROUND_HALF_UP)
     )
     divisor_cap = int(
         (Decimal(budget_cents) / config.ADD_POSITION_BATCH_DIVISOR).quantize(

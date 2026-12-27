@@ -323,12 +323,16 @@ def self_check(result: ScreenResult) -> tuple[bool, list[str]]:
     for judgement in result.rows:
         if judgement.tier_main == TIER_A:
             if judgement.m_pass != 3:
-                problems.append(f"S-5 {judgement.code} 落 A 但 m_pass={judgement.m_pass}")
+                problems.append(
+                    f"S-5 {judgement.code} 落 A 但 m_pass={judgement.m_pass}"
+                )
             if not judgement.p_short:
                 problems.append(f"S-5 {judgement.code} 落 A 但 P1/P2 皆不成立")
         elif judgement.tier_main == TIER_B:
             if judgement.m_pass < 2:
-                problems.append(f"S-5 {judgement.code} 落 B 但 m_pass={judgement.m_pass}")
+                problems.append(
+                    f"S-5 {judgement.code} 落 B 但 m_pass={judgement.m_pass}"
+                )
             if not judgement.p_any:
                 problems.append(f"S-5 {judgement.code} 落 B 但 P 三项皆不成立")
         elif judgement.tier_main == TIER_C and judgement.m_pass < 2:
@@ -436,8 +440,11 @@ def _funnel_counts(result: ScreenResult) -> dict[str, int]:
         "b_no_p_short": sum(
             1
             for row in rows
-            if row.f_all and row.m1_known and row.m_pass == 3
-            and row.p_any and not row.p_short
+            if row.f_all
+            and row.m1_known
+            and row.m_pass == 3
+            and row.p_any
+            and not row.p_short
         ),
     }
 

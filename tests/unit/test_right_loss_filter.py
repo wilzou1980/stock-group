@@ -146,7 +146,11 @@ def _make_bars(code: str, close_cents: int, low_cents: int) -> list[dict[str, An
     bars: list[dict[str, Any]] = []
     for index in range(BARS_LEN):
         # 末根用真日期，前面的用递增假日期（判定只看末根的 trade_date）
-        day = AS_OF.strftime("%Y-%m-%d") if index == BARS_LEN - 1 else f"2025-01-{(index % 28) + 1:02d}"
+        day = (
+            AS_OF.strftime("%Y-%m-%d")
+            if index == BARS_LEN - 1
+            else f"2025-01-{(index % 28) + 1:02d}"
+        )
         price = close_cents if index == BARS_LEN - 1 else low_cents
         bars.append(
             {
@@ -281,7 +285,9 @@ class _FakePort:
         return None
 
 
-def _pool_row(code: str, name: str = "", st: int = 0, delist: str = "0") -> dict[str, Any]:
+def _pool_row(
+    code: str, name: str = "", st: int = 0, delist: str = "0"
+) -> dict[str, Any]:
     """造一行标的池记录。
 
     功能：只填 `scan_shape_pool` 用到的四个字段。
@@ -598,7 +604,9 @@ def test_stat_declares_contract_funnel_keys() -> None:
         ({"np_ttm": "0", "np_kcf_ttm": "0"}, (False, False, False)),
     ],
 )
-def test_loss_flags_matrix(indicators: dict[str, Any] | None, expected: tuple[bool, bool, bool]) -> None:
+def test_loss_flags_matrix(
+    indicators: dict[str, Any] | None, expected: tuple[bool, bool, bool]
+) -> None:
     """`_loss_flags` 在各组合下的三元组结果。
 
     功能：把判据的「缺失 / 净利为负 / 扣非为负」三种状态逐一钉死。
@@ -937,7 +945,9 @@ def test_derived_columns_match_disk_header() -> None:
     异常：列序不符即断言失败并同时给出两份清单。
     副作用：读一个 CSV 的表头（只读）。
     """
-    path = config.DATA_HUB_DIR / port_impl.DERIVED_SUBDIR / port_impl.DERIVED_LATEST_FILE
+    path = (
+        config.DATA_HUB_DIR / port_impl.DERIVED_SUBDIR / port_impl.DERIVED_LATEST_FILE
+    )
     if not path.is_file():
         pytest.skip(f"只读区没有 {path}，跳过异源对照")
     on_disk = csvio.read_header(path)

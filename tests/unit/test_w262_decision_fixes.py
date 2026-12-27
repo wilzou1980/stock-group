@@ -285,16 +285,36 @@ def _leftlong_bars() -> list[dict[str, Any]]:
     for index in range(60):
         day = (start + timedelta(days=index * 3)).isoformat()
         if index == 20:
-            bar = {"open_cents": 1000, "high_cents": 1005, "low_cents": 995, "close_cents": 1000}
+            bar = {
+                "open_cents": 1000,
+                "high_cents": 1005,
+                "low_cents": 995,
+                "close_cents": 1000,
+            }
             vol = 500
         elif index < 30:
-            bar = {"open_cents": 900, "high_cents": 905, "low_cents": 895, "close_cents": 900}
+            bar = {
+                "open_cents": 900,
+                "high_cents": 905,
+                "low_cents": 895,
+                "close_cents": 900,
+            }
             vol = 500
         elif index < 59:
-            bar = {"open_cents": 550, "high_cents": 555, "low_cents": 540, "close_cents": 550}
+            bar = {
+                "open_cents": 550,
+                "high_cents": 555,
+                "low_cents": 540,
+                "close_cents": 550,
+            }
             vol = 100
         else:
-            bar = {"open_cents": 595, "high_cents": 605, "low_cents": 595, "close_cents": 600}
+            bar = {
+                "open_cents": 595,
+                "high_cents": 605,
+                "low_cents": 595,
+                "close_cents": 600,
+            }
             vol = 100
         bar["trade_date"] = day
         bar["vol"] = vol
@@ -412,7 +432,10 @@ def test_leftlong_sorts_by_pct_asc_then_amount_desc() -> None:
     异常：断言失败即 AssertionError。
     副作用：无。
     """
-    rows = [_pool_row(code) for code in ("000001", "000002", "000003", "000004", "000005", "000006")]
+    rows = [
+        _pool_row(code)
+        for code in ("000001", "000002", "000003", "000004", "000005", "000006")
+    ]
     valuations = {
         "000001": {"pe_pct_5y": "0.30"},
         "000002": {"pe_pct_5y": "0.30"},
@@ -463,7 +486,9 @@ def hub_dir() -> Iterator[Path]:
             shutil.rmtree(base, ignore_errors=True)
 
 
-def _write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]) -> None:
+def _write_csv(
+    path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]
+) -> None:
     """写一份带表头的 CSV（UTF-8 无 BOM，LF）。
 
     功能：按给定列序写表头与数据行，未给字段填空串。
@@ -476,7 +501,9 @@ def _write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, str]])
     副作用：写文件。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [",".join(columns)] + [",".join(row.get(column, "") for column in columns) for row in rows]
+    lines = [",".join(columns)] + [
+        ",".join(row.get(column, "") for column in columns) for row in rows
+    ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -723,7 +750,9 @@ def test_real_1211_rightlong_five_gates_leave_nothing(
     )
 
 
-def test_real_1211_leftlong_matches_review(real_scans: tuple[list[str], list[str]]) -> None:
+def test_real_1211_leftlong_matches_review(
+    real_scans: tuple[list[str], list[str]],
+) -> None:
     """左长 12-11 真实库候选 214 只，含 B 源补入的 601069，首 5 与复盘一致。
 
     功能：对照 12-11 复盘 md 与 `data/tmp/w262/probe_out.txt`：

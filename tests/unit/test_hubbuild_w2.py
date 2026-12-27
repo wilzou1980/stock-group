@@ -131,8 +131,28 @@ def test_snapshot_parse_and_wind_first_merge(
             src / "quotes_latest.csv",
             contracts.QUOTES_LATEST_COLUMNS,
             [
-                ("000001", "平安银行", "11.90", "11.80", "11.85", "12.00", "11.70", "100", "2.54"),
-                ("000002", "万  科Ａ", "8.99", "8.90", "8.95", "9.10", "8.80", "0", "3.37"),
+                (
+                    "000001",
+                    "平安银行",
+                    "11.90",
+                    "11.80",
+                    "11.85",
+                    "12.00",
+                    "11.70",
+                    "100",
+                    "2.54",
+                ),
+                (
+                    "000002",
+                    "万  科Ａ",
+                    "8.99",
+                    "8.90",
+                    "8.95",
+                    "9.10",
+                    "8.80",
+                    "0",
+                    "3.37",
+                ),
             ],
         )
         tx_text = "\n".join(
@@ -198,7 +218,9 @@ def test_snapshot_parse_and_wind_first_merge(
 
         assert [row["code"] for row in rows] == ["000001", "000002"]
         assert all(tuple(row.keys()) == contracts.SNAPSHOT_COLUMNS for row in rows)
-        assert Decimal(rows[0]["last"]) == Decimal("11.90")  # W4-b 当日归档优先（归档 11.90，Wind 12.01）
+        assert Decimal(rows[0]["last"]) == Decimal(
+            "11.90"
+        )  # W4-b 当日归档优先（归档 11.90，Wind 12.01）
         assert rows[0]["vol"] == "10000"  # 归档 vol=100 手 × 100 得股
         assert rows[1]["last"] == "8.99"  # 归档
         assert rows[1]["open"] == "8.95"  # 归档
@@ -328,7 +350,9 @@ def test_etf_load_emits_18_columns_and_five_codes(
                 }
             )
         )
-    monkeypatch.setattr(etf_a, "http_get", lambda *args, **kwargs: "\n".join(text_lines))
+    monkeypatch.setattr(
+        etf_a, "http_get", lambda *args, **kwargs: "\n".join(text_lines)
+    )
     rows, checks, gaps = etf_a.load_snapshot_etf(DAY)
 
     assert len(rows) == 5
@@ -344,7 +368,15 @@ def test_etf_load_emits_18_columns_and_five_codes(
 
 def test_etf_gap_registered_when_code_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """腾讯缺某只 ETF 时不补行，登记缺口。"""
-    only_one = _tx_line({"code": etf_a.ETF_CODES[0], "name": "ETF1", "last": "1", "prev_close": "1", "vol": "1"})
+    only_one = _tx_line(
+        {
+            "code": etf_a.ETF_CODES[0],
+            "name": "ETF1",
+            "last": "1",
+            "prev_close": "1",
+            "vol": "1",
+        }
+    )
     monkeypatch.setattr(etf_a, "http_get", lambda *args, **kwargs: only_one)
     rows, checks, gaps = etf_a.load_snapshot_etf(DAY)
     assert len(rows) == 1
@@ -378,11 +410,35 @@ def test_valuation_pe_pb_ps_and_gaps(case_dir: Path) -> None:
     indicator_header = contracts.INDICATORS_COLUMNS
     indicator_row = [""] * len(indicator_header)
     ind = dict(zip(indicator_header, indicator_row))
-    ind.update({"code": "000001", "name": "平安银行", "eps_ttm": "2.50", "rev_ttm": "100.00", "pe_ttm": "4.8000"})
+    ind.update(
+        {
+            "code": "000001",
+            "name": "平安银行",
+            "eps_ttm": "2.50",
+            "rev_ttm": "100.00",
+            "pe_ttm": "4.8000",
+        }
+    )
     ind2 = dict(zip(indicator_header, indicator_row))
-    ind2.update({"code": "000002", "name": "万  科Ａ", "eps_ttm": "-1.00", "rev_ttm": "50.00", "pe_ttm": "-9.0000"})
+    ind2.update(
+        {
+            "code": "000002",
+            "name": "万  科Ａ",
+            "eps_ttm": "-1.00",
+            "rev_ttm": "50.00",
+            "pe_ttm": "-9.0000",
+        }
+    )
     ind3 = dict(zip(indicator_header, indicator_row))
-    ind3.update({"code": "600519", "name": "贵州茅台", "eps_ttm": "50.00", "rev_ttm": "0", "pe_ttm": "30.0000"})
+    ind3.update(
+        {
+            "code": "600519",
+            "name": "贵州茅台",
+            "eps_ttm": "50.00",
+            "rev_ttm": "0",
+            "pe_ttm": "30.0000",
+        }
+    )
     _write_csv(
         hub / "财务" / "indicators" / f"indicators_{COMPACT}.csv",
         indicator_header,
@@ -390,11 +446,19 @@ def test_valuation_pe_pb_ps_and_gaps(case_dir: Path) -> None:
     )
     snap_header = contracts.SNAPSHOT_COLUMNS
     snap_rows = {}
-    for code, pb, mv in (("000001", "0.5500", "100.0000"), ("000002", "0.4000", "50.0000"), ("600519", "8.0000", "2000.0000")):
+    for code, pb, mv in (
+        ("000001", "0.5500", "100.0000"),
+        ("000002", "0.4000", "50.0000"),
+        ("600519", "8.0000", "2000.0000"),
+    ):
         row = dict.fromkeys(snap_header, "")
         row.update({"code": code, "name": code, "pb": pb, "total_mv": mv})
         snap_rows[code] = tuple(row[c] for c in snap_header)
-    _write_csv(hub / "收盘快照" / f"snapshot_{COMPACT}.csv", snap_header, list(snap_rows.values()))
+    _write_csv(
+        hub / "收盘快照" / f"snapshot_{COMPACT}.csv",
+        snap_header,
+        list(snap_rows.values()),
+    )
 
     rows, checks, gaps = valuation_a.load_valuation(src, DAY, hub)
 
@@ -415,14 +479,21 @@ def test_valuation_ps_ttm_uses_half_up() -> None:
     """ps_ttm 必须按 Decimal ROUND_HALF_UP，不得用内置 round()（银行家舍入）。"""
     assert valuation_a._ps_ttm({"total_mv": "10"}, {"rev_ttm": "16"}) == "0.625"
     # 0.00005 量级进位：2.0001 / 0.4 = 5.00025 -> 5.0003（HALF_UP）
-    assert valuation_a._ps_ttm({"total_mv": "2.0001"}, {"rev_ttm": "0.4"}) == "5.0003"  # 5.00025 -> 5.0003
+    assert (
+        valuation_a._ps_ttm({"total_mv": "2.0001"}, {"rev_ttm": "0.4"}) == "5.0003"
+    )  # 5.00025 -> 5.0003
     assert valuation_a._ps_ttm({"total_mv": "10"}, {"rev_ttm": "-1"}) == ""
     assert valuation_a._ps_ttm({"total_mv": ""}, {"rev_ttm": "10"}) == ""
 
 
 def test_pct_local_rank_percent_and_negative_pe() -> None:
     """名次法 (rank-1)/n*100、窗口裁剪、PE≤0 分位留空与 pe_reliable 门槛。"""
-    series = [("2022-01-01", "5"), ("2022-01-02", "10"), ("2022-01-03", "20"), ("2022-01-04", "30")]
+    series = [
+        ("2022-01-01", "5"),
+        ("2022-01-02", "10"),
+        ("2022-01-03", "20"),
+        ("2022-01-04", "30"),
+    ]
     out = pct_local_a.rank_percent(series)
     assert out["pe_ttm"] == "30"
     assert out["pe_n"] == "4"
@@ -443,7 +514,10 @@ def test_moneyflow_wind_placeholder_zero_blank() -> None:
     """Wind 六列占位 0 与空行必须留空，不得当真实 0 落盘。"""
     blank = {col: "" for col in moneyflow_a.WIND_COLUMNS}
     assert moneyflow_a.wind_six(None) == (blank, "blank")
-    assert moneyflow_a.wind_six(["平安银行", "", "", "", "", "", ""]) == (blank, "blank")
+    assert moneyflow_a.wind_six(["平安银行", "", "", "", "", "", ""]) == (
+        blank,
+        "blank",
+    )
     placeholder = ["平安银行", "0", "0", "0", "0", "0", "0"]
     assert moneyflow_a.wind_six(placeholder) == (blank, "placeholder_zero")
     real = ["平安银行", "503580500", "0.212346", "10", "2311237200", "0.982765", "35"]
@@ -550,7 +624,11 @@ def _write_replay_csv(
     """按 MONEYFLOW_OUT_COLUMNS 写一份带日期的回放缓存 CSV。"""
     header = list(moneyflow_a.MONEYFLOW_OUT_COLUMNS)
     table = [tuple(row.get(col, "") for col in header) for row in rows]
-    path = hub / moneyflow_a.MONEYFLOW_SUBDIR / f"{moneyflow_a.MONEYFLOW_PREFIX}_{stamp}.csv"
+    path = (
+        hub
+        / moneyflow_a.MONEYFLOW_SUBDIR
+        / f"{moneyflow_a.MONEYFLOW_PREFIX}_{stamp}.csv"
+    )
     _write_csv(path, header, table)
     return path
 
@@ -585,9 +663,7 @@ def _patch_moneyflow_deps(
         moneyflow_a, "fetch_tx_rank", lambda: _tap(calls, "rank", rank or {})
     )
 
-    def _probe(
-        codes: list[str], fetcher: object, label: str
-    ) -> tuple[bool, int, str]:
+    def _probe(codes: list[str], fetcher: object, label: str) -> tuple[bool, int, str]:
         calls.append(f"probe:{label}")
         return (em_ok if label == "em" else False), 20, ""
 
@@ -637,7 +713,9 @@ def test_valuation_f10_fallback_when_indicators_missing(
     assert by_code["000001"]["ps_ttm"] == "2"  # 100 / 50
     assert by_code["600519"]["pe_ttm"] == ""  # eps<=0 裁定：留空，不写 1e17 除零产物
     assert by_code["600519"]["ps_ttm"] == "10"  # 2000 / 200
-    assert any(gap["error"] == "F10 兜底缺口样本" for gap in gaps), "兜底缺口必须并入 gaps"
+    assert any(gap["error"] == "F10 兜底缺口样本" for gap in gaps), (
+        "兜底缺口必须并入 gaps"
+    )
     assert any(gap["field"] == "pe_pct/pb_pct/ps_pct/dv_ratio" for gap in gaps)
 
 
@@ -666,9 +744,21 @@ def test_valuation_file_path_does_not_call_f10(
 def test_fin_a_eps_nonpositive_leaves_pe_blank() -> None:
     """裁定口径：eps_ttm<=0 时 pe_ttm 置空，不采用 BOT 1e17 除零产物。"""
     series = [
-        {"REPORT_DATE": "2026-03-31", "EPSJB": "-0.6000", "TOTALOPERATEREVE": "100000000"},
-        {"REPORT_DATE": "2025-12-31", "EPSJB": "1.0000", "TOTALOPERATEREVE": "1000000000"},
-        {"REPORT_DATE": "2025-03-31", "EPSJB": "0.5000", "TOTALOPERATEREVE": "500000000"},
+        {
+            "REPORT_DATE": "2026-03-31",
+            "EPSJB": "-0.6000",
+            "TOTALOPERATEREVE": "100000000",
+        },
+        {
+            "REPORT_DATE": "2025-12-31",
+            "EPSJB": "1.0000",
+            "TOTALOPERATEREVE": "1000000000",
+        },
+        {
+            "REPORT_DATE": "2025-03-31",
+            "EPSJB": "0.5000",
+            "TOTALOPERATEREVE": "500000000",
+        },
     ]
     metrics = fin_a._derive_metrics(series, {"last": "12.06"})
     assert metrics["eps_ttm"] == "-0.1"
@@ -683,11 +773,14 @@ def test_fin_a_eps_nonpositive_leaves_pe_blank() -> None:
     )
     assert zero["eps_ttm"] == "0.5"
     assert zero["pe_ttm"] == "24.12"
-    assert fin_a._derive_metrics(
-        [dict(series[0], EPSJB="0.0000"), dict(series[1], EPSJB="0.0000")]
-        + [dict(series[2], EPSJB="0.0000")],
-        {"last": "12.06"},
-    )["pe_ttm"] == ""
+    assert (
+        fin_a._derive_metrics(
+            [dict(series[0], EPSJB="0.0000"), dict(series[1], EPSJB="0.0000")]
+            + [dict(series[2], EPSJB="0.0000")],
+            {"last": "12.06"},
+        )["pe_ttm"]
+        == ""
+    )
 
 
 def test_moneyflow_fallback_replay_uses_cache_and_flow_last_date(
@@ -797,12 +890,8 @@ def test_moneyflow_replay_rejects_future_cache(
 ) -> None:
     """缓存文件日期晚于目标日不得被选中（只读更早的一份）。"""
     src, hub = _write_moneyflow_fixture(case_dir)
-    _write_replay_csv(
-        hub, "20261223", [{"code": "000001", "main_net_20d": "FUTURE"}]
-    )
-    _write_replay_csv(
-        hub, "20261219", [{"code": "000001", "main_net_20d": "PAST"}]
-    )
+    _write_replay_csv(hub, "20261223", [{"code": "000001", "main_net_20d": "FUTURE"}])
+    _write_replay_csv(hub, "20261219", [{"code": "000001", "main_net_20d": "PAST"}])
     _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
     rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
     assert checks["fallback_source_date"] == "20261219"
@@ -860,7 +949,10 @@ def _write_wide_moneyflow_fixture(case_dir: Path) -> tuple[Path, Path]:
     _write_csv(
         src / "quotes_latest.csv",
         contracts.QUOTES_LATEST_COLUMNS,
-        [(code, name, "11", "11", "11", "11", "11", "100", "0") for code, name in members],
+        [
+            (code, name, "11", "11", "11", "11", "11", "100", "0")
+            for code, name in members
+        ],
     )
     return src, hub
 
@@ -871,8 +963,7 @@ def test_moneyflow_partial_failure_below_limit_keeps_live_and_records_gap(
     """部分失败未超阈值 → 保留实时值、fallback_used=False，但 gaps 必须登记失败只数/失败率/未启用回放。"""
     src, hub = _write_wide_moneyflow_fixture(case_dir)
     flows = {
-        code: [("2026-12-22", Decimal(100))]
-        for code in ("000001", "000002", "600519")
+        code: [("2026-12-22", Decimal(100))] for code in ("000001", "000002", "600519")
     }
     _patch_moneyflow_deps(
         monkeypatch,
@@ -950,7 +1041,9 @@ def test_moneyflow_partial_failure_over_limit_without_cache_keeps_live_and_says_
     assert all(by_code["600519"][col] == "" for col in moneyflow_a.REPLAY_SIX_COLUMNS)
     texts = [gap["error"] for gap in gaps]
     assert any("判源降级" in text for text in texts), texts
-    assert any("缓存目录也没有可用回放文件" in text and "未启用回放" in text for text in texts), texts
+    assert any(
+        "缓存目录也没有可用回放文件" in text and "未启用回放" in text for text in texts
+    ), texts
 
 
 def test_wind_failure_gap_carries_exception_distribution_and_body(
@@ -1013,9 +1106,7 @@ def test_consecutive_failures_trip_breaker_and_stop_requesting() -> None:
         requested.append(code)
         raise OSError("连接被重置")
 
-    results, failures, cut, trip_at = moneyflow_a.fetch_many(
-        codes, _fail, breaker=True
-    )
+    results, failures, cut, trip_at = moneyflow_a.fetch_many(codes, _fail, breaker=True)
     assert results == {}
     # 触发熔断的是第 100 只连续失败；并发按 32 只一波，故已请求边界是 128
     assert trip_at == moneyflow_a.EM_CONSECUTIVE_FAIL_LIMIT
@@ -1075,9 +1166,7 @@ def test_breaker_gap_says_start_index_and_how_many_not_requested(
 # ---------------------------------------------------------------------------
 
 
-def _write_indicators_table(
-    path: Path, rows: dict[str, dict[str, str]]
-) -> None:
+def _write_indicators_table(path: Path, rows: dict[str, dict[str, str]]) -> None:
     """按 INDICATORS_COLUMNS 写一份财务指标表夹具（缺省列留空）。"""
     ind_header = contracts.INDICATORS_COLUMNS
     table: list[tuple[str, ...]] = []
@@ -1167,7 +1256,10 @@ def _write_pct_universe(case_dir: Path, count: int) -> Path:
     _write_csv(
         src / "quotes_latest.csv",
         contracts.QUOTES_LATEST_COLUMNS,
-        [(code, f"票{code}", "10", "10", "10", "10", "10", "100", "0") for code in codes],
+        [
+            (code, f"票{code}", "10", "10", "10", "10", "10", "100", "0")
+            for code in codes
+        ],
     )
     return src
 
@@ -1240,7 +1332,9 @@ def test_pct_local_breaker_stops_at_limit_and_leaves_rest_unrequested(
     assert checks["fetch_failed"] == cut
     assert checks["fail_ratio"] == "1.000"
     text = next(gap["error"] for gap in gaps if gap["code"] == f"ALL({total})")
-    assert f"连续失败达 100 只，第 100 只起熔断，剩余 {total - cut} 只未请求" in text, text
+    assert f"连续失败达 100 只，第 100 只起熔断，剩余 {total - cut} 只未请求" in text, (
+        text
+    )
 
 
 def test_pct_local_fail_ratio_matches_actual_failure_rate(
@@ -1290,7 +1384,9 @@ def _seed_pe_db(path: Path, rows: list[tuple[str, str, str]]) -> None:
         pe_history.upsert_day(conn, "seed", [])
         for day in sorted({row[1] for row in rows}):
             pe_history.upsert_day(
-                conn, day, [(code, text) for code, trade_day, text in rows if trade_day == day]
+                conn,
+                day,
+                [(code, text) for code, trade_day, text in rows if trade_day == day],
             )
     finally:
         conn.close()
@@ -1322,7 +1418,9 @@ def test_pe_history_upsert_window_and_stats_are_idempotent(case_dir: Path) -> No
         conn.close()
     assert stats["rows"] == 3, stats
     assert stats["codes"] == 2, stats
-    assert stats["first_day"] == "2026-12-22" and stats["last_day"] == "2026-12-23", stats
+    assert stats["first_day"] == "2026-12-22" and stats["last_day"] == "2026-12-23", (
+        stats
+    )
     # 000001 有 2 点、600519 有 1 点 → 低于下限 2 点的只有 600519
     assert stats["below_min_codes"] == 1, stats
 
@@ -1344,9 +1442,7 @@ def test_pe_history_path_reuses_rank_percent_and_names_two_gap_kinds(
         ],
     )
     monkeypatch.setattr(pe_history, "PE_DB_PATH", db_path)
-    monkeypatch.setattr(
-        pe_history, "fetch_day", lambda day: [("000001", "13.0000")]
-    )
+    monkeypatch.setattr(pe_history, "fetch_day", lambda day: [("000001", "13.0000")])
     src = _write_pct_universe(case_dir, 3)
     rows, checks, gaps = pct_local_a.load_pct_local(src, DAY)
     by_code = {row["code"]: row for row in rows}

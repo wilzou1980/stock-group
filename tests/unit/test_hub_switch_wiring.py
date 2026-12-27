@@ -69,7 +69,9 @@ def test_hub_root_follows_module_switch(monkeypatch: pytest.MonkeyPatch) -> None
     """hub_root() 随开关切换，program→data/hub、legacy→BOT data_hub，不回落。"""
     monkeypatch.setattr(config, "source_of", lambda name: "program")
     assert config.hub_root() == config.DATA_HUB_BUILT_DIR
-    monkeypatch.setattr(config, "source_of", lambda name: "legacy" if name == "hub" else "program")
+    monkeypatch.setattr(
+        config, "source_of", lambda name: "legacy" if name == "hub" else "program"
+    )
     assert config.hub_root() == config.DATA_HUB_DIR
     assert config.DATA_HUB_BUILT_DIR != config.DATA_HUB_DIR
 
@@ -108,7 +110,9 @@ def test_hub_root_wiring_sites(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_hub_root_wiring_cli_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     """cli/commands.py 的 ingest-hub / check / screen 三处均经 config.hub_root()。"""
-    path = (REPO_ROOT / "stockgroup" / "cli" / "commands.py").read_text(encoding="utf-8")
+    path = (REPO_ROOT / "stockgroup" / "cli" / "commands.py").read_text(
+        encoding="utf-8"
+    )
     assert path.count("config.hub_root()") >= 3
 
 
@@ -130,7 +134,17 @@ def test_snapshot_archive_priority_and_count_self_consistency(
         src / "quotes_latest.csv",
         contracts.QUOTES_LATEST_COLUMNS,
         [
-            ("000001", "平安银行", "11.90", "11.80", "11.85", "12.00", "11.70", "100", "2.54"),
+            (
+                "000001",
+                "平安银行",
+                "11.90",
+                "11.80",
+                "11.85",
+                "12.00",
+                "11.70",
+                "100",
+                "2.54",
+            ),
             ("000002", "万  科Ａ", "8.99", "8.90", "8.95", "9.10", "8.80", "0", "3.37"),
         ],
     )
@@ -162,7 +176,11 @@ def test_snapshot_archive_priority_and_count_self_consistency(
     assert Decimal(rows[1]["last"]) == Decimal("8.99")
     assert Decimal(rows[2]["last"]) == Decimal("9.00")  # 第 3 只无归档，取实时替身
     assert gaps == [
-        {"code": code, "field": "snapshot_all", "error": "腾讯与 Wind 均未返回该代码的快照"}
+        {
+            "code": code,
+            "field": "snapshot_all",
+            "error": "腾讯与 Wind 均未返回该代码的快照",
+        }
         for code in ("000001", "000002")
     ]
 

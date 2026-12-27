@@ -186,7 +186,12 @@ def read_bar_coverage() -> dict[str, Any]:
         finally:
             conn.close()
     except sqlite3.Error as exc:
-        return {"ok": False, "kinds": {}, "total_rows": 0, "error": f"读取 bar 失败：{exc}"}
+        return {
+            "ok": False,
+            "kinds": {},
+            "total_rows": 0,
+            "error": f"读取 bar 失败：{exc}",
+        }
     return {"ok": True, "kinds": kinds, "total_rows": total, "error": None}
 
 
@@ -431,7 +436,9 @@ def _is_stalled(raw: dict[str, Any]) -> bool:
     if not isinstance(updated, str):
         return False
     try:
-        stamp = datetime.strptime(updated, config.DATETIME_FORMAT_UTC).replace(tzinfo=UTC)
+        stamp = datetime.strptime(updated, config.DATETIME_FORMAT_UTC).replace(
+            tzinfo=UTC
+        )
     except ValueError:
         return False
     return (datetime.now(tz=UTC) - stamp).total_seconds() > PROGRESS_STALL_SECONDS
@@ -510,7 +517,12 @@ def read_gaps_files() -> dict[str, Any]:
     # 派生层根按 hub 开关裁决：program 读自产 data/hub，legacy 读 BOT 只读区
     hub = config.hub_root()
     if not hub.is_dir():
-        return {"ok": False, "dates": [], "dir": str(hub), "error": "data_hub 目录不存在"}
+        return {
+            "ok": False,
+            "dates": [],
+            "dir": str(hub),
+            "error": "data_hub 目录不存在",
+        }
     try:
         # 只收 gaps_<8位日期>.json；同时存在的 gaps_financial_<日期>.json 属另一类缺口，
         # 日期串不是 _ 后第一段，直接 split 会错位，故用正则精确取尾部 8 位数字。
@@ -520,7 +532,12 @@ def read_gaps_files() -> dict[str, Any]:
             if (m := _GAPS_STEM_RE.fullmatch(p.stem)) is not None
         )
     except OSError as exc:
-        return {"ok": False, "dates": [], "dir": str(hub), "error": f"列 gaps 失败：{exc}"}
+        return {
+            "ok": False,
+            "dates": [],
+            "dir": str(hub),
+            "error": f"列 gaps 失败：{exc}",
+        }
     return {"ok": True, "dates": dates, "dir": str(hub), "error": None}
 
 
@@ -634,8 +651,12 @@ def read_holdings_detail() -> dict[str, Any]:
     副作用：只读打开数据库一次，不写盘。
     """
     if not config.DB_PATH.is_file():
-        return {"ok": False, "rows": [], "price_date": None,
-                "error": f"数据库不存在：{config.DB_PATH}"}
+        return {
+            "ok": False,
+            "rows": [],
+            "price_date": None,
+            "error": f"数据库不存在：{config.DB_PATH}",
+        }
     try:
         conn = _open_readonly(config.DB_PATH)
         try:
@@ -646,7 +667,8 @@ def read_holdings_detail() -> dict[str, Any]:
             if latest is not None:
                 for bar_row in conn.execute(
                     "SELECT code, close_cents FROM bar "
-                    "WHERE kind = 'daily' AND trade_date = ?", (latest,)
+                    "WHERE kind = 'daily' AND trade_date = ?",
+                    (latest,),
                 ):
                     prices[str(bar_row[0])] = int(bar_row[1])
             raw = conn.execute(
@@ -659,8 +681,12 @@ def read_holdings_detail() -> dict[str, Any]:
         finally:
             conn.close()
     except sqlite3.Error as exc:
-        return {"ok": False, "rows": [], "price_date": None,
-                "error": f"读取持仓明细失败：{exc}"}
+        return {
+            "ok": False,
+            "rows": [],
+            "price_date": None,
+            "error": f"读取持仓明细失败：{exc}",
+        }
     rows: list[dict[str, Any]] = []
     for item in raw:
         code, account_id = str(item[0]), str(item[1])
@@ -671,22 +697,26 @@ def read_holdings_detail() -> dict[str, Any]:
         last = prices.get(code)
         market_value = None if last is None else qty * last
         profit = None if market_value is None else market_value - cost_total
-        rows.append({
-            "code": code,
-            "account_id": account_id,
-            "account_name": config.ACCOUNT_TRADER_NAMES.get(account_id, trader or ""),
-            "trader": trader,
-            "name": name,
-            "qty": qty,
-            "cost_total_cents": cost_total,
-            "cost_px_cents": cost_px,
-            "stop_price_cents": stop,
-            "neckline_cents": neckline,
-            "buy_date": buy_date,
-            "last_cents": last,
-            "market_value_cents": market_value,
-            "profit_cents": profit,
-        })
+        rows.append(
+            {
+                "code": code,
+                "account_id": account_id,
+                "account_name": config.ACCOUNT_TRADER_NAMES.get(
+                    account_id, trader or ""
+                ),
+                "trader": trader,
+                "name": name,
+                "qty": qty,
+                "cost_total_cents": cost_total,
+                "cost_px_cents": cost_px,
+                "stop_price_cents": stop,
+                "neckline_cents": neckline,
+                "buy_date": buy_date,
+                "last_cents": last,
+                "market_value_cents": market_value,
+                "profit_cents": profit,
+            }
+        )
     return {"ok": True, "rows": rows, "price_date": latest, "error": None}
 
 
@@ -705,16 +735,24 @@ def read_trades(as_of: str) -> dict[str, Any]:
     副作用：只读打开数据库一次，不写盘。
     """
     if not config.DB_PATH.is_file():
-        return {"ok": False, "rows": [], "dates": [],
-                "error": f"数据库不存在：{config.DB_PATH}"}
+        return {
+            "ok": False,
+            "rows": [],
+            "dates": [],
+            "error": f"数据库不存在：{config.DB_PATH}",
+        }
     try:
         conn = _open_readonly(config.DB_PATH)
         try:
             # 最近 6 个交易日（含 as_of 当日，若当日非交易日则自然前移）
-            dates = [str(row[0]) for row in conn.execute(
-                "SELECT DISTINCT trade_date FROM trade WHERE trade_date <= ? "
-                "ORDER BY trade_date DESC LIMIT 6", (as_of,)
-            )]
+            dates = [
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT DISTINCT trade_date FROM trade WHERE trade_date <= ? "
+                    "ORDER BY trade_date DESC LIMIT 6",
+                    (as_of,),
+                )
+            ]
             if dates:
                 marks = ",".join("?" for _ in dates)
                 raw = conn.execute(
@@ -729,15 +767,30 @@ def read_trades(as_of: str) -> dict[str, Any]:
         finally:
             conn.close()
     except sqlite3.Error as exc:
-        return {"ok": False, "rows": [], "dates": [],
-                "error": f"读取成交失败：{exc}"}
+        return {"ok": False, "rows": [], "dates": [], "error": f"读取成交失败：{exc}"}
     fields = (
-        "id", "account_id", "code", "name", "side", "qty", "price_raw_cents",
-        "cost_total_cents", "net_proceeds_cents", "fee_cents", "tax_cents",
-        "trade_date", "op_type", "reason", "close_reason",
+        "id",
+        "account_id",
+        "code",
+        "name",
+        "side",
+        "qty",
+        "price_raw_cents",
+        "cost_total_cents",
+        "net_proceeds_cents",
+        "fee_cents",
+        "tax_cents",
+        "trade_date",
+        "op_type",
+        "reason",
+        "close_reason",
     )
-    return {"ok": True, "rows": [dict(zip(fields, row)) for row in raw],
-            "dates": dates, "error": None}
+    return {
+        "ok": True,
+        "rows": [dict(zip(fields, row)) for row in raw],
+        "dates": dates,
+        "error": None,
+    }
 
 
 def read_screen(as_of: str) -> dict[str, Any]:
@@ -763,8 +816,15 @@ def read_screen(as_of: str) -> dict[str, Any]:
         config.OUTPUTS_DIR / compact / f"screen_{compact}.json"
     )
     if payload is None:
-        return {"ok": False, "as_of": as_of, "main": {}, "m1_mode": {},
-                "pool": None, "funnel": None, "error": error}
+        return {
+            "ok": False,
+            "as_of": as_of,
+            "main": {},
+            "m1_mode": {},
+            "pool": None,
+            "funnel": None,
+            "error": error,
+        }
     main, m1_mode = payload.get("main") or {}, payload.get("m1_mode") or {}
     funnel_raw = payload.get("funnel")
     funnel = _normalize_funnel(funnel_raw) if isinstance(funnel_raw, list) else None
@@ -772,9 +832,10 @@ def read_screen(as_of: str) -> dict[str, Any]:
         "ok": True,
         "as_of": payload.get("as_of", as_of),
         "main": {key: main.get(key) for key in ("A", "B", "C", "D", "sum")},
-        "m1_mode": {key: m1_mode.get(key) for key in (
-            "full", "lite", "none", "none_no_source", "none_suspended"
-        )},
+        "m1_mode": {
+            key: m1_mode.get(key)
+            for key in ("full", "lite", "none", "none_no_source", "none_suspended")
+        },
         "pool": payload.get("pool"),
         "funnel": funnel,
         "error": None,
@@ -803,21 +864,30 @@ def _normalize_funnel(raw: list[Any]) -> list[dict[str, Any]]:
             for key, value in reasons_raw.items():
                 if isinstance(value, int) and not isinstance(value, bool):
                     reasons[str(key)] = value
-        layers.append({
-            "stage": item.get("stage"),
-            "in": item.get("in"),
-            "out": item.get("out"),
-            "dropped": item.get("dropped"),
-            "reasons": reasons,
-        })
+        layers.append(
+            {
+                "stage": item.get("stage"),
+                "in": item.get("in"),
+                "out": item.get("out"),
+                "dropped": item.get("dropped"),
+                "reasons": reasons,
+            }
+        )
     return layers
 
 
 # 当日结论字段：逐字取 trader_<id>_<d>.json 的键，不改写成别名
 _TRADER_SUMMARY_KEYS: tuple[str, ...] = (
-    "as_of", "total_asset_cents", "principal_cents", "profit_cum_cents",
-    "profit_cum_pct", "profit_day_cents", "profit_day_pct", "cash_cents",
-    "market_value_cents", "candidate_count",
+    "as_of",
+    "total_asset_cents",
+    "principal_cents",
+    "profit_cum_cents",
+    "profit_cum_pct",
+    "profit_day_cents",
+    "profit_day_pct",
+    "cash_cents",
+    "market_value_cents",
+    "candidate_count",
 )
 
 
@@ -845,43 +915,83 @@ def read_trader_plans(as_of: str) -> dict[str, Any]:
             config.OUTPUTS_DIR / compact / f"trader_{trader_id}_{compact}.json"
         )
         if payload is None:
-            traders.append({"trader_id": trader_id, "ok": False, "error": error,
-                            "summary": {}, "sell_orders": [], "buy_orders": [],
-                            "candidates": []})
+            traders.append(
+                {
+                    "trader_id": trader_id,
+                    "ok": False,
+                    "error": error,
+                    "summary": {},
+                    "sell_orders": [],
+                    "buy_orders": [],
+                    "candidates": [],
+                }
+            )
             continue
         any_ok = True
         sell_orders, buy_orders = [], []
         # 候选只保留代码/名称/档位三列，供界面「A 档清单」按 tier 过滤，正文不进页面
         candidates = [
-            {"code": item.get("code"), "name": item.get("name"), "tier": item.get("tier")}
+            {
+                "code": item.get("code"),
+                "name": item.get("name"),
+                "tier": item.get("tier"),
+            }
             for item in (payload.get("candidates") or [])
             if isinstance(item, dict)
         ]
         # 卖出单按 op_type/close_reason 记，买入单按 plan 记，其余方向不收录
         for order in payload.get("orders") or []:
             if str(order.get("side")) == "卖出":
-                sell_orders.append({key: order.get(key) for key in (
-                    "code", "name", "op_type", "close_reason", "qty",
-                    "price_cents", "exec_date", "deferred", "reason"
-                )})
+                sell_orders.append(
+                    {
+                        key: order.get(key)
+                        for key in (
+                            "code",
+                            "name",
+                            "op_type",
+                            "close_reason",
+                            "qty",
+                            "price_cents",
+                            "exec_date",
+                            "deferred",
+                            "reason",
+                        )
+                    }
+                )
             elif str(order.get("side")) == "买入":
-                buy_orders.append({key: order.get(key) for key in (
-                    "code", "name", "plan", "qty", "price_cents", "exec_date",
-                    "deferred", "reason"
-                )})
-        traders.append({
-            "trader_id": trader_id,
-            "ok": True,
-            "trader": payload.get("trader"),
-            "as_of": payload.get("as_of"),
-            "summary": {key: payload.get(key) for key in _TRADER_SUMMARY_KEYS},
-            "sell_orders": sell_orders,
-            "buy_orders": buy_orders,
-            "candidates": candidates,
-            "error": None,
-        })
-    return {"ok": any_ok, "traders": traders,
-            "error": None if any_ok else "三位交易员计划均未落盘"}
+                buy_orders.append(
+                    {
+                        key: order.get(key)
+                        for key in (
+                            "code",
+                            "name",
+                            "plan",
+                            "qty",
+                            "price_cents",
+                            "exec_date",
+                            "deferred",
+                            "reason",
+                        )
+                    }
+                )
+        traders.append(
+            {
+                "trader_id": trader_id,
+                "ok": True,
+                "trader": payload.get("trader"),
+                "as_of": payload.get("as_of"),
+                "summary": {key: payload.get(key) for key in _TRADER_SUMMARY_KEYS},
+                "sell_orders": sell_orders,
+                "buy_orders": buy_orders,
+                "candidates": candidates,
+                "error": None,
+            }
+        )
+    return {
+        "ok": any_ok,
+        "traders": traders,
+        "error": None if any_ok else "三位交易员计划均未落盘",
+    }
 
 
 def read_gates(as_of: str) -> dict[str, Any]:
@@ -903,8 +1013,13 @@ def read_gates(as_of: str) -> dict[str, Any]:
         config.OUTPUTS_DIR / compact / f"gates_{compact}.json"
     )
     if payload is None:
-        return {"ok": False, "as_of": as_of, "generated_at": None, "items": [],
-                "error": f"当日门禁明细未落盘：{error}"}
+        return {
+            "ok": False,
+            "as_of": as_of,
+            "generated_at": None,
+            "items": [],
+            "error": f"当日门禁明细未落盘：{error}",
+        }
     return {
         "ok": True,
         "as_of": payload.get("as_of", as_of),
@@ -930,8 +1045,11 @@ def read_equity_series() -> dict[str, Any]:
     副作用：只读打开数据库一次，不写盘。
     """
     if not config.DB_PATH.is_file():
-        return {"ok": False, "points": [],
-                "error": f"净值序列尚未落库：数据库不存在（{config.DB_PATH}）"}
+        return {
+            "ok": False,
+            "points": [],
+            "error": f"净值序列尚未落库：数据库不存在（{config.DB_PATH}）",
+        }
     try:
         conn = _open_readonly(config.DB_PATH)
         try:
@@ -945,8 +1063,7 @@ def read_equity_series() -> dict[str, Any]:
         finally:
             conn.close()
     except sqlite3.Error as exc:
-        return {"ok": False, "points": [],
-                "error": f"净值序列尚未落库：{exc}"}
+        return {"ok": False, "points": [], "error": f"净值序列尚未落库：{exc}"}
     if not raw:
         return {"ok": False, "points": [], "error": "净值序列尚未落库"}
     points: list[dict[str, Any]] = []
@@ -955,15 +1072,20 @@ def read_equity_series() -> dict[str, Any]:
         principal = int(item[2])
         # 本金为 0 只可能是库被人改坏；此时不编造百分比，整段报不可算
         if principal <= 0:
-            return {"ok": False, "points": [],
-                    "error": "净值序列尚未落库：本金合计为 0，无法计算净值"}
+            return {
+                "ok": False,
+                "points": [],
+                "error": "净值序列尚未落库：本金合计为 0，无法计算净值",
+            }
         nav = (Decimal(total_asset) / Decimal(principal) - 1) * 100
         nav_text = f"{nav.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)}%"
-        points.append({
-            "date": str(item[0]),
-            "total_asset_cents": total_asset,
-            "nav_pct": nav_text,
-        })
+        points.append(
+            {
+                "date": str(item[0]),
+                "total_asset_cents": total_asset,
+                "nav_pct": nav_text,
+            }
+        )
     return {"ok": True, "points": points, "error": None}
 
 
@@ -1013,9 +1135,7 @@ def _portfolio_accounts(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
     异常：sqlite3.Error 由调用方统一转成 `ok=False`。
     副作用：无（只读查询）。
     """
-    raw = conn.execute(
-        "SELECT id, trader, principal_cents FROM account"
-    ).fetchall()
+    raw = conn.execute("SELECT id, trader, principal_cents FROM account").fetchall()
     found = {str(row[0]): (str(row[0]), str(row[1]), int(row[2])) for row in raw}
     return [found[item] for item in config.ACCOUNT_IDS if item in found]
 
@@ -1054,7 +1174,8 @@ def _portfolio_snapshots(
     """
     raw = conn.execute(
         "SELECT account_id, cash_cents, market_value_cents, total_asset_cents "
-        "FROM equity_curve WHERE trade_date = ?", (target,)
+        "FROM equity_curve WHERE trade_date = ?",
+        (target,),
     ).fetchall()
     return {str(row[0]): (int(row[1]), int(row[2]), int(row[3])) for row in raw}
 
@@ -1077,13 +1198,13 @@ def _portfolio_trades(
     raw = conn.execute(
         "SELECT id, account_id, code, name, side, qty, cost_total_cents, "
         "net_proceeds_cents FROM trade WHERE trade_date <= ? "
-        "ORDER BY trade_date, id", (target,)
+        "ORDER BY trade_date, id",
+        (target,),
     ).fetchall()
     grouped: dict[str, list[tuple[Any, ...]]] = {}
     for row in raw:
         grouped.setdefault(str(row[1]), []).append(
-            (row[0], str(row[2]), str(row[3]), str(row[4]), int(row[5]),
-             row[6], row[7])
+            (row[0], str(row[2]), str(row[3]), str(row[4]), int(row[5]), row[6], row[7])
         )
     return grouped
 
@@ -1101,8 +1222,8 @@ def _portfolio_closes(conn: sqlite3.Connection, target: str) -> dict[str, int]:
     副作用：无。
     """
     raw = conn.execute(
-        "SELECT code, close_cents FROM bar WHERE kind = 'daily' "
-        "AND trade_date = ?", (target,)
+        "SELECT code, close_cents FROM bar WHERE kind = 'daily' AND trade_date = ?",
+        (target,),
     ).fetchall()
     return {str(row[0]): int(row[1]) for row in raw}
 
@@ -1198,9 +1319,7 @@ def _replay_account(
                 held.pop(code)
             continue
         held_qty = 0 if current is None else int(current[1])
-        missing.append(
-            f"id={trade_id} 卖出 {code} {qty} 股超过当时持有 {held_qty} 股"
-        )
+        missing.append(f"id={trade_id} 卖出 {code} {qty} 股超过当时持有 {held_qty} 股")
     return {"cash_cents": cash, "held": held, "missing": missing}
 
 
@@ -1229,16 +1348,18 @@ def _holdings_rows(
         profit = None if market_value is None else market_value - int(cost_total)
         if last is None:
             unpriced.append(f"{code} {name}")
-        rows.append({
-            "account_id": account_id,
-            "code": code,
-            "name": name,
-            "qty": int(qty),
-            "cost_total_cents": int(cost_total),
-            "last_cents": last,
-            "market_value_cents": market_value,
-            "profit_cents": profit,
-        })
+        rows.append(
+            {
+                "account_id": account_id,
+                "code": code,
+                "name": name,
+                "qty": int(qty),
+                "cost_total_cents": int(cost_total),
+                "last_cents": last,
+                "market_value_cents": market_value,
+                "profit_cents": profit,
+            }
+        )
     return rows, unpriced
 
 
@@ -1290,18 +1411,20 @@ def _holding_table_rows(
         if last is None:
             unpriced.append(f"{code} {name}")
         market_value = None if last is None else qty * last
-        rows.append({
-            "account_id": account_id,
-            "code": code,
-            "name": name,
-            "qty": qty,
-            "cost_total_cents": cost_total,
-            "last_cents": last,
-            "market_value_cents": market_value,
-            "profit_cents": (
-                None if market_value is None else market_value - cost_total
-            ),
-        })
+        rows.append(
+            {
+                "account_id": account_id,
+                "code": code,
+                "name": name,
+                "qty": qty,
+                "cost_total_cents": cost_total,
+                "last_cents": last,
+                "market_value_cents": market_value,
+                "profit_cents": (
+                    None if market_value is None else market_value - cost_total
+                ),
+            }
+        )
     return rows, unpriced
 
 
@@ -1345,8 +1468,7 @@ def _build_portfolio(
         detail, unpriced = _holdings_rows(account_id, replay["held"], closes)
         # 回放总市值：任何一票缺价都算不出来，此时不给「部分市值」
         replay_market = (
-            None if unpriced
-            else sum(int(row["market_value_cents"]) for row in detail)
+            None if unpriced else sum(int(row["market_value_cents"]) for row in detail)
         )
         entry: dict[str, Any] = {
             "account_id": account_id,
@@ -1360,16 +1482,18 @@ def _build_portfolio(
         snapshot = snapshots.get(account_id)
         if snapshot is not None:
             cash, market_value, total = snapshot
-            entry.update({
-                "cash_cents": cash,
-                "market_value_cents": market_value,
-                "total_asset_cents": total,
-                "source": "snapshot",
-            })
+            entry.update(
+                {
+                    "cash_cents": cash,
+                    "market_value_cents": market_value,
+                    "total_asset_cents": total,
+                    "source": "snapshot",
+                }
+            )
             # 快照本身自足；明细要另算，流水不全或缺价时只在 reason 里说明
             if replay["missing"] or replay_market is None:
-                entry["reason"] = (
-                    "快照有账无明细：" + _missing_detail(replay["missing"], unpriced)
+                entry["reason"] = "快照有账无明细：" + _missing_detail(
+                    replay["missing"], unpriced
                 )
                 # 兜底：请求日就是库里最新快照日时，holding 表即当日状态，可用它补明细
                 if target == latest_snapshot:
@@ -1381,7 +1505,9 @@ def _build_portfolio(
                         detail_market = sum(
                             int(row["market_value_cents"]) for row in fallback
                         )
-                        note = "明细取自 holding 表（当日为最新快照日，流水缺笔无法重放）"
+                        note = (
+                            "明细取自 holding 表（当日为最新快照日，流水缺笔无法重放）"
+                        )
                         if detail_market != market_value:
                             note += (
                                 f"；明细市值 {detail_market} 分与快照市值 "
@@ -1390,21 +1516,21 @@ def _build_portfolio(
                         entry["reason"] = note
             else:
                 holdings_out.extend(detail)
-                replay_totals[account_id] = (
-                    int(replay["cash_cents"]) + replay_market
-                )
+                replay_totals[account_id] = int(replay["cash_cents"]) + replay_market
             accounts_out.append(entry)
             continue
         if replay["missing"] or replay_market is None:
             entry["reason"] = _missing_detail(replay["missing"], unpriced)
             accounts_out.append(entry)
             continue
-        entry.update({
-            "cash_cents": int(replay["cash_cents"]),
-            "market_value_cents": replay_market,
-            "total_asset_cents": int(replay["cash_cents"]) + replay_market,
-            "source": "replay",
-        })
+        entry.update(
+            {
+                "cash_cents": int(replay["cash_cents"]),
+                "market_value_cents": replay_market,
+                "total_asset_cents": int(replay["cash_cents"]) + replay_market,
+                "source": "replay",
+            }
+        )
         holdings_out.extend(detail)
         replay_totals[account_id] = int(replay["cash_cents"]) + replay_market
         accounts_out.append(entry)
@@ -1482,9 +1608,7 @@ def read_portfolio_on(target: str) -> dict[str, Any]:
             target, f"日期格式非法：{target}，应为 YYYY-MM-DD 的真实日期"
         )
     if not config.DB_PATH.is_file():
-        return _portfolio_failure(
-            target, f"数据库不存在：{config.DB_PATH}"
-        )
+        return _portfolio_failure(target, f"数据库不存在：{config.DB_PATH}")
     try:
         conn = _open_readonly(config.DB_PATH)
         try:
@@ -1502,6 +1626,12 @@ def read_portfolio_on(target: str) -> dict[str, Any]:
     if not accounts:
         return _portfolio_failure(target, "账户表为空：库里没有可出数的账户")
     return _build_portfolio(
-        target, accounts, dates, snapshots, trades, closes,
-        holding_table, latest_snapshot,
+        target,
+        accounts,
+        dates,
+        snapshots,
+        trades,
+        closes,
+        holding_table,
+        latest_snapshot,
     )

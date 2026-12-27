@@ -130,7 +130,9 @@ def build_buy_orders(
 
     held_codes = [holding.code for holding in holdings]
     # 已持仓按代码建索引：加仓路径要拿同名持仓行
-    holding_by_code: dict[str, Holding] = {holding.code: holding for holding in holdings}
+    holding_by_code: dict[str, Holding] = {
+        holding.code: holding for holding in holdings
+    }
     trader_id = str(trader.trader_id)
     # 同板块占用量：只对右长生效（W269 契约 §2.1 范围），初值取在手持仓的行业分布
     sector_counts: dict[str, int] = {}
@@ -175,7 +177,9 @@ def build_buy_orders(
             continue
         # 先到先得：只有真正挂出之后才占用本板块额度（trader.buy 返回 None 的不占）
         if candidate_industry is not None:
-            sector_counts[candidate_industry] = sector_counts.get(candidate_industry, 0) + 1
+            sector_counts[candidate_industry] = (
+                sector_counts.get(candidate_industry, 0) + 1
+            )
         # A 类（right）挂单价留空走次日开盘价；B 类挂单价 = 当日参考价
         order_price: int | None = None if trader_id == "right" else price_cents
         orders.append(

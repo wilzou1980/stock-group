@@ -130,7 +130,9 @@ def list_kline_codes(kind: str) -> list[str]:
     return sorted(item.stem for item in directory.glob("*.csv") if item.stem.isdigit())
 
 
-def validate_columns(actual: Sequence[str], expected: Sequence[str], label: str) -> None:
+def validate_columns(
+    actual: Sequence[str], expected: Sequence[str], label: str
+) -> None:
     """逐字比对列名与列数，不符即抛契约错。
 
     功能：
@@ -224,7 +226,9 @@ def iter_rows(csv_path: Path, expected_columns: Sequence[str]) -> Iterator[list[
             yield row
 
 
-def read_csv(csv_path: Path, expected_columns: Sequence[str] | None = None) -> list[dict[str, str]]:
+def read_csv(
+    csv_path: Path, expected_columns: Sequence[str] | None = None
+) -> list[dict[str, str]]:
     """把单份 CSV 读成 `list[dict[str, str]]`。
 
     功能：

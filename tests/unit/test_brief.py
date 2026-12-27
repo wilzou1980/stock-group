@@ -137,10 +137,14 @@ def _model(accounts: tuple[AccountSummary, ...]) -> ReportModel:
             no_break=0,
         ),
         calibers=(),
-        data_meta=DataMeta(last_day="2026-12-11", stocks=0, fail=0, mismatch=0, gaps_count=0),
+        data_meta=DataMeta(
+            last_day="2026-12-11", stocks=0, fail=0, mismatch=0, gaps_count=0
+        ),
         generated_at="2026-12-11 20:30:00",
         detail_csv_path="全量明细_20261211.csv",
-        attachments=(Attachment(name="筛选报告", path="x.csv", byte_count=1, md5="0" * 32),),
+        attachments=(
+            Attachment(name="筛选报告", path="x.csv", byte_count=1, md5="0" * 32),
+        ),
         self_check={"balance": "OK", "funnel": "OK", "copies_md5": "OK"},
         skip_flag=None,
         mail_note="",
@@ -195,7 +199,9 @@ def test_monitor_section_present_with_rows() -> None:
     副作用：无。
     """
     accounts = (
-        _account("rightlong", "右侧长期持有交易员", (_monitor("600941", 10220, "吊灯"),)),
+        _account(
+            "rightlong", "右侧长期持有交易员", (_monitor("600941", 10220, "吊灯"),)
+        ),
         _account("leftlong", "左侧长期持有交易员", ()),
         _account("right", "右侧交易员", ()),
     )

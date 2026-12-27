@@ -41,7 +41,9 @@ from stockgroup.pipeline.progress import (
 )
 
 # 临时用例根：放仓库 data/tmp 下（已 gitignore），避开系统临时区 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_w300_step_progress"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_w300_step_progress"
+)
 
 # 跑批日与两种文本形式
 AS_OF_TEXT: str = "2026-12-04"
@@ -187,7 +189,9 @@ def test_blank_stage_has_progress_zero_of_one() -> None:
     """
     for name in STAGE_NAMES:
         stage = blank_stage(name)
-        assert stage["progress"] == {"done": 0, "total": 1}, f"{name} 缺 0/1 的 progress"
+        assert stage["progress"] == {"done": 0, "total": 1}, (
+            f"{name} 缺 0/1 的 progress"
+        )
         assert stage["name"] == name
         assert stage["status"] == "PENDING"
         assert stage["started_at"] is None
@@ -246,7 +250,9 @@ def test_begin_set_progress_end_and_skip_land_on_disk(case_dir: Path) -> None:
         progress.set_progress(STAGE_TRADERS, True, TRADER_COUNT)
 
 
-def test_fetch_bars_without_callback_matches_callback(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fetch_bars_without_callback_matches_callback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """③ 不传回调与传回调的 fetch_bars 结果一致；回调计数为 1..3 且 total=3。
 
     参数：
@@ -370,16 +376,24 @@ def test_collect_stage_writes_real_counts_into_progress_file(
     state = json.loads((out_dir / PROGRESS_FILE_NAME).read_text(encoding="utf-8"))
     stage = _stage_of(state, STAGE_COLLECT)
     assert stage["status"] == "OK"
-    assert stage["progress"] == {"done": EXPECTED_COLLECT_TOTAL, "total": EXPECTED_COLLECT_TOTAL}
+    assert stage["progress"] == {
+        "done": EXPECTED_COLLECT_TOTAL,
+        "total": EXPECTED_COLLECT_TOTAL,
+    }
 
-    written = [_stage_of(snap, STAGE_COLLECT)["progress"] for snap in progress.snapshots]
+    written = [
+        _stage_of(snap, STAGE_COLLECT)["progress"] for snap in progress.snapshots
+    ]
     assert written[0] == {"done": 0, "total": 1}, "run_pipeline 的 begin 缺省应是 0/1"
     assert written[1] == {"done": 0, "total": EXPECTED_COLLECT_TOTAL}
     sink_writes = written[2:-1]
     # 时钟每回调前进 1 秒：节流阈值 2 秒 → 放行 at 0,2,4,...→ done=1,3,5,7,9,11,13，末次 14 必写
     assert [item["done"] for item in sink_writes] == [1, 3, 5, 7, 9, 11, 13, 14]
     assert {item["total"] for item in sink_writes} == {EXPECTED_COLLECT_TOTAL}
-    assert written[-1] == {"done": EXPECTED_COLLECT_TOTAL, "total": EXPECTED_COLLECT_TOTAL}
+    assert written[-1] == {
+        "done": EXPECTED_COLLECT_TOTAL,
+        "total": EXPECTED_COLLECT_TOTAL,
+    }
 
 
 class _ProgressSpy(RunProgress):
@@ -489,7 +503,9 @@ def test_traders_stage_counts_three_real_subitems(
     out_dir = case_dir / "out"
     progress = _RecordingProgress(out_dir, AS_OF_TEXT)
     outcome = runner._Outcome()
-    args = argparse.Namespace(db=str(case_dir / "offline.db"), commit=False, json_output=False)
+    args = argparse.Namespace(
+        db=str(case_dir / "offline.db"), commit=False, json_output=False
+    )
 
     ok = runner._stage_traders(
         progress, outcome, args, AS_OF_DATE, AS_OF_TEXT, AS_OF_COMPACT, out_dir
@@ -497,7 +513,9 @@ def test_traders_stage_counts_three_real_subitems(
 
     assert ok is True
     assert seen == ["rightlong", "leftlong", "right"]
-    written = [_stage_of(snap, STAGE_TRADERS)["progress"] for snap in progress.snapshots]
+    written = [
+        _stage_of(snap, STAGE_TRADERS)["progress"] for snap in progress.snapshots
+    ]
     assert written == [
         {"done": 0, "total": TRADER_COUNT},
         {"done": 1, "total": TRADER_COUNT},

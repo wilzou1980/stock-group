@@ -95,11 +95,13 @@ def test_static_serves_run_panel_js(running_server: tuple[str, int]) -> None:
     _host, port = running_server
     status, headers, payload = _request(port, "GET", "/static/run-panel.js")
     assert status == 200, f"/static/run-panel.js 必须 200，实际 {status}"
-    assert headers.get("content-type", "").startswith("text/javascript"), headers.get("content-type")
+    assert headers.get("content-type", "").startswith("text/javascript"), headers.get(
+        "content-type"
+    )
     text = payload.decode("utf-8")
     assert 'fetch("/api/run"' in text, "脚本必须调用真实写入口 POST /api/run"
     assert "/api/run-status" in text, "脚本必须轮询只读端点 /api/run-status"
-    assert "method: \"POST\"" in text, "启动请求必须是 POST"
+    assert 'method: "POST"' in text, "启动请求必须是 POST"
 
 
 def test_three_pages_include_script_and_dialog(running_server: tuple[str, int]) -> None:
@@ -109,14 +111,20 @@ def test_three_pages_include_script_and_dialog(running_server: tuple[str, int]) 
         status, _headers, payload = _request(port, "GET", path)
         assert status == 200, f"{path} 必须 200，实际 {status}"
         text = payload.decode("utf-8")
-        assert '<script src="/static/run-panel.js" defer></script>' in text, f"{path} 缺外部脚本引用"
+        assert '<script src="/static/run-panel.js" defer></script>' in text, (
+            f"{path} 缺外部脚本引用"
+        )
         assert 'id="runDialog"' in text, f"{path} 缺启动复盘弹窗骨架"
         assert 'id="launchInDlg"' in text, f"{path} 弹窗缺二次启动按钮"
-        assert "尚未引入前端脚本" not in text, f"{path} 仍留着旧文案「尚未引入前端脚本」"
+        assert "尚未引入前端脚本" not in text, (
+            f"{path} 仍留着旧文案「尚未引入前端脚本」"
+        )
         assert "按钮暂不可点" not in text, f"{path} 仍留着旧文案「按钮暂不可点」"
 
 
-def test_home_launch_button_is_enabled_and_wired(running_server: tuple[str, int]) -> None:
+def test_home_launch_button_is_enabled_and_wired(
+    running_server: tuple[str, int],
+) -> None:
     """首页按钮不再永久 disabled，文案逐字为「更新数据」，且带 id 供脚本绑定。"""
     _host, port = running_server
     status, _headers, payload = _request(port, "GET", "/")
@@ -131,8 +139,12 @@ def test_home_launch_button_is_enabled_and_wired(running_server: tuple[str, int]
 def test_js_has_no_inline_event_handlers_or_inner_html() -> None:
     """前端脚本不得靠内联 onclick/on* 或 innerHTML 拼 DOM（CSP 与 XSS 口径）。"""
     text = JS_PATH.read_text(encoding="utf-8")
-    assert re.search(r"\bon[a-z]+\s*=\s*\"[^\"]*\"", text) is None, "脚本里出现内联事件属性"
-    assert "innerHTML" not in text, "脚本不得使用 innerHTML（应用 textContent + DOM API）"
+    assert re.search(r"\bon[a-z]+\s*=\s*\"[^\"]*\"", text) is None, (
+        "脚本里出现内联事件属性"
+    )
+    assert "innerHTML" not in text, (
+        "脚本不得使用 innerHTML（应用 textContent + DOM API）"
+    )
     assert "eval(" not in text, "脚本不得使用 eval"
 
 
@@ -141,7 +153,7 @@ def test_js_has_no_fake_values_or_emoji() -> None:
     text = JS_PATH.read_text(encoding="utf-8")
     for fake in FAKE_VALUES:
         assert fake not in text, f"脚本出现原型假值 {fake!r}"
-    emoji = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+    emoji = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf]")
     assert emoji.search(text) is None, "脚本不得含 emoji"
 
 
@@ -150,7 +162,9 @@ def test_page_fixes_hides_hidden_elements(running_server: tuple[str, int]) -> No
     _host, port = running_server
     _status, _headers, payload = _request(port, "GET", "/static/page-fixes.css")
     text = payload.decode("utf-8")
-    assert re.search(r"\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}", text), "缺 [hidden] 兜底规则"
+    assert re.search(r"\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}", text), (
+        "缺 [hidden] 兜底规则"
+    )
 
 
 def test_csp_still_allows_same_origin_script(running_server: tuple[str, int]) -> None:
@@ -166,9 +180,11 @@ def test_js_failure_title_uses_exit_code_from_progress() -> None:
     """失败标题的 exit_code 只信进度文件（契约 §9.1），不得自己写死数字。"""
     text = JS_PATH.read_text(encoding="utf-8")
     assert "prog.exit_code" in text, "失败标题必须读进度文件的 exit_code"
-    assert "typeof exitCode === \"number\"" in text, "exit_code 为 null 时不应括注"
+    assert 'typeof exitCode === "number"' in text, "exit_code 为 null 时不应括注"
     assert "失败于「" in text, "失败标题须写明失败阶段名（需求 B-06）"
-    assert "(prog && prog.error && prog.error.stage)" in text, "失败阶段名取 progress.error.stage"
+    assert "(prog && prog.error && prog.error.stage)" in text, (
+        "失败阶段名取 progress.error.stage"
+    )
 
 
 def test_js_skip_badge_label_and_success_title() -> None:
@@ -179,12 +195,16 @@ def test_js_skip_badge_label_and_success_title() -> None:
     assert "已完成 " in text and "已完成「" not in text
 
 
-def test_dialog_has_sr_announce_node_and_loading_transition(running_server: tuple[str, int]) -> None:
+def test_dialog_has_sr_announce_node_and_loading_transition(
+    running_server: tuple[str, int],
+) -> None:
     """弹窗需有读屏状态播报节点；点击后先出「检查中」过渡态，不先冒充「未运行」。"""
     _host, port = running_server
     _status, _headers, payload = _request(port, "GET", "/")
     html = payload.decode("utf-8")
-    assert 'id="runAnnounce"' in html and 'aria-live="polite"' in html, "弹窗缺读屏播报节点"
+    assert 'id="runAnnounce"' in html and 'aria-live="polite"' in html, (
+        "弹窗缺读屏播报节点"
+    )
     assert 'id="runChecking"' in html, "弹窗缺「正在检查」过渡态节点"
     js = JS_PATH.read_text(encoding="utf-8")
     assert "function renderChecking()" in js, "点击首页按钮后应有检查中过渡态"
@@ -194,10 +214,14 @@ def test_dialog_has_sr_announce_node_and_loading_transition(running_server: tupl
 def test_js_polls_while_stalled_and_stops_on_terminal_states() -> None:
     """STALLED 期间继续只读轮询（不自动重跑），到 SUCCESS/FAILED 立即停止。"""
     text = JS_PATH.read_text(encoding="utf-8")
-    assert 'overall === "RUNNING" || overall === "STALLED"' in text, "STALLED 期间应继续轮询"
+    assert 'overall === "RUNNING" || overall === "STALLED"' in text, (
+        "STALLED 期间应继续轮询"
+    )
     assert 'overall === "NOT_STARTED"' in text
     assert "stopPolling();" in text
-    assert 'if (overall === "SUCCESS") { announce("复盘完成"); }' in text, "SUCCESS 时须读屏播报「复盘完成」"
+    assert 'if (overall === "SUCCESS") { announce("复盘完成"); }' in text, (
+        "SUCCESS 时须读屏播报「复盘完成」"
+    )
 
 
 def test_home_has_no_command_or_pipeline_copy(running_server: tuple[str, int]) -> None:
@@ -215,7 +239,9 @@ def test_home_has_no_command_or_pipeline_copy(running_server: tuple[str, int]) -
     assert "--commit" not in text, "首页不得再出现 --commit"
     assert "&lt;当日&gt;" not in text, "首页不得残留旧占位符「<当日>」"
     assert "更新数据" in text, "首页按钮文案须是「更新数据」"
-    assert "启动最新交易日复盘" not in text, "首页不得残留旧按钮文案「启动最新交易日复盘」"
+    assert "启动最新交易日复盘" not in text, (
+        "首页不得残留旧按钮文案「启动最新交易日复盘」"
+    )
     assert "启动复盘" not in text, "首页不得出现「启动复盘」"
     assert "流水线" not in text, "首页不得出现「流水线」"
     assert "完整流水线" not in text, "首页不得出现「完整流水线」"
@@ -236,19 +262,21 @@ def test_js_comment_does_not_claim_no_db_write() -> None:
     assert "不发任何业务参数" in text, "脚本仍须声明不发业务参数"
 
 
-def test_w184_dialog_html_has_no_stage_list_or_extra_copy(running_server: tuple[str, int]) -> None:
+def test_w184_dialog_html_has_no_stage_list_or_extra_copy(
+    running_server: tuple[str, int],
+) -> None:
     """W184：弹窗静态骨架不再带说明段、数据日行、阶段列表内容与加载说明。"""
     _host, port = running_server
     status, _headers, payload = _request(port, "GET", "/")
     assert status == 200
     html = payload.decode("utf-8")
-    assert '<dialog' in html and 'id="runDialog"' in html, "首页缺更新数据弹窗"
+    assert "<dialog" in html and 'id="runDialog"' in html, "首页缺更新数据弹窗"
     # 用户口径：窗口里除了进度条什么都不要 —— 说明段与数据日行整段删除
     assert "modal__dek" not in html, "弹窗不应再有说明段 modal__dek"
     assert 'id="runDlgDesc"' not in html, "弹窗不应再有说明段节点 runDlgDesc"
     assert "modal__dateline" not in html, "弹窗不应再有数据日行 modal__dateline"
     assert 'class="modal__dateline"' not in html, (
-        "首页 HTML 不得含 class=\"modal__dateline\"（W184 裁定：弹窗不再显示数据日行）"
+        '首页 HTML 不得含 class="modal__dateline"（W184 裁定：弹窗不再显示数据日行）'
     )
     assert 'id="runLoading"' not in html, "弹窗不应再有「正在读取复盘进度…」加载块"
     # 已更新态的确认按钮存在且默认隐藏（由脚本在完成态显示）
@@ -262,8 +290,12 @@ def test_w184_dialog_html_has_no_stage_list_or_extra_copy(running_server: tuple[
     assert "采集行情" not in html, "静态弹窗不得出现阶段名「采集行情」"
     assert "正在跑这一步" not in html, "静态弹窗不得出现阶段说明「正在跑这一步」"
     # 两根进度条仍在（运行态只显示进度条）
-    assert 'id="progressWrap"' in html and 'id="progressBar"' in html, "弹窗缺总体进度条"
-    assert 'id="stepProgressWrap"' in html and 'id="stepProgressBar"' in html, "弹窗缺步骤进度条"
+    assert 'id="progressWrap"' in html and 'id="progressBar"' in html, (
+        "弹窗缺总体进度条"
+    )
+    assert 'id="stepProgressWrap"' in html and 'id="stepProgressBar"' in html, (
+        "弹窗缺步骤进度条"
+    )
     # 检查态节点保留
     assert 'id="runChecking"' in html, "弹窗缺检查态节点"
     assert "正在检查今天的数据是否已更新" in html, "检查态提示文案须保留"
@@ -272,7 +304,9 @@ def test_w184_dialog_html_has_no_stage_list_or_extra_copy(running_server: tuple[
         s2, _h2, p2 = _request(port, "GET", path)
         assert s2 == 200
         t2 = p2.decode("utf-8")
-        assert 'id="confirmUpdated"' in t2 and "modal__dek" not in t2, f"{path} 弹窗未同步 W184"
+        assert 'id="confirmUpdated"' in t2 and "modal__dek" not in t2, (
+            f"{path} 弹窗未同步 W184"
+        )
 
 
 def test_w184_js_does_not_build_stage_rows_and_completes_with_confirm() -> None:
@@ -282,14 +316,16 @@ def test_w184_js_does_not_build_stage_rows_and_completes_with_confirm() -> None:
     m = re.search(r"function renderSteps\(view\) \{(.*?)\n  \}", js, re.DOTALL)
     assert m is not None, "缺 renderSteps 函数"
     body = m.group(1)
-    assert 'show(host, false)' in body, "renderSteps 须把阶段容器隐藏"
+    assert "show(host, false)" in body, "renderSteps 须把阶段容器隐藏"
     assert "createElement" not in body and "STAGES" not in body, (
         "renderSteps 不得再创建阶段行或引用阶段名"
     )
     assert 'byId("confirmUpdated")' in js, "脚本须绑定确认按钮"
     # 阶段名仍保留在 STAGES 里仅用于进度折算与读屏播报，不再以行形式渲染
     assert "desc:" not in js, "脚本不应再保留阶段行描述字段"
-    assert "已完成 " in js and "的数据更新" in js, "已更新态文案须为「已完成 <日期> 的数据更新」"
+    assert "已完成 " in js and "的数据更新" in js, (
+        "已更新态文案须为「已完成 <日期> 的数据更新」"
+    )
     assert "function renderSuccess" in js and 'text("runNoticeBody", "")' in js, (
         "运行完成提示的多余正文应收掉"
     )

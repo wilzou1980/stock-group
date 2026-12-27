@@ -63,7 +63,9 @@ from stockgroup.errors import GateFailure
 from stockgroup.traders.addposition import merge_cost
 
 # 临时用例根目录：放仓库 data/tmp 下（已 gitignore），避开系统临时区 ACL 限制
-CASE_ROOT: Path = Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_settle_buys"
+CASE_ROOT: Path = (
+    Path(__file__).resolve().parents[2] / "data" / "tmp" / "test_settle_buys"
+)
 
 # 仓库根：CLI 子进程与相对路径的基准
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]
@@ -170,7 +172,9 @@ def _build_seed(db_path: Path) -> None:
         conn.close()
 
 
-def _write_plan(directory: Path, plans: list[dict[str, Any]], name: str = "plan.json") -> Path:
+def _write_plan(
+    directory: Path, plans: list[dict[str, Any]], name: str = "plan.json"
+) -> Path:
     """把买入计划数组写成 `--plan` 文件，供 CLI 读。
 
     功能：契约 §2.3.1 规定顶层是**数组**（不是 `{"plans": [...]}`），本函数按此写出。
@@ -229,7 +233,9 @@ def _cash_cents(db_path: Path, account_id: str) -> int:
     return int(row[0])
 
 
-def _query_one(db_path: Path, sql: str, params: tuple[Any, ...]) -> tuple[Any, ...] | None:
+def _query_one(
+    db_path: Path, sql: str, params: tuple[Any, ...]
+) -> tuple[Any, ...] | None:
     """执行一条查询并取首行，供逐列断言使用。
 
     功能：把「连库 → 查 → 关库」收成一处，用例里只留断言行。
@@ -312,7 +318,9 @@ def round_half_up(cost_total_cents: int, qty: int) -> int:
     if qty <= 0:
         raise ValueError(f"股数必须为正，收到 {qty}")
     return int(
-        (Decimal(cost_total_cents) / Decimal(qty)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+        (Decimal(cost_total_cents) / Decimal(qty)).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
     )
 
 
@@ -371,14 +379,25 @@ def _settle_buys_cli(db_path: Path, plan_path: Path, *extra: str) -> int:
     副作用：打印到标准输出/错误；`--commit` 时写库。
     """
     return cli_main(
-        ["settle-buys", RIGHT, AS_OF, "--plan", str(plan_path), "--db", str(db_path), *extra]
+        [
+            "settle-buys",
+            RIGHT,
+            AS_OF,
+            "--plan",
+            str(plan_path),
+            "--db",
+            str(db_path),
+            *extra,
+        ]
     )
 
 
 # ---------------------------------------------------------------- T-1 子命令形态
 
 
-def test_subcommand_help_shows_plan_and_commit(capsys: pytest.CaptureFixture[str]) -> None:
+def test_subcommand_help_shows_plan_and_commit(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """T-1：`settle-buys` 有 `--plan`（必填）与 `--commit`（缺省假）。
 
     功能：
@@ -397,7 +416,9 @@ def test_subcommand_help_shows_plan_and_commit(capsys: pytest.CaptureFixture[str
     assert "默认 false" in out
 
 
-def test_top_level_help_lists_settle_buys_once(capsys: pytest.CaptureFixture[str]) -> None:
+def test_top_level_help_lists_settle_buys_once(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """T-1：顶层帮助里 `settle-buys` 恰好出现一次（没漏注册、也没重复注册）。
 
     功能：子命令漏注册时它会变成未知参数，重复注册会打两遍——两种错都能被这一条抓到。
@@ -628,7 +649,9 @@ def test_rerun_same_plan_skips_and_changes_nothing(
 # ---------------------------------------------------------------- T-4 加仓
 
 
-def test_add_position_updates_holding_in_place(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_add_position_updates_holding_in_place(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """T-4：加仓改现有 `holding` 行，不新增行，也不碰 `ratchet` / `stopcount`。
 
     功能：
@@ -859,7 +882,9 @@ def test_three_accounts_land_two_lines_by_table(
 # ---------------------------------------------------------------- T-6 ratchet 初值
 
 
-def test_ratchet_uses_close_and_atr14(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_ratchet_uses_close_and_atr14(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """T-6：峰值取买入日收盘价（不是买入价），吊灯线 = 峰值 − 3×ATR14。
 
     功能：
@@ -988,7 +1013,9 @@ def test_preview_without_commit_writes_nothing(
 # ---------------------------------------------------------------- T-8 红线
 
 
-def test_empty_plan_array_is_noop(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_empty_plan_array_is_noop(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """T-8：空计划数组 + `--commit` 退 0、零变化（红线一：不批量建仓）。
 
     功能：
@@ -1045,7 +1072,9 @@ def test_trade_date_mismatch_is_rejected(
 # ---------------------------------------------------------------- T-9 JSON 形态
 
 
-def test_json_committed_has_four_keys(case_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_json_committed_has_four_keys(
+    case_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """T-9：`--json --commit` 的 `committed` 是数组，元素固定四键。
 
     功能：
@@ -1175,8 +1204,7 @@ def test_negative_cash_is_written_not_rejected(case_dir: Path) -> None:
     assert cash == ledger.cash_after_trades(PRINCIPAL_CENTS, buys, sells)
     assert _query_one(
         db_path,
-        "SELECT qty, cost_total_cents FROM holding"
-        " WHERE account_id = ? AND code = ?",
+        "SELECT qty, cost_total_cents FROM holding WHERE account_id = ? AND code = ?",
         (LEFTLONG, "002155"),
     ) == (4000, 6631240)
 

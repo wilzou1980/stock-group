@@ -46,6 +46,7 @@ from stockgroup.traders.rightlong import RightLongTrader
 
 # ---------------------------------------------------------------- Q-35 分批
 
+
 def _cents(x: Decimal) -> int:
     return int(x.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
@@ -74,7 +75,7 @@ def test_v2_decay_math_uses_previous_batch_amount() -> None:
     second = addposition.per_batch_cap_cents(BUDGET_CENTS, first)
     third = addposition.per_batch_cap_cents(BUDGET_CENTS, second)
     assert second == _cents(Decimal(first) * Decimal("0.80"))  # 2,133,334
-    assert third == _cents(Decimal(second) * Decimal("0.80"))   # 1,706,667
+    assert third == _cents(Decimal(second) * Decimal("0.80"))  # 1,706,667
     assert second > third, "逐批必须递减"
 
 
@@ -92,17 +93,20 @@ def test_v2_call_chain_passes_last_batch_amount() -> None:
     实际买入含费 1,860,558 分，超契约上限 153,891 分。
     """
     budget = BUDGET_CENTS
-    first = addposition.first_batch_budget_cents(budget)      # 2,666,667
-    second_actual = 2_133_334                                  # 第 2 批实际成交
-    cumulative = first + second_actual                         # 第 3 批时合并态持仓累计成本
+    first = addposition.first_batch_budget_cents(budget)  # 2,666,667
+    second_actual = 2_133_334  # 第 2 批实际成交
+    cumulative = first + second_actual  # 第 3 批时合并态持仓累计成本
 
     # 持仓处于「第 2 批合并后」状态：cost_total_cents = 累计成本
     held = Holding(
-        account_id="leftlong", code="601398", name="工商银行",
+        account_id="leftlong",
+        code="601398",
+        name="工商银行",
         qty=26_600 + 21_333,
         cost_total_cents=cumulative,
         cost_px_cents=_cents(Decimal(cumulative) / Decimal(26_600 + 21_333)),
-        stop_price_cents=800, buy_date="2026-11-01",
+        stop_price_cents=800,
+        buy_date="2026-11-01",
     )
     # 捕获 check_add_position 实际传给递减函数的第二参数
     original = addposition.per_batch_cap_cents
@@ -174,21 +178,26 @@ def test_v4_no_fixed_batch_limit() -> None:
 
 def _first_batch_qty(trader: Any) -> int:
     """走真实 plan_buy 首仓分支取股数。"""
+
     class Cand:
         code = "601398"
         name = "工商银行"
 
     plan = plan_buy(
-        trader=trader, candidate=Cand(), as_of=date(2026, 12, 8),
-        price_cents=100, cash_cents=TOTAL_ASSET_CENTS,
-        total_asset_cents=TOTAL_ASSET_CENTS, held_codes=[],
+        trader=trader,
+        candidate=Cand(),
+        as_of=date(2026, 12, 8),
+        price_cents=100,
+        cash_cents=TOTAL_ASSET_CENTS,
+        total_asset_cents=TOTAL_ASSET_CENTS,
+        held_codes=[],
     )
     return int(plan["qty"]) if plan else 0
 
 
 def test_v5_only_leftlong_has_forty_percent() -> None:
     """V-5 仅左长首批压 40%；右长与右交首仓 100%（≤总资产 1/3）一次到位。"""
-    assert _first_batch_qty(LeftLongTrader()) == 26_600   # 预算 40% ÷ 100 分/股
+    assert _first_batch_qty(LeftLongTrader()) == 26_600  # 预算 40% ÷ 100 分/股
     for trader in (RightLongTrader(), RightTrader()):
         assert _first_batch_qty(trader) == 66_600, (
             f"{trader.trader_id} 不受 40% 约束，应 66,600 股"
@@ -204,7 +213,9 @@ AS_OF_DATE = date(2026, 12, 2)
 class _PoolData:
     """带可交易池的假数据端口（只读八方法）。"""
 
-    def __init__(self, pool: list[dict[str, Any]], bars: dict[str, list[dict[str, Any]]]) -> None:
+    def __init__(
+        self, pool: list[dict[str, Any]], bars: dict[str, list[dict[str, Any]]]
+    ) -> None:
         self._pool, self._bars = pool, bars
 
     def pool(self, as_of: str) -> list[dict[str, Any]]:
@@ -214,40 +225,69 @@ class _PoolData:
         rows = self._bars.get(code, [])
         return rows[-count:] if count > 0 else rows
 
-    def snapshot(self, c: str, a: str) -> None: return None
-    def indicators(self, c: str, a: str) -> None: return None
-    def moneyflow(self, c: str, a: str) -> None: return None
-    def valuation(self, c: str, a: str) -> None: return None
-    def hi_lo_52w(self, c: str, a: str) -> None: return None
-    def industry(self, c: str, a: str) -> None: return None
-    def close_on(self, c: str, d: str) -> None: return None
+    def snapshot(self, c: str, a: str) -> None:
+        return None
+
+    def indicators(self, c: str, a: str) -> None:
+        return None
+
+    def moneyflow(self, c: str, a: str) -> None:
+        return None
+
+    def valuation(self, c: str, a: str) -> None:
+        return None
+
+    def hi_lo_52w(self, c: str, a: str) -> None:
+        return None
+
+    def industry(self, c: str, a: str) -> None:
+        return None
+
+    def close_on(self, c: str, d: str) -> None:
+        return None
 
 
-def _bar(close: int, low: int, trade_date: str | None = None, open_c: int | None = None) -> dict[str, Any]:
+def _bar(
+    close: int, low: int, trade_date: str | None = None, open_c: int | None = None
+) -> dict[str, Any]:
     row: dict[str, Any] = {
         "open_cents": open_c if open_c is not None else close,
-        "high_cents": close + 20, "low_cents": low,
-        "close_cents": close, "vol": 1000,
+        "high_cents": close + 20,
+        "low_cents": low,
+        "close_cents": close,
+        "vol": 1000,
     }
     if trade_date:
         row["trade_date"] = trade_date
     return row
 
 
-def _held(code: str, cost: int = 1_000_000, stop: int = 900, buy: str = "2026-11-20") -> Holding:
+def _held(
+    code: str, cost: int = 1_000_000, stop: int = 900, buy: str = "2026-11-20"
+) -> Holding:
     return Holding(
-        account_id="rightlong", code=code, name="示例", qty=1000,
-        cost_total_cents=cost, cost_px_cents=cost // 1000,
-        stop_price_cents=stop, buy_date=buy,
+        account_id="rightlong",
+        code=code,
+        name="示例",
+        qty=1000,
+        cost_total_cents=cost,
+        cost_px_cents=cost // 1000,
+        stop_price_cents=stop,
+        buy_date=buy,
     )
 
 
-def _row(code: str, st: Any = 0, delist: Any = "", name: str = "示例") -> dict[str, Any]:
+def _row(
+    code: str, st: Any = 0, delist: Any = "", name: str = "示例"
+) -> dict[str, Any]:
     return {"code": code, "name": name, "st": st, "delist_phase": delist}
 
 
-def _run(holdings: list[Holding], pool: list[dict[str, Any]],
-         bars: dict[str, list[dict[str, Any]]]) -> list[Any]:
+def _run(
+    holdings: list[Holding],
+    pool: list[dict[str, Any]],
+    bars: dict[str, list[dict[str, Any]]],
+) -> list[Any]:
     return RightLongTrader().apply_stops(holdings, AS_OF_DATE, _PoolData(pool, bars))
 
 
@@ -258,17 +298,21 @@ def _run(holdings: list[Holding], pool: list[dict[str, Any]],
         ("1", "", True, CLOSE_REASON_ST),
         (0, "1", True, CLOSE_REASON_DELIST),
         (0, " 1 ", True, CLOSE_REASON_DELIST),
-        (0, "0", False, None),       # 字符串零不得当真
+        (0, "0", False, None),  # 字符串零不得当真
         (0, "", False, None),
-        (0, 0, False, None),         # 整数零
+        (0, 0, False, None),  # 整数零
         (0, None, False, None),
         (None, "", False, None),
     ],
 )
-def test_v6_trigger_and_string_zero_guard(st: Any, delist: Any, should_hit: bool, reason: str | None) -> None:
+def test_v6_trigger_and_string_zero_guard(
+    st: Any, delist: Any, should_hit: bool, reason: str | None
+) -> None:
     """V-6 st==1 或 delist_phase 非 ''/'0' 触发；'0' 不得当真。"""
     code = "600001"
-    ds = _run([_held(code)], [_row(code, st=st, delist=delist)], {code: [_bar(1000, 990)]})
+    ds = _run(
+        [_held(code)], [_row(code, st=st, delist=delist)], {code: [_bar(1000, 990)]}
+    )
     if should_hit:
         assert len(ds) == 1 and ds[0].close_reason == reason, (
             f"st={st!r},delist={delist!r} 应触发 {reason}，实得 {ds}"
@@ -280,8 +324,11 @@ def test_v6_trigger_and_string_zero_guard(st: Any, delist: Any, should_hit: bool
 def test_v7_price_is_today_close() -> None:
     """V-7 执行价 = 触发当日收盘价（非前一日收盘、非当日开盘）。"""
     code = "600001"
-    bars = [_bar(900, 890, open_c=890), _bar(910, 900, open_c=900),
-            _bar(1234, 1200, open_c=1100)]  # 前一日收 910 / 当日开 1100 / 当日收 1234
+    bars = [
+        _bar(900, 890, open_c=890),
+        _bar(910, 900, open_c=900),
+        _bar(1234, 1200, open_c=1100),
+    ]  # 前一日收 910 / 当日开 1100 / 当日收 1234
     ds = _run([_held(code)], [_row(code, st=1)], {code: bars})
     assert len(ds) == 1
     assert ds[0].price_cents == 1234, (
@@ -326,13 +373,17 @@ def test_v9_force_exit_before_five_percent_line() -> None:
 def test_v10_op_type_and_close_reason(st: Any, delist: Any, expect_reason: str) -> None:
     """V-10 落库口径：op_type='止损'，close_reason=ST强制/退市强制。"""
     code = "600001"
-    ds = _run([_held(code)], [_row(code, st=st, delist=delist)], {code: [_bar(1000, 990)]})
+    ds = _run(
+        [_held(code)], [_row(code, st=st, delist=delist)], {code: [_bar(1000, 990)]}
+    )
     assert len(ds) == 1
     assert ds[0].op_type == OP_TYPE_STOP_LOSS
     assert ds[0].close_reason == expect_reason
 
 
-def test_v11_negative_control_short_circuits_step_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_v11_negative_control_short_circuits_step_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """V-11 反向对照：短路第 0 步后，V-6/7/9/10 的强制清仓判定全部消失。
 
     这条自身应通过——它证明前述正向断言确实依赖第 0 步（断言承重，非假绿）。
@@ -346,9 +397,14 @@ def test_v11_negative_control_short_circuits_step_zero(monkeypatch: pytest.Monke
     bars = [_bar(900, 890), _bar(910, 900), _bar(1234, 1200, open_c=1100)]
     assert _run([_held(code)], [_row(code, st=1)], {code: bars}) == []
     # V-9 优先级场景：短路第0步后「强制清仓」那条消失，退化为乙-5%线（该场景最低价940真触发乙）
-    ds9 = _run([_held(code)], [_row(code, st=1)], {code: [_bar(1000, 940, open_c=1000)]})
+    ds9 = _run(
+        [_held(code)], [_row(code, st=1)], {code: [_bar(1000, 940, open_c=1000)]}
+    )
     assert all(
-        d.source not in (forceexit.SOURCE_FORCE_ST, forceexit.SOURCE_FORCE_DELIST) for d in ds9
+        d.source not in (forceexit.SOURCE_FORCE_ST, forceexit.SOURCE_FORCE_DELIST)
+        for d in ds9
     ), f"短路第0步后不应再有强制清仓来源，实得 {[d.source for d in ds9]}"
     # V-10 退市
-    assert _run([_held(code)], [_row(code, delist="1")], {code: [_bar(1000, 990)]}) == []
+    assert (
+        _run([_held(code)], [_row(code, delist="1")], {code: [_bar(1000, 990)]}) == []
+    )

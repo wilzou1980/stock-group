@@ -46,11 +46,13 @@ def test_helper_matches_max_query_when_index_exists() -> None:
     conn = _make_conn(
         with_index=True,
         rows="('daily','600000','2026-12-17'),('etf','510300','2026-12-18'),"
-             "('daily','600000','2026-12-18')",
+        "('daily','600000','2026-12-18')",
     )
     try:
         fast = _latest_daily_trade_date(conn)
-        slow = conn.execute("SELECT MAX(trade_date) FROM bar WHERE kind='daily'").fetchone()[0]
+        slow = conn.execute(
+            "SELECT MAX(trade_date) FROM bar WHERE kind='daily'"
+        ).fetchone()[0]
     finally:
         conn.close()
     assert fast == slow == "2026-12-18"
@@ -78,7 +80,7 @@ def test_helper_ignores_non_daily_rows_with_newer_date() -> None:
     conn = _make_conn(
         with_index=True,
         rows="('daily','600000','2026-12-17'),('etf','510300','2026-12-18'),"
-             "('index','000001','2026-12-19')",
+        "('index','000001','2026-12-19')",
     )
     try:
         assert _latest_daily_trade_date(conn) == "2026-12-17"
