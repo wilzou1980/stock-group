@@ -28,13 +28,14 @@
 
 ## 全组必读：团队协作规范
 
-**动手改任何文件之前，先读 `docs/规范/团队协作规范_20261207.md`（v1.0，22 条）。**
+**动手改任何文件之前，先读 `docs/规范/团队协作规范_20261207.md`（v1.4，25 条）。**
 
-其中与日常最相关、最容易违规的三条：
+其中与日常最相关、最容易违规的四条：
 
 - **C-01 只改自己创建的文件**。别人创建的文件（含上级创建的）一律不得直接改，只能派回创建者。判定：`git log --diff-filter=A --format='%an' -- <文件>`。上级（Main Bot / 群管理员 / 开发经理）也不例外，其权力是派工与验收，不是替下级动笔。
 - **G-01 禁止 `git add -A` / `git add .`**。必须逐个列出本次提交的文件路径，否则会把别人正在改的文件一起扫进提交。
 - **E-02 报告「测试通过」必须同时报基线失败的条数**；**E-03 禁止注释断言、删测试、吞异常**。
+- **E-05 交付前跑三条门禁并把输出贴进回执**（工作目录本仓，`PYTHONPATH="vendor"`）：`<python> -m mypy` → `Success: no issues found in 209 source files`、`<python> -m ruff format --check stockgroup tests tools` → `209 files already formatted`、`<python> -m ruff check stockgroup tests tools` → `All checks passed!`。**只跑 `ruff check` 不算过格式关**；格式化后必须复跑 mypy（`# type: ignore` 被挤到别行会复现错误）。
 - **跑测试与报基线都用项目解释器**：`D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe`（3.12）；裸 `python` 版本不同，会在 `test_plugin_boundary.py` 多出几条解释器假失败。报基线时把解释器路径和命令一起写上。
 - **新建/修改的文件一律 LF**：Windows 下脚本 `print` 重定向到 `.txt`/`.md` 会写成 CRLF，生成脚本要显式 `sys.stdout.reconfigure(newline='\n')`（或 `open(..., newline='\n')`）；提交前用 `grep -c $'\r'` 自查，改完用 sha256 自证内容未变。
 
