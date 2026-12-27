@@ -635,7 +635,8 @@ def _load_history(
         fetched = 0
         for code in codes:
             name = names.get(code, "")
-            series = pe_history.series_window(conn, code)
+            # 按当日截断：历史日回放不得把之后的 PE 点算进「当日」分位
+            series = pe_history.series_window(conn, code, until=day_text)
             if not series:
                 missing_db.append(code)
                 rows.append(_blank_row(code, name, "本地库缺序列"))

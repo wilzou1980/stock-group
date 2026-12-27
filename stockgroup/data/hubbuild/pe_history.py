@@ -304,16 +304,24 @@ def upsert_day(conn: sqlite3.Connection, day_text: str, rows: Sequence[tuple[str
     return len(rows)
 
 
-def series_window(conn: sqlite3.Connection, code: str) -> list[tuple[str, str]]:
-    """取单只入库的全部 PE 点，按日期升序。
+def series_window(
+    conn: sqlite3.Connection,
+    code: str,
+    until: str | None = None,
+) -> list[tuple[str, str]]:
+    """取单只入库的 PE 点（可按截止日截断），按日期升序。
 
     功能：主键 `(code, trade_date)` 前缀扫描；窗口裁剪交由
         `pct_local_a.rank_percent` 按「最后交易日回推 5 个自然年」做，保证与逐只
-        路径同一算法、同一窗口。
+        路径同一算法、同一窗口。`until` 非空时只取 `trade_date <= until` 的点
+        ——历史日回放必须带它，否则 `rank_percent` 会把序列末尾当成「当日」，
+        历史日拿到最新值（2026-12-26 实测 12-23 与 12-25 的 pct_local 4606 行
+        全同，即此缺陷）。
 
     参数：
         conn: 库连接。
         code: 6 位代码。
+        until: 截止交易日 `YYYY-MM-DD`（含当日）；为空表示不截断。
 
     返回：
         `[(YYYY-MM-DD, PE文本)]`，升序；无行时为空列表。
@@ -323,10 +331,18 @@ def series_window(conn: sqlite3.Connection, code: str) -> list[tuple[str, str]]:
 
     副作用：只读。
     """
-    cursor = conn.execute(
-        "SELECT trade_date, pe_ttm FROM pe_series WHERE code = ? ORDER BY trade_date",
-        (code,),
-    )
+    if until is None:
+        cursor = conn.execute(
+            "SELECT trade_date, pe_ttm FROM pe_series WHERE code = ?"
+            " ORDER BY trade_date",
+            (code,),
+        )
+    else:
+        cursor = conn.execute(
+            "SELECT trade_date, pe_ttm FROM pe_series WHERE code = ?"
+            " AND trade_date <= ? ORDER BY trade_date",
+            (code, until),
+        )
     return [(str(day), str(text)) for day, text in cursor.fetchall()]
 
 
