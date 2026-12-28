@@ -766,6 +766,31 @@ def _check_latest_bytes(result: CheckResult, hub_root: Path) -> None:
         result.passed.append(f"latest 与当日份逐字节一致 {total_pairs} 组")
 
 
+def _is_today_csv(path: Path, compact: str) -> bool:
+    """判断一份 CSV 是否属于当前 as_of 的「当日份」。
+
+    功能：日期段等于 as_of 的 `前缀_YYYYMMDD.csv` 算当日份；`*_latest.csv`
+        只有在其同目录同日份 `前缀_<compact>.csv` 真实存在时才随同纳入，
+        避免历史 legacy 遗留的 `audit_latest.csv` 等（本仓已不生产、无同日份）
+        被误当当日份与当日产物混比。
+
+    参数：
+        path: CSV 文件路径。
+        compact: as_of 的紧凑八位日期。
+
+    返回：是否属于当日份。
+
+    异常：无。
+
+    副作用：只读文件系统（查同日份是否存在）。
+    """
+    day_suffix = _DAY_SUFFIX_TEMPLATE.format(compact=compact)
+    if path.name.endswith(LATEST_SUFFIX):
+        day_name = path.name.replace(LATEST_SUFFIX, day_suffix)
+        return path.with_name(day_name).is_file()
+    return day_suffix in path.name
+
+
 def _check_line_endings(result: CheckResult, hub_root: Path) -> None:
     """校验当日份 CSV 的行尾风格一致（旧脚本 5.9）。
 
@@ -783,12 +808,11 @@ def _check_line_endings(result: CheckResult, hub_root: Path) -> None:
     副作用：向 `result` 追加失败项、通过项或提示项。
     """
     compact = _compact(result.as_of)
-    day_suffix = _DAY_SUFFIX_TEMPLATE.format(compact=compact)
     today_tags: dict[str, list[str]] = {}  # 当日份：行尾标签 → 文件名列表
     history_tags: dict[str, list[str]] = {}  # 历史份：行尾标签 → 文件名列表
     for path in sorted(hub_root.glob("**/*.csv")):
         name = path.name
-        is_today = day_suffix in name or name.endswith(LATEST_SUFFIX)
+        is_today = _is_today_csv(path, compact)
         bucket = today_tags if is_today else history_tags
         bucket.setdefault(_line_ending_tag(path), []).append(name)
 
@@ -825,7 +849,6 @@ def _check_bom_manifest(result: CheckResult, hub_root: Path) -> None:
     副作用：向 `result` 追加失败项、通过项或提示项。
     """
     compact = _compact(result.as_of)
-    day_suffix = _DAY_SUFFIX_TEMPLATE.format(compact=compact)
     manifest_path = hub_root / "bom_manifest.json"
     manifest = _load_json(manifest_path) if manifest_path.is_file() else {}
     if not isinstance(manifest, dict):
@@ -836,7 +859,7 @@ def _check_bom_manifest(result: CheckResult, hub_root: Path) -> None:
     checked = 0  # 当日份份数
     for path in sorted(hub_root.glob("**/*.csv")):
         name = path.name
-        if not (day_suffix in name or name.endswith(LATEST_SUFFIX)):
+        if not _is_today_csv(path, compact):
             continue
         checked += 1
         tag = "BOM" if _has_bom(path) else "noBOM"

@@ -973,3 +973,60 @@ def test_cli_accepts_both_date_formats() -> None:
         "两种日期写法输出不同，说明入口没有归一化。\n"
         f"--- 紧凑 ---\n{compact.stdout}\n--- 带横线 ---\n{dashed.stdout}"
     )
+
+
+# ===== 当日份判定：legacy latest 不得混进当日份桶 =====
+
+
+def test_legacy_latest_crlf_is_not_counted_as_today(hub_root: Path) -> None:
+    """无同日份的历史 `*_latest.csv`（CRLF）不得进入当日份桶、不得造成 FAIL。
+
+    功能：2026-12-28 日更的唯一 FAIL 是 `audit_latest.csv`（历史遗留 CRLF、
+        本仓不生产、无 `audit_20261204.csv`）被当成了当日份。造一份同样形态的
+        legacy latest，当日份应仍只有健康夹具的 LF 件，且它只出现在历史 note 里。
+    参数：
+        hub_root: 独立空目录。
+    返回：无。
+    异常：仍 FAIL 或未排除即断言失败。
+    副作用：只在夹具目录下建文件。
+    """
+    hub = _build_hub(hub_root)
+    compact = AS_OF.strftime("%Y%m%d")
+    legacy = hub / "事件" / "audit_latest.csv"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_bytes(b"date,code\r\n20261204,000001\r\n")
+    assert not (hub / "事件" / f"audit_{compact}.csv").exists()
+
+    result = check.run_check(AS_OF, hub)
+
+    assert result.failures == [], (
+        f"legacy latest 不应造成 FAIL：{_failures_text(result)}"
+    )
+    assert result.is_ok is True
+    assert any("当日 CSV 行尾一致 LF" in line for line in result.passed), result.passed
+    assert not any("unregistered" in line for line in result.notes)
+    # legacy 不进当日份桶：BOM 未登记 note 里不得出现 audit 这个数据集名
+    assert "audit" not in "".join(line for line in result.notes if "未登记" in line), (
+        result.notes
+    )
+
+
+def test_today_latest_crlf_mixed_with_today_day_lf_still_fails(hub_root: Path) -> None:
+    """当日份存在时，`前缀_latest.csv` 仍是当日份；混入 CRLF 必须 FAIL。
+
+    功能：反证修正没有把 latest 一律排除——当日份 LF、同日 latest CRLF 时
+        `_check_line_endings` 仍须报「当日 CSV 行尾风格不一致」。
+    参数：
+        hub_root: 独立空目录。
+    返回：无。
+    异常：未 FAIL 即断言失败。
+    副作用：只在夹具目录下建文件。
+    """
+    hub = _build_hub(hub_root)
+    latest = hub / "标的池" / "universe_latest.csv"
+    latest.write_bytes(latest.read_bytes().replace(b"\n", b"\r\n"))
+
+    result = check.run_check(AS_OF, hub)
+
+    assert "当日 CSV 行尾风格不一致" in _failures_text(result), _failures_text(result)
+    assert result.is_ok is False
