@@ -256,14 +256,15 @@ class AccountSummary:
 
     @property
     def position_ratio(self) -> Decimal:
-        """算该账户仓位比例（持仓市值 ÷ 总资产）。
+        """算该账户仓位百分点（持仓市值 ÷ 总资产 × 100）。
 
         功能：总资产非正时返回 0（不抛除零错、不返回 NaN）——那种情况只可能是
             账户数据被改坏，`check_team_balance()` 会先一步拦住不平的账。
 
         参数：无（读自身字段）。
 
-        返回：仓位比例，保留 4 位小数（如 `0.9548`）。
+        返回：仓位百分点，保留 4 位小数（如满仓 `100.0000`、半仓 `50.0000`、
+            空仓 `0.0000`）；与 `ratio_text` 的百分点口径一致，渲染层不加不乘。
 
         异常：无。
         副作用：无。
@@ -310,13 +311,13 @@ class TeamSummary:
 
     @property
     def position_ratio(self) -> Decimal:
-        """算团队仓位比例（市值合计 ÷ 总资产合计）。
+        """算团队仓位百分点（市值合计 ÷ 总资产合计 × 100）。
 
         功能：与单账户同口径，分母非正时返回 0。
 
         参数：无（读自身字段）。
 
-        返回：仓位比例，保留 4 位小数。
+        返回：仓位百分点，保留 4 位小数（与单账户同口径）。
 
         异常：无。
         副作用：无。
@@ -542,23 +543,25 @@ class ReportModel:
 
 
 def ratio(numerator: int, denominator: int) -> Decimal:
-    """算一个保留 4 位小数的比率。
+    """算一个保留 4 位小数的百分数（百分点）。
 
-    功能：分母非正时返回 0 而不是抛错。本函数是仓位比例的唯一算法，
+    功能：分母非正时返回 0 而不是抛错。本函数是仓位百分点的唯一算法，
         `AccountSummary` 与 `TeamSummary` 共用它，避免两处各写一份量化。
+        先除后乘 100：把比值量化到 4 位再乘，会让百分点只剩 2 位有效小数
+        （0.3145 → 31.4500），与直接按百分点量化的 31.4469 不是一回事。
 
     参数：
         numerator: 分子。
         denominator: 分母。
 
-    返回：比率，保留 4 位小数。
+    返回：百分数（百分点），保留 4 位小数。
 
     异常：无（分母非正按 0 处理）。
     副作用：无。
     """
     if denominator <= 0:
         return Decimal(0).quantize(RATIO_STEP)
-    return (Decimal(numerator) / Decimal(denominator)).quantize(
+    return (Decimal(numerator) / Decimal(denominator) * PERCENT_BASE).quantize(
         RATIO_STEP, rounding=ROUND_HALF_UP
     )
 

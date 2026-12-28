@@ -18,12 +18,13 @@
       `zero_unverified`；其余 `real`。
 
     源不可达时**不伪造**：东财 fflow 整源不可达（实测远端直接断连）时，
-    20/60 日六列改为**缓存回放降级**——按文件名日期不晚于目标日从新到旧找第一份
+    20/60 日六列改为**缓存回放降级**——按文件名日期严格早于目标日从新到旧找第一份
     「六列至少一列非空」的 `moneyflow_<YYYYMMDD>.csv`。候选目录：本仓输出根
     `资金流/`；只有 `hub=legacy`（生效根就是 BOT 只读镜像）时才再含
     `data_hub/资金流/`，`hub=program` 下一律只看本仓。命中后逐只原样取六列
     （不补 0、不换算），在 checks 写明回放来源日期与文件，并在 gaps 写明原因与
-    来源日期；
+    来源日期；目标日当天的 `moneyflow_<目标日>.csv`（同日重跑写出的文件）不进
+    候选，否则会把前一日旧值洗成当日值；
     缓存目录里也没有可用文件时六列才留空。同花顺日线仍被挡（403）时 pct 留空。
     整源先探 20 只，全失败即跳过剩余代码，避免 4,600 次无效请求。
     部分失败不再静默：源可用但逐只失败率高于 `EM_PARTIAL_FAIL_LIMIT`（0.34，
@@ -846,14 +847,15 @@ def _replay_dirs(hub_root: Path | None) -> list[Path]:
 
 
 def _replay_candidates(hub_root: Path | None, day: date) -> list[Path]:
-    """列出文件名日期不晚于目标日的缓存文件，按日期从新到旧、同日本仓优先。
+    """列出文件名日期严格早于目标日的缓存文件，按日期从新到旧、同日按目录优先。
 
     功能：只认 `moneyflow_<YYYYMMDD>.csv` 形态；`_latest` 等不带日期的文件
-        不参与（说不清属于哪一天）。
+        不参与（说不清属于哪一天）；目标日当天的文件也不参与（同日重跑不能
+        回放自己刚写出的文件，否则来源日期被标成当日）。
 
     参数：
         hub_root: 派生层输出根（可能为 None）。
-        day: 目标交易日（不得读取晚于它的缓存）。
+        day: 目标交易日（不得读取当天及晚于它的缓存）。
 
     返回：
         候选缓存路径列表（可能为空）。
@@ -869,7 +871,7 @@ def _replay_candidates(hub_root: Path | None, day: date) -> list[Path]:
             continue
         for path in base.glob(f"{MONEYFLOW_PREFIX}_????????.csv"):
             stamp = path.stem[-8:]
-            if len(stamp) == 8 and stamp.isdigit() and stamp <= ceiling:
+            if len(stamp) == 8 and stamp.isdigit() and stamp < ceiling:
                 found.append((stamp, priority, path))
     found.sort(key=lambda item: (item[0], -item[1]), reverse=True)
     return [item[2] for item in found]
@@ -909,7 +911,7 @@ def _find_replay_cache(
     hub_root: Path | None,
     day: date,
 ) -> tuple[dict[str, dict[str, str]], str, Path] | None:
-    """从新到旧找第一份可用的 20/60 日缓存，返回行映射、来源日期与文件。
+    """从新到旧找第一份日期严格早于目标日的可用 20/60 日缓存，返回行映射、来源日期与文件。
 
     参数：
         hub_root: 派生层输出根（可能为 None）。
@@ -1048,7 +1050,7 @@ def _collect_replay(
 ) -> tuple[dict[str, dict[str, str]] | None, str, Path | None]:
     """东财不可达或整源降级时改走缓存回放，并登记缺口说明来源日期。
 
-    功能：找「文件名日期不晚于目标日」的第一份可用缓存；找到则返回缓存行
+    功能：找「文件名日期严格早于目标日」的第一份可用缓存；找到则返回缓存行
         映射、来源日期与路径，并写一条缺口（含六列列名、原因、来源日期、
         非实时说明）；找不到返回 `(None, "", None)`，缺口写「六列留空」。
 
