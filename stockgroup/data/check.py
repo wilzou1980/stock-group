@@ -786,7 +786,8 @@ def _is_today_csv(path: Path, compact: str) -> bool:
     """
     day_suffix = _DAY_SUFFIX_TEMPLATE.format(compact=compact)
     if path.name.endswith(LATEST_SUFFIX):
-        day_name = path.name.replace(LATEST_SUFFIX, day_suffix)
+        # 只去掉末尾的 `_latest.csv` 再拼当日后缀，避免中段恰含 `_latest` 时被全量替换
+        day_name = path.name[: -len(LATEST_SUFFIX)] + day_suffix
         return path.with_name(day_name).is_file()
     return day_suffix in path.name
 

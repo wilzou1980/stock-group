@@ -1114,7 +1114,10 @@ def test_pages_declare_empty_state(running_server: tuple[str, int]) -> None:
         # W149：首页有真数据时不再写「0 行」这类空态话术，改由 KPI 主数字坐实，
         # 因此「有数据」也算把话说清楚——判据是页面要么报空态、要么给出真数字。
         has_numbers = 'class="kpi-lead"' in text and 'data-account="' in text
-        assert has_numbers or any(marker in text for marker in markers), (
+        # 2026-12-28：/issues 在 gates/screen 真产物落盘后也不再出现空态文案，
+        # 改由「数据表 + 状态徽章」坐实有数据，与首页同一判据；真空白页仍会被拦。
+        has_tables = '<table class="data">' in text and 'class="badge' in text
+        assert has_numbers or has_tables or any(marker in text for marker in markers), (
             f"{path} 既无真实数据说明也无空态文案"
         )
         assert "<section" in text and len(text) > 4000, f"{path} 页面结构缺失或过短"

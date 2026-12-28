@@ -1030,3 +1030,25 @@ def test_today_latest_crlf_mixed_with_today_day_lf_still_fails(hub_root: Path) -
 
     assert "当日 CSV 行尾风格不一致" in _failures_text(result), _failures_text(result)
     assert result.is_ok is False
+
+
+def test_latest_suffix_only_stripped_from_tail(hub_root: Path) -> None:
+    """文件名中段也含 `_latest` 时，只去掉末尾后缀推同日份（P3）。
+
+    功能：`x_latest_latest.csv` 的同日份应为 `x_latest_20261204.csv`；
+        若用 `str.replace` 全量替换会拼成不存在的 `x_20261204_20261204.csv`，
+        导致有同日份的件被静默判成非当日份。
+    参数：
+        hub_root: 独立空目录。
+    返回：无。
+    异常：判定错误即断言失败。
+    副作用：只在夹具目录下建文件。
+    """
+    compact = AS_OF.strftime("%Y%m%d")
+    latest = hub_root / "x_latest_latest.csv"
+    day = hub_root / f"x_latest_{compact}.csv"
+    for path in (latest, day):
+        path.write_bytes(b"code\r\n000001\r\n")
+
+    assert check._is_today_csv(latest, compact) is True
+    assert check._is_today_csv(day, compact) is True
