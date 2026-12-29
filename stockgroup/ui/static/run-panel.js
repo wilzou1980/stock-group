@@ -22,14 +22,17 @@
   var POLL_MS = 1500;
   var CLOSE_AFTER_DONE_MS = 2400;
   var CLOSE_AFTER_NOTICE_MS = 1600;
-  var TOTAL = 8;
+  var TOTAL = 10;
 
-  // 八个阶段：index 0 是界面侧的快照步骤（流水线没有这个阶段），
-  // 1..7 的 pipeline 字段对应 run_progress.json 里的中文阶段名。
+  // 十个阶段：index 0 是界面侧的快照步骤（流水线没有这个阶段），
+  // 1..9 的 pipeline 字段对应 run_progress.json 里的中文阶段名
+  // （W279：采集行情之后插入「派生层生产」「派生层灌库」两个阶段）。
   // W184：阶段名只用于整体进度折算与读屏播报，弹窗里不再渲染阶段明细行。
   var STAGES = [
     { label: "准备快照", pipeline: null },
     { label: "采集行情", pipeline: "采集行情" },
+    { label: "派生层生产", pipeline: "派生层生产" },
+    { label: "派生层灌库", pipeline: "派生层灌库" },
     { label: "数据门禁", pipeline: "数据门禁" },
     { label: "选股", pipeline: "选股" },
     { label: "交易员决策", pipeline: "交易员决策" },
@@ -141,7 +144,7 @@
     return { reached: reached };
   }
 
-  // 总体进度：第 x / 8 阶段 + 百分比（W184 弹窗里唯一一根进度条）
+  // 总体进度：第 x / 10 阶段 + 百分比（W184 弹窗里唯一一根进度条）
   function renderProgress(reached) {
     var safe = typeof reached === "number" ? reached : 0;
     var pct = Math.round((safe / TOTAL) * 100);

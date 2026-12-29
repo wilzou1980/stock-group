@@ -129,6 +129,19 @@ if (scenario === "B1" || scenario === "C" || scenario === "E") {
       }
     }
   };
+} else if (scenario === "B4") {
+  routes["GET /api/run-status"] = {
+    body: {
+      overall_status: "RUNNING",
+      as_of: "2026-12-21",
+      progress: {
+        stages: [
+          { name: "采集行情", status: "OK" },
+          { name: "派生层生产", status: "RUNNING", elapsed_sec: 4 }
+        ]
+      }
+    }
+  };
 } else if (scenario === "B2") {
   routes["GET /api/run-status"] = {
     body: {
@@ -263,7 +276,12 @@ async function main() {
     return;
   }
 
-  if (scenario === "B1" || scenario === "B2" || scenario === "B3") {
+  if (
+    scenario === "B1" ||
+    scenario === "B2" ||
+    scenario === "B3" ||
+    scenario === "B4"
+  ) {
     // 初始 fetchStatus 已在启动时跑完（路由预置在脚本加载之前）
     const result = {
       name: textOf("stepProgressName"),

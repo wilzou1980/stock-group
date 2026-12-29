@@ -358,14 +358,14 @@ def test_dialog_completed_state_shows_one_line_and_close_only(
 
 
 def test_dialog_running_state_keeps_stage_list(running_server: tuple[str, int]) -> None:
-    """真开跑（202）时仍走「总体进度 + 8 个分项阶段」那套，不许被完成态吞掉。"""
+    """真开跑（202）时仍走「总体进度 + 10 个分项阶段」那套，不许被完成态吞掉。"""
     _host, port = running_server
     html = _home_html(port)
     js = JS_PATH.read_text(encoding="utf-8")
 
     assert 'id="stepList"' in html, "弹窗缺阶段列表容器 #stepList"
     assert 'id="progressWrap"' in html, "弹窗缺总体进度容器 #progressWrap"
-    assert 'aria-valuemax="8"' in html, "总体进度必须是 8 个阶段"
+    assert 'aria-valuemax="10"' in html, "总体进度必须是 10 个阶段"
     assert "renderChecking();" in js, "点击后先出「检查中」态"
     assert "renderSteps(view);" in js, "开跑后必须按进度渲染阶段列表"
     assert "startPolling();" in js, "开跑后必须开始轮询"

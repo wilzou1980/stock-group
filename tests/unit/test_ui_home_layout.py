@@ -2,7 +2,7 @@
 
 功能：把 `docs/设计/UI规范_首页_20261220.md` §三~§七、§八 的硬指标写成断言：
       顶栏单行、区块标题无编号、三张等宽卡、两段式 KPI、7 列定宽明细、
-      满宽 SVG 曲线、右下 48 高按钮、8 阶段五态弹窗、焦点环与桌面-only。
+      满宽 SVG 曲线、右下 48 高按钮、10 阶段五态弹窗、焦点环与桌面-only。
       全部用内存里构造的报表数据渲染，不读真库、不写磁盘。
 参数：无（pytest 用例）。
 返回：无。
@@ -24,10 +24,12 @@ ROOT = Path(__file__).resolve().parents[2]
 CSS = ROOT / "stockgroup" / "ui" / "static" / "page-fixes.css"
 RUN_JS = ROOT / "stockgroup" / "ui" / "static" / "run-panel.js"
 
-# §5.9 八个阶段名（逐字，顺序固定）
+# §5.9 十个阶段名（逐字，顺序固定；W279 插入派生层生产/派生层灌库两阶段）
 STAGE_LABELS: tuple[str, ...] = (
     "准备快照",
     "采集行情",
+    "派生层生产",
+    "派生层灌库",
     "数据门禁",
     "选股",
     "交易员决策",
@@ -327,15 +329,15 @@ def test_dock_button_is_fixed_bottom_right(page_html: str, css_text: str) -> Non
     )
 
 
-def test_dialog_skeleton_is_eight_stage_and_clean(page_html: str) -> None:
-    """§5.9：弹窗骨架按 8 阶段预留（阶段行由脚本按规范填），且不露命令与堆栈。
+def test_dialog_skeleton_is_ten_stage_and_clean(page_html: str) -> None:
+    """§5.9：弹窗骨架按 10 阶段预留（阶段行由脚本按规范填），且不露命令与堆栈。
 
     阶段名与五态徽标是脚本里的常量，逐字校验放在 `test_static_js_matches_dialog_spec`；
-    这里管骨架：进度上限 8、空阶段列表由 JS 填充、正文无命令/堆栈/强制参数。
+    这里管骨架：进度上限 10、空阶段列表由 JS 填充、正文无命令/堆栈/强制参数。
     """
     dialog = page_html.split('<dialog class="modal"', 1)[-1]
-    assert 'aria-valuemax="8"' in dialog, "总进度条上限必须是 8 个阶段"
-    assert "第 0 / 8 阶段" in dialog, "初始进度文案应为「第 0 / 8 阶段」"
+    assert 'aria-valuemax="10"' in dialog, "总进度条上限必须是 10 个阶段"
+    assert "第 0 / 10 阶段" in dialog, "初始进度文案应为「第 0 / 10 阶段」"
     assert 'id="stepList"' in dialog, "缺阶段列表容器"
     for banned in ("python", "stockgroup.", ".py", "Traceback", "--commit", "--force"):
         assert banned not in dialog, f"弹窗正文不得出现 {banned}"

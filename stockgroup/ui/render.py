@@ -243,7 +243,7 @@ def _run_dialog(as_of: str = "") -> str:
           阶段明细行（#stepList 为空容器并带 hidden，脚本不再建行）。
           ① 检查态 #runChecking：转圈 + 一句「正在检查今天的数据是否已更新…」；
           ② 已更新态 #runDone：一行「已完成 <日期> 的数据更新」+「确认」按钮；
-          ③ 运行态：总体进度 #progressWrap（第 x / 8 阶段 + 百分比）与
+          ③ 运行态：总体进度 #progressWrap（第 x / 10 阶段 + 百分比）与
              当前步骤进度 #stepProgressWrap 两根进度条；
           ④ 失败只显示一句人话原因，不暴露堆栈与文件名；
           ⑤ 运行中或启动中关闭要二次确认，并另有「终止并回滚」按钮。
@@ -282,11 +282,11 @@ def _run_dialog(as_of: str = "") -> str:
         '    <div class="progress" id="progressWrap" hidden>\n'
         '      <div class="progress__meta">\n'
         "        <span>总体进度</span>\n"
-        '        <span id="progressText">第 0 / 8 阶段</span>\n'
+        '        <span id="progressText">第 0 / 10 阶段</span>\n'
         '        <span class="num" id="progressPct">0%</span>\n'
         "      </div>\n"
         '      <div class="progress__track" role="progressbar" id="progressBar" '
-        'aria-label="复盘总进度" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0">\n'
+        'aria-label="复盘总进度" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0">\n'
         '        <span class="progress__bar" id="progressFill"></span>\n'
         "      </div>\n"
         "    </div>\n"
