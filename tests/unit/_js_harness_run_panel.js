@@ -74,6 +74,7 @@ const documentStub = {
 const routes = {};
 const deferreds = [];
 let abortCount = 0;
+let runPostCount = 0;
 
 function makeResponse(body, status) {
   return {
@@ -88,6 +89,9 @@ function stubFetch(url, opts) {
   const key = method + " " + url;
   if (key === "POST /api/run/abort") {
     abortCount += 1;
+  }
+  if (key === "POST /api/run") {
+    runPostCount += 1;
   }
   const handler = routes[key];
   if (!handler) {
@@ -139,6 +143,11 @@ if (scenario === "B1" || scenario === "C" || scenario === "E") {
   };
 } else if (scenario === "F" || scenario === "G") {
   // W184：点浮动按钮后先进入检查态；两种未更新/已更新分支共用的初始路由
+  routes["GET /api/run-status"] = {
+    body: { overall_status: "NOT_STARTED", as_of: "2026-12-21", progress: {} }
+  };
+} else if (scenario.indexOf("U") === 0) {
+  // W-UpdateUI：检查判定相关场景，启动时的 fetchStatus 先回未运行
   routes["GET /api/run-status"] = {
     body: { overall_status: "NOT_STARTED", as_of: "2026-12-21", progress: {} }
   };
@@ -206,9 +215,19 @@ async function main() {
   await flush();
 
   if (scenario === "A") {
-    // 点了「更新数据」→ /api/run 未返回（pending/busy）→ Esc 必须弹确认
+    // 点了「更新数据」→ 检查回可更新 → 点「开始更新」→ /api/run 未返回（pending/busy）
+    // → Esc 必须弹确认
+    routes["GET /api/update-check"] = {
+      body: { can_update: true, latest_trade_date: "2026-12-23" }
+    };
     routes["POST /api/run"] = { deferred: true };
     byId("run-launch").dispatch("click");
+    await flush();
+    const checkState = {
+      launchInDlgHidden: byId("launchInDlg").hidden,
+      runPostCount
+    };
+    byId("launchInDlg").dispatch("click");
     byId("runDialog").dispatch("cancel", { preventDefault() {} });
     const confirmShownWhileBusy = byId("closeConfirm").hidden === false;
     // 「继续运行」→ 确认条收起、弹窗不关
@@ -232,6 +251,7 @@ async function main() {
     if (lastTimer) { lastTimer.fn(); }
     const afterNoticeTimer = { dialogOpen: byId("runDialog").open, closedCount: dialogClosedCount };
     process.stdout.write(JSON.stringify({
+      checkState,
       confirmShownWhileBusy,
       afterStay,
       labelWhilePending,
@@ -322,6 +342,9 @@ async function main() {
 
   if (scenario === "D") {
     // 启动请求未返回时确认终止 → /api/run 回 started=true → 立刻 abort 并回滚
+    routes["GET /api/update-check"] = {
+      body: { can_update: true, latest_trade_date: "2026-12-23" }
+    };
     routes["POST /api/run"] = { deferred: true };
     routes["POST /api/run/abort"] = {
       body: { ok: true, rolled_back: true, aborted: true }
@@ -334,6 +357,8 @@ async function main() {
       }
     };
     byId("run-launch").dispatch("click");
+    await flush();
+    byId("launchInDlg").dispatch("click");
     byId("runDialog").dispatch("cancel", { preventDefault() {} });
     byId("confirmClose").dispatch("click");
     deferreds.shift()({ ok: true, started: true });
@@ -349,9 +374,15 @@ async function main() {
   }
 
   if (scenario === "F") {
-    // W184 已更新分支：检查态 → POST /api/run 回 completed=true →
+    // W-UpdateUI 已是最新分支：检查态 → GET /api/update-check 回 can_update=false →
     // 一行「已完成 <日期> 的数据更新」+ 确认按钮 → 点确认才关弹窗，不刷新整页
-    routes["POST /api/run"] = { deferred: true };
+    routes["GET /api/update-check"] = {
+      body: {
+        can_update: false,
+        latest_trade_date: "2026-12-23",
+        db_latest_date: "2026-12-23"
+      }
+    };
     byId("run-launch").dispatch("click");
     const checking = {
       dialogOpen: byId("runDialog").open,
@@ -363,9 +394,9 @@ async function main() {
       launchInDlgHidden: byId("launchInDlg").hidden,
       abortBtnHidden: byId("abortBtn").hidden,
       rows: stepRows(),
-      stateLabel: textOf("dlgStateLabel")
+      stateLabel: textOf("dlgStateLabel"),
+      runPostCount
     };
-    deferreds.shift()({ ok: true, started: false, completed: true, date: "2026-12-23" });
     await flush();
     const completed = {
       dialogOpen: byId("runDialog").open,
@@ -379,7 +410,8 @@ async function main() {
       launchInDlgHidden: byId("launchInDlg").hidden,
       abortBtnHidden: byId("abortBtn").hidden,
       closedCount: dialogClosedCount,
-      reloadCount
+      reloadCount,
+      runPostCount
     };
     byId("confirmUpdated").dispatch("click");
     const afterConfirm = {
@@ -392,8 +424,16 @@ async function main() {
   }
 
   if (scenario === "G") {
-    // W184 运行中分支：POST /api/run 回 started=true → 轮询到 RUNNING →
+    // W-UpdateUI 可更新分支：检查回 can_update=true → 亮「开始更新」（尚未 POST）→
+    // 点「开始更新」后 POST /api/run 回 started=true → 轮询到 RUNNING →
     // 只显示两根进度条，不渲染阶段明细行（DOM 里没有任何阶段行）
+    routes["GET /api/update-check"] = {
+      body: {
+        can_update: true,
+        latest_trade_date: "2026-12-23",
+        db_latest_date: "2026-12-22"
+      }
+    };
     routes["POST /api/run"] = { body: { ok: true, started: true } };
     routes["GET /api/run-status"] = {
       body: {
@@ -413,8 +453,26 @@ async function main() {
       progressWrapHidden: byId("progressWrap").hidden,
       stepProgressWrapHidden: byId("stepProgressWrap").hidden,
       launchInDlgHidden: byId("launchInDlg").hidden,
-      rows: stepRows()
+      rows: stepRows(),
+      runPostCount
     };
+    await flush();
+    const available = {
+      dialogOpen: byId("runDialog").open,
+      checkingHidden: byId("runChecking").hidden,
+      launchInDlgHidden: byId("launchInDlg").hidden,
+      launchDisabled: byId("launchInDlg").disabled,
+      confirmHidden: byId("confirmUpdated").hidden,
+      runDoneHidden: byId("runDone").hidden,
+      abortBtnHidden: byId("abortBtn").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      errorHidden: byId("runError").hidden,
+      rows: stepRows(),
+      stateLabel: textOf("dlgStateLabel"),
+      runPostCount
+    };
+    byId("launchInDlg").dispatch("click");
     await flush();
     const running = {
       dialogOpen: byId("runDialog").open,
@@ -429,9 +487,174 @@ async function main() {
       abortBtnHidden: byId("abortBtn").hidden,
       launchInDlgHidden: byId("launchInDlg").hidden,
       confirmHidden: byId("confirmUpdated").hidden,
-      stateLabel: textOf("dlgStateLabel")
+      stateLabel: textOf("dlgStateLabel"),
+      runPostCount
     };
-    process.stdout.write(JSON.stringify({ checking, running }));
+    process.stdout.write(JSON.stringify({ checking, available, running }));
+    return;
+  }
+
+  if (scenario === "U1") {
+    // 可更新：只亮「开始更新」，此时一次 POST /api/run 都没有；
+    // 点了「开始更新」才 POST 一次，重复点击不再发第二次
+    routes["GET /api/update-check"] = {
+      body: {
+        can_update: true,
+        latest_trade_date: "2026-12-29",
+        db_latest_date: "2026-12-28"
+      }
+    };
+    routes["POST /api/run"] = { body: { ok: true, started: true } };
+    routes["GET /api/run-status"] = {
+      body: {
+        overall_status: "RUNNING",
+        as_of: "2026-12-29",
+        progress: { stages: [{ name: "采集行情", status: "RUNNING" }] }
+      }
+    };
+    byId("run-launch").dispatch("click");
+    await flush();
+    const checked = {
+      dialogOpen: byId("runDialog").open,
+      checkingHidden: byId("runChecking").hidden,
+      launchHidden: byId("launchInDlg").hidden,
+      launchDisabled: byId("launchInDlg").disabled,
+      launchText: textOf("launchInDlg"),
+      confirmHidden: byId("confirmUpdated").hidden,
+      runDoneHidden: byId("runDone").hidden,
+      abortHidden: byId("abortBtn").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      errorHidden: byId("runError").hidden,
+      rows: stepRows(),
+      stateLabel: textOf("dlgStateLabel"),
+      runPostCount
+    };
+    byId("launchInDlg").dispatch("click");
+    await flush();
+    const afterLaunch = {
+      checkingHidden: byId("runChecking").hidden,
+      launchHidden: byId("launchInDlg").hidden,
+      confirmHidden: byId("confirmUpdated").hidden,
+      runDoneHidden: byId("runDone").hidden,
+      abortHidden: byId("abortBtn").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      stateLabel: textOf("dlgStateLabel"),
+      runPostCount
+    };
+    // 运行中再点一次「开始更新」也不应再发 POST（运行中按钮本身也应收起）
+    byId("launchInDlg").dispatch("click");
+    await flush();
+    const afterSecondClick = { runPostCount };
+    process.stdout.write(
+      JSON.stringify({ checked, afterLaunch, afterSecondClick })
+    );
+    return;
+  }
+
+  if (scenario === "U2") {
+    // 已是最新：显示「已完成 <最近交易日> 的数据更新」+ 确认，不显示「开始更新」
+    routes["GET /api/update-check"] = {
+      body: {
+        can_update: false,
+        latest_trade_date: "2026-12-28",
+        db_latest_date: "2026-12-28"
+      }
+    };
+    byId("run-launch").dispatch("click");
+    await flush();
+    const checked = {
+      dialogOpen: byId("runDialog").open,
+      checkingHidden: byId("runChecking").hidden,
+      runDoneHidden: byId("runDone").hidden,
+      doneText: textOf("runDoneText"),
+      confirmHidden: byId("confirmUpdated").hidden,
+      launchHidden: byId("launchInDlg").hidden,
+      abortHidden: byId("abortBtn").hidden,
+      errorHidden: byId("runError").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      rows: stepRows(),
+      stateLabel: textOf("dlgStateLabel"),
+      closedCount: dialogClosedCount,
+      reloadCount,
+      runPostCount
+    };
+    process.stdout.write(JSON.stringify({ checked }));
+    return;
+  }
+
+  if (scenario === "U3") {
+    // 检查接口报错（HTTP 500）：一句人话失败提示，不显示已完成/开始更新
+    routes["GET /api/update-check"] = {
+      status: 500,
+      body: { ok: false, error: "Traceback: boom at C:\\x.py" }
+    };
+    byId("run-launch").dispatch("click");
+    await flush();
+    const checked = {
+      dialogOpen: byId("runDialog").open,
+      checkingHidden: byId("runChecking").hidden,
+      errorHidden: byId("runError").hidden,
+      errorTitle: textOf("runErrorTitle"),
+      errorText: textOf("runErrorText"),
+      runDoneHidden: byId("runDone").hidden,
+      confirmHidden: byId("confirmUpdated").hidden,
+      launchHidden: byId("launchInDlg").hidden,
+      abortHidden: byId("abortBtn").hidden,
+      rows: stepRows(),
+      stateLabel: textOf("dlgStateLabel"),
+      runPostCount
+    };
+    process.stdout.write(JSON.stringify({ checked }));
+    return;
+  }
+
+  if (scenario === "U4") {
+    // 网络不可达（没有为 /api/update-check 配置路由 → fetch 直接 reject）
+    byId("run-launch").dispatch("click");
+    await flush();
+    const checked = {
+      dialogOpen: byId("runDialog").open,
+      checkingHidden: byId("runChecking").hidden,
+      errorHidden: byId("runError").hidden,
+      errorTitle: textOf("runErrorTitle"),
+      errorText: textOf("runErrorText"),
+      runDoneHidden: byId("runDone").hidden,
+      confirmHidden: byId("confirmUpdated").hidden,
+      launchHidden: byId("launchInDlg").hidden,
+      abortHidden: byId("abortBtn").hidden,
+      rows: stepRows(),
+      stateLabel: textOf("dlgStateLabel"),
+      runPostCount
+    };
+    process.stdout.write(JSON.stringify({ checked }));
+    return;
+  }
+
+  if (scenario === "U5") {
+    // 接口回 200 但没给出可用的 can_update 结论（判定不出来）：同按检查失败处理
+    routes["GET /api/update-check"] = {
+      body: { ok: false, can_update: null, error: "源不可达" }
+    };
+    byId("run-launch").dispatch("click");
+    await flush();
+    const checked = {
+      dialogOpen: byId("runDialog").open,
+      checkingHidden: byId("runChecking").hidden,
+      errorHidden: byId("runError").hidden,
+      errorTitle: textOf("runErrorTitle"),
+      errorText: textOf("runErrorText"),
+      runDoneHidden: byId("runDone").hidden,
+      confirmHidden: byId("confirmUpdated").hidden,
+      launchHidden: byId("launchInDlg").hidden,
+      abortHidden: byId("abortBtn").hidden,
+      rows: stepRows(),
+      stateLabel: textOf("dlgStateLabel"),
+      runPostCount
+    };
+    process.stdout.write(JSON.stringify({ checked }));
     return;
   }
 

@@ -56,7 +56,9 @@
     doneTimer: null,
     pending: false,
     pendingAbort: false,
-    aborting: false
+    aborting: false,
+    checking: false,
+    checkSeq: 0
   };
 
   function byId(id) {
@@ -255,6 +257,102 @@
     show(byId("abortBtn"), false);
     text("dlgStateLabel", "检查中…");
     renderSteps(null);
+  }
+
+  // W-UpdateUI-20261229：检查结论为「可更新」——只亮出底部「开始更新」，
+  // 此时尚未启动任何子进程；用户点「开始更新」才走 launch() → POST /api/run。
+  function renderUpdateAvailable() {
+    show(byId("runChecking"), false);
+    show(byId("runDone"), false);
+    show(byId("confirmUpdated"), false);
+    show(byId("runError"), false);
+    show(byId("runNotice"), false);
+    show(byId("progressWrap"), false);
+    show(byId("stepProgressWrap"), false);
+    show(byId("abortBtn"), false);
+    renderSteps(null);
+    var btn = byId("launchInDlg");
+    show(btn, true);
+    if (btn) {
+      btn.disabled = false;
+    }
+    text("dlgStateLabel", "可更新");
+    announce("今天可以更新，点「开始更新」开始。");
+  }
+
+  // 检查失败（行情源不可达 / 接口报错 / 网络不通）：只说一句人话，
+  // 不显示「已完成」也不显示「开始更新」，不自动启动任何东西（需求 §一.4）。
+  function renderCheckFailed() {
+    var line = "暂时查不到今天的数据该不该更新，请稍后再点一次「更新数据」。";
+    show(byId("runChecking"), false);
+    show(byId("runDone"), false);
+    show(byId("confirmUpdated"), false);
+    show(byId("progressWrap"), false);
+    show(byId("stepProgressWrap"), false);
+    show(byId("abortBtn"), false);
+    show(byId("launchInDlg"), false);
+    renderSteps(null);
+    text("runErrorTitle", line);
+    text("runErrorText", "");
+    show(byId("runError"), true);
+    show(byId("runNotice"), false);
+    text("dlgStateLabel", "检查失败");
+    announce(line);
+  }
+
+  // W-UpdateUI-20261229：点首页「更新数据」后先只读地问服务端「今天该不该更新」
+  // （GET /api/update-check），不启动子进程、不写任何东西：
+  //   can_update=true  → 亮出「开始更新」，用户点了才 POST /api/run；
+  //   can_update=false → 「已完成 <最近交易日> 的数据更新」+「确认」；
+  //   请求失败/回包不可信 → 一句人话失败提示，不冒充结论。
+  function checkUpdate() {
+    if (state.busy || state.running || state.pending || state.checking) {
+      return;
+    }
+    state.checking = true;
+    state.checkSeq += 1;
+    var seq = state.checkSeq;
+    renderChecking();
+    announce("正在检查今天的数据是否已更新");
+    fetch("/api/update-check", {
+      headers: { Accept: "application/json" },
+      cache: "no-store"
+    })
+      .then(function (res) {
+        if (!res.ok) {
+          throw new Error("update-check failed");
+        }
+        return res.json();
+      })
+      .then(function (data) {
+        if (seq !== state.checkSeq || !state.checking) {
+          return;
+        }
+        state.checking = false;
+        if (!data || typeof data.can_update !== "boolean") {
+          renderCheckFailed();
+          return;
+        }
+        if (data.can_update === true) {
+          renderUpdateAvailable();
+          return;
+        }
+        if (
+          typeof data.latest_trade_date === "string" &&
+          data.latest_trade_date
+        ) {
+          renderCompleted({ date: data.latest_trade_date });
+          return;
+        }
+        renderCheckFailed();
+      })
+      .catch(function () {
+        if (seq !== state.checkSeq || !state.checking) {
+          return;
+        }
+        state.checking = false;
+        renderCheckFailed();
+      });
   }
 
   // 点弹窗里的「开始更新」后、/api/run 尚未返回时的过渡态：
@@ -509,7 +607,7 @@
   }
 
   function launch() {
-    if (state.busy || state.running || state.pending) {
+    if (state.busy || state.running || state.pending || state.checking) {
       return;
     }
     state.pending = true;
@@ -711,6 +809,9 @@
 
   function closeDialogNow() {
     show(confirmNode(), false);
+    // 检查请求还没回来就关掉弹窗：作废这次检查回包，不再拿旧结论改界面
+    state.checking = false;
+    state.checkSeq += 1;
     var dialog = byId("runDialog");
     if (dialog && typeof dialog.close === "function") {
       dialog.close();
@@ -732,8 +833,7 @@
 
   function onLaunchClick() {
     openDialog();
-    renderChecking();
-    launch();
+    checkUpdate();
   }
 
   function bind() {

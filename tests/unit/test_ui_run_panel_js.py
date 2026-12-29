@@ -233,13 +233,30 @@ def test_w184_updated_day_prompts_and_closes_only_on_confirm() -> None:
 
 
 def test_w184_not_updated_shows_only_progress_bars_without_stage_rows() -> None:
-    """W184：未更新 → 进入运行态，只显示两根进度条；阶段明细行 DOM 里一个都不建。"""
+    """W-UpdateUI：检查回可更新 → 亮「开始更新」且尚未 POST；点了才进入运行态。"""
     out = _run("G")
     checking = out["checking"]
     assert checking["checkingHidden"] is False, "点击后先进入检查态"
     assert checking["progressWrapHidden"] is True, "检查态不显示进度条"
     assert checking["launchInDlgHidden"] is True, "检查态不显示底部「开始更新」"
     assert checking["rows"] == [], "检查态无阶段明细行"
+    assert checking["runPostCount"] == 0, "检查态不得 POST /api/run"
+
+    available = out["available"]
+    assert available["dialogOpen"] is True, "可更新态弹窗保持打开"
+    assert available["checkingHidden"] is True, "可更新态收起检查态转圈"
+    assert available["launchInDlgHidden"] is False, (
+        "can_update=true 时底部「开始更新」按钮必须可见"
+    )
+    assert available["launchDisabled"] is False, "「开始更新」按钮可点"
+    assert available["confirmHidden"] is True, "可更新态不显示「确认」"
+    assert available["runDoneHidden"] is True, "可更新态不显示「已完成」提示"
+    assert available["abortBtnHidden"] is True, "可更新态不显示终止按钮"
+    assert available["progressWrapHidden"] is True, "可更新态不显示总体进度条"
+    assert available["stepProgressWrapHidden"] is True, "可更新态不显示步骤进度条"
+    assert available["runPostCount"] == 0, (
+        "可更新态只是亮按钮，尚未点击前不得 POST /api/run（未启动任何子进程）"
+    )
 
     running = out["running"]
     assert running["dialogOpen"] is True, "运行态弹窗保持打开"
@@ -261,3 +278,89 @@ def test_w184_not_updated_shows_only_progress_bars_without_stage_rows() -> None:
     assert running["launchInDlgHidden"] is True, "运行态不显示底部「开始更新」"
     assert running["confirmHidden"] is True, "运行态不显示「确认」按钮"
     assert running["stateLabel"] == "进行中", "运行态状态短字保留「进行中」"
+    assert running["runPostCount"] == 1, "点一次「开始更新」才 POST 一次 /api/run"
+
+
+def test_update_check_available_shows_launch_and_does_not_post_until_clicked() -> None:
+    """W-UpdateUI A-04：can_update=true → 「开始更新」可见、未 POST；点了才 POST 一次。"""
+    out = _run("U1")
+    checked = out["checked"]
+    assert checked["dialogOpen"] is True, "弹窗保持打开"
+    assert checked["checkingHidden"] is True, "检查完成后收起检查态"
+    assert checked["launchHidden"] is False, "可更新时必须显示「开始更新」"
+    assert checked["launchDisabled"] is False, "「开始更新」必须可点"
+    assert checked["confirmHidden"] is True, "可更新时不显示「确认」"
+    assert checked["runDoneHidden"] is True, "可更新时不显示「已完成」提示"
+    assert checked["abortHidden"] is True, "可更新时不显示终止按钮"
+    assert checked["progressWrapHidden"] is True, "可更新时不显示进度条"
+    assert checked["stepProgressWrapHidden"] is True, "可更新时不显示步骤进度条"
+    assert checked["errorHidden"] is True, "可更新时不应有失败提示"
+    assert checked["rows"] == [], "不渲染阶段明细行"
+    assert checked["stateLabel"] == "可更新", (
+        f"可更新态短字应为「可更新」，实际 {checked['stateLabel']!r}"
+    )
+    assert checked["runPostCount"] == 0, (
+        "检查态回来时尚未启动任何子进程，不得已经 POST /api/run"
+    )
+
+    after_launch = out["afterLaunch"]
+    assert after_launch["runPostCount"] == 1, "点一次「开始更新」应 POST /api/run 一次"
+    assert after_launch["launchHidden"] is True, "启动后「开始更新」应收起"
+    assert after_launch["stateLabel"] == "进行中", "启动后进入运行态"
+    assert after_launch["abortHidden"] is False, "运行态保留终止按钮"
+    assert after_launch["progressWrapHidden"] is False, "运行态显示总体进度条"
+    assert after_launch["stepProgressWrapHidden"] is False, "运行态显示步骤进度条"
+    assert out["afterSecondClick"]["runPostCount"] == 1, (
+        "运行中再次点击不得重复 POST /api/run"
+    )
+
+
+def test_update_check_not_available_shows_completed_and_confirm_only() -> None:
+    """W-UpdateUI A-04：can_update=false → 「已完成 <日期> 的数据更新」+ 确认，无「开始更新」。"""
+    checked = _run("U2")["checked"]
+    assert checked["dialogOpen"] is True, "已是最新态不自动关弹窗"
+    assert checked["checkingHidden"] is True, "已是最新态收起检查态"
+    assert checked["runDoneHidden"] is False, "已是最新态须显示完成提示"
+    assert checked["doneText"] == "已完成 2026-12-28 的数据更新", (
+        f"文案须为「已完成 <最近交易日> 的数据更新」，实际 {checked['doneText']!r}"
+    )
+    assert checked["confirmHidden"] is False, "已是最新态须显示「确认」"
+    assert checked["launchHidden"] is True, "已是最新态不得显示「开始更新」"
+    assert checked["abortHidden"] is True, "已是最新态不显示终止按钮"
+    assert checked["errorHidden"] is True, "已是最新不是失败，不显示错误"
+    assert checked["progressWrapHidden"] is True, "已是最新态不显示进度条"
+    assert checked["stepProgressWrapHidden"] is True, "已是最新态不显示步骤进度条"
+    assert checked["rows"] == [], "不渲染阶段明细行"
+    assert checked["stateLabel"] == "已完成", "状态短字为「已完成」"
+    assert checked["closedCount"] == 0, "已是最新态不得自动关闭弹窗"
+    assert checked["reloadCount"] == 0, "已是最新态不得整页刷新"
+    assert checked["runPostCount"] == 0, "已是最新态不得 POST /api/run"
+
+
+def test_update_check_failure_shows_one_human_sentence_without_launch() -> None:
+    """W-UpdateUI A-05：检查失败（接口报错/网络不通/无结论）只给一句人话，不显示已完成与开始更新。"""
+    sentence = "暂时查不到今天的数据该不该更新，请稍后再点一次「更新数据」。"
+    for scenario, desc in (
+        ("U3", "接口报错 500"),
+        ("U4", "网络不可达"),
+        ("U5", "回包没有可用结论"),
+    ):
+        checked = _run(scenario)["checked"]
+        assert checked["dialogOpen"] is True, f"{desc}：弹窗应保持打开"
+        assert checked["checkingHidden"] is True, f"{desc}：收起检查态转圈"
+        assert checked["errorHidden"] is False, f"{desc}：必须显示失败提示"
+        assert checked["errorTitle"] == sentence, (
+            f"{desc}：失败须是一句人话，实际 {checked['errorTitle']!r}"
+        )
+        assert checked["errorText"] == "", f"{desc}：不再附带第二句或后端 error 原文"
+        for leak in ("Traceback", "boom", "C:", ".py", "/api/", "--"):
+            assert leak not in checked["errorTitle"], (
+                f"{desc}：失败文案不得暴露技术细节 {leak!r}"
+            )
+        assert checked["runDoneHidden"] is True, f"{desc}：不得显示「已完成」"
+        assert checked["confirmHidden"] is True, f"{desc}：不得显示「确认」"
+        assert checked["launchHidden"] is True, f"{desc}：不得显示「开始更新」"
+        assert checked["abortHidden"] is True, f"{desc}：不显示终止按钮"
+        assert checked["rows"] == [], f"{desc}：不渲染阶段明细行"
+        assert checked["stateLabel"] == "检查失败", f"{desc}：状态短字为「检查失败」"
+        assert checked["runPostCount"] == 0, f"{desc}：不得自动 POST /api/run"

@@ -329,3 +329,31 @@ def test_w184_js_does_not_build_stage_rows_and_completes_with_confirm() -> None:
     assert "function renderSuccess" in js and 'text("runNoticeBody", "")' in js, (
         "运行完成提示的多余正文应收掉"
     )
+
+
+def test_update_check_js_wiring_checks_before_launching() -> None:
+    """W-UpdateUI：点「更新数据」只发只读检查，不直接 POST /api/run；按钮由检查结论决定。"""
+    js = JS_PATH.read_text(encoding="utf-8")
+    assert 'fetch("/api/update-check"' in js, (
+        "脚本必须调用只读检查端点 /api/update-check"
+    )
+    assert "function checkUpdate()" in js, "脚本须有 checkUpdate 函数"
+    m = re.search(r"function onLaunchClick\(\) \{(.*?)\n  \}", js, re.DOTALL)
+    assert m is not None, "缺 onLaunchClick 函数"
+    body = m.group(1)
+    assert "checkUpdate();" in body, "点「更新数据」后应先调用 checkUpdate()"
+    assert "launch();" not in body, "点「更新数据」不得直接调 launch()（先判定再启动）"
+    # 「开始更新」按钮单独绑定 launch()，只有它的点击才 POST /api/run
+    assert 'again.addEventListener("click", launch)' in js, (
+        "弹窗里的「开始更新」按钮须单独绑定 launch"
+    )
+    assert "function renderUpdateAvailable()" in js, "缺可更新态渲染函数"
+    assert "function renderCheckFailed()" in js, "缺检查失败态渲染函数"
+    m2 = re.search(r"function renderUpdateAvailable\(\) \{(.*?)\n  \}", js, re.DOTALL)
+    assert m2 is not None and "show(btn, true)" in m2.group(1), (
+        "可更新态须显式显示 launchInDlg"
+    )
+    m3 = re.search(r"function renderCheckFailed\(\) \{(.*?)\n  \}", js, re.DOTALL)
+    assert m3 is not None and 'show(byId("launchInDlg"), false)' in m3.group(1), (
+        "检查失败态须隐藏 launchInDlg"
+    )
