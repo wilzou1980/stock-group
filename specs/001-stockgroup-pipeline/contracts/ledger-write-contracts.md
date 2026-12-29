@@ -407,7 +407,7 @@ python -m stockgroup settle-orders <trader_id> <YYYY-MM-DD> [--db PATH] [--json]
 
 1. **输入源不同**：`trader` 的输入是当日 `build_payload` 的返回 dict；本命令的输入是**磁盘上上一交易日的两份文件**（`trader_<id>_<prev>.json` 与 `orders_carry_<id>_<*.json>`）。塞进 `trader` 就得给 `run_trader` 加第二种输入形态。
 2. **分层铁律不破**：读文件在 CLI 层；落库段（`account/settle.py` / `account/settle_buys.py`）仍只收 `list[dict]`，形参一个不加（§一）。
-3. **`run` 不接**：§11.1 **P-2** 已拍板 `run` 不接 `--commit`、`pipeline/runner.py:697` 一行不改。本命令**同样不进 `run` 的七阶段编排**（`cli-contracts.md` 命令 9）——否则等于绕道把落库接进 `run`，P-2 当场作废。
+3. **`run` 不接**：§11.1 **P-2** 已拍板 `run` 不接 `--commit`、`pipeline/runner.py:697` 一行不改。本命令**同样不进 `run` 的八阶段编排**（`cli-contracts.md` 命令 9；2026-12-29 由七阶段增派生层生产/派生层灌库两步、同日 21:33 用户拍板移除邮件阶段，定为八阶段，本裁定不变）——否则等于绕道把落库接进 `run`，P-2 当场作废。
 
 ##### 2.4.7.2 上一交易日如何确定（**只许复用一处实现**）
 

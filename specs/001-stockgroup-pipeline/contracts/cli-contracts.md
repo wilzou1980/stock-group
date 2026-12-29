@@ -408,31 +408,34 @@ python -m stockgroup run <YYYY-MM-DD> [--send-mail] [--force]
 
 > **2026-12-08（W64）本节重写**：原编排里没有 `collect`（实测 `awk 'NR>=284 && NR<=320' contracts/cli-contracts.md | grep -c collect` 改前 = `0`），而用户 2026-12-08 拍板 UI 首页「启动复盘」按钮要「从数据采集开始一次跑完」（宪章 v1.2 第 1 条第 2 款，`.specify/memory/constitution.md:70`）。故本节把 `collect` 编入 `run`，并新增**进度文件契约**（§9.1，UI 唯一进度来源）。
 
-**阶段编排（新，2026-12-08）**：
+**阶段编排（2026-12-29 21:33 改：8 阶段；新增派生层两步；邮件阶段已按用户拍板从 run 编排移除）**：
 
 ```
-lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
-     → 交易员决策(traders ×3 并行) → 全轮校验(gates) → 报告(report)
-     → 邮件(mail，仅 --send-mail) → skip flag
+lock → 采集行情(collect) → 派生层生产(build-hub) → 派生层灌库(ingest-hub)
+     → 数据门禁(check) → 选股(screen) → 交易员决策(traders ×3 并行)
+     → 全轮校验(gates) → 报告(report) → skip flag
 ```
 
-**7 个阶段逐项（阶段名逐字照抄，UI 进度条直接用它当步骤名）**：
+**8 个阶段逐项（阶段名逐字照抄，UI 进度条直接用它当步骤名）**：
+
+> **2026-12-29 21:33 用户拍板**：`run` 不再含「邮件」阶段（原 9 阶段的第 9 阶段）。`--send-mail` 参数与 `report/mail.py` 邮件模块**保留、不删不改**，只是不再由 `run` 调度（`_stage_mail` 不再出现在 `STAGE_NAMES` 与编排中；单独调命令 8 `report --send-mail` 或邮件模块仍可用）。旧口径「9 阶段含邮件」已被推翻，见 `docs/决策/裁定_20261229_去掉邮件阶段.md`。
 
 | # | 阶段名 | 对应能力 | 成功判据 | 失败退出码 |
 |---|---|---|---|---|
 | 0 | （不是阶段）取锁 | `data/outputs/<d>/.lock`，`O_CREAT\|O_EXCL` | 取到锁 | 取不到 → `2`（见下「取锁失败」） |
 | 1 | **采集行情** | 等价命令 12 `collect`（`fetch.collect_all` + `store.ingest_since`） | `fail == 0` 且落盘只数 = 池内只数；`bar` 有该日行 | `1` 参数错 / `2` 抓取有失败 / `3` 源不可用 |
-| 2 | **数据门禁** | 等价命令 5 `check`（含原「builder 校验」的 `FAIL == 0` 断言，FR-127） | `FAIL == 0` 且 `mismatch == 0` | `2` 门禁失败 / `3` 数据集缺当日份 |
-| 3 | **选股** | 等价命令 7 `screen`（主口径 + `tier_east` 两套） | 两套口径 `A+B+C+D == 可交易池` | `2` 分档不闭合 |
-| 4 | **交易员决策** | 等价命令 6 `trader` ×3（`rightlong`/`leftlong`/`right`，并行） | 三份 `trader_<id>_<d>.json` 全部产出且四等式平 | `2` 四等式不平 |
-| 5 | **全轮校验** | `pipeline/gates.py`：四式、漏斗闭合、止损计数、禁买期、附件指纹 | 六项全过（FR-155） | `2` 任一不过 |
+| 2 | **派生层生产** | 等价命令 18 `build-hub <目标日> --only <全 12 键> --out data/hub --src data/collect`（`hubbuild/build.py`） | 命令返回 0；`--json` 的 `datasets` 键集 == 12 键（`universe,tradable_pool,price_index,snapshot,snapshot_etf,indicators,valuation,pct_local,moneyflow,f10,lhb,block`）且 `as_of` == 目标日；12 份当日 `<subdir>/<prefix>_<compact>.meta.json` 的 `as_of` == 目标日 | `1` 用法 / `2` 门禁与契约（含产出校验不过）/ `3` 输入缺失（`data_missing`） |
+| 3 | **派生层灌库** | 等价命令 4 `ingest-hub --from <目标日> --to <目标日> --hub-db data/stockgroup_hub.db` | 命令返回 0；stdout 两行 `[ingest-hub]` 摘要可被捕获；目标库为 `config.HUB_DB_PATH`（不是 `--db`） | `1`/`2`/`3` 同上 |
+| 4 | **数据门禁** | 等价命令 5 `check`（program 下校验 `config.hub_root()`＝阶段 2 刚产出的 `data/hub`；legacy 下仍校验外部只读根，见下「数据根」） | `FAIL == 0` 且 `mismatch == 0` | `2` 门禁失败 / `3` 数据集缺当日份 |
+| 5 | **选股** | 等价命令 7 `screen`（主口径 + `tier_east` 两套） | 两套口径 `A+B+C+D == 可交易池` | `2` 分档不闭合 |
+| 6 | **交易员决策** | 等价命令 6 `trader` ×3（`rightlong`/`leftlong`/`right`，并行） | 三份 `trader_<id>_<d>.json` 全部产出且四等式平 | `2` 四等式不平 |
+| 7 | **全轮校验** | `pipeline/gates.py`：四式、漏斗闭合、止损计数、禁买期、附件指纹 | 六项全过（FR-155） | `2` 任一不过 |
 
 > **「止损计数」口径（2026-12-19 裁定 R-2/R-3，`docs/决策/裁定_20261219_W273止损计数门禁与买入挂单.md`）**：W268 起 `orders` 是**卖出在前、买入在后**的混装数组（`cli/trader_run.py:994`，下游 `settle-orders` 买入侧按此消费，不得拆开）。故本项只统计 `side == "卖出"` 的离场单，校「卖出挂单数 == `op_type` 为止损数 == `close_reason` 非空数」；`side == "买入"` 的单**不参与**该三数，改校 `op_type == "买入"` 且 `close_reason` 为空串；`side` 缺失或为其它值一律 FAIL「未知方向」，不静默忽略。
-| 6 | **报告** | 等价命令 8 `report`（不含发信） | 四份产物齐全且 `self-check` 三项 `OK` | `2` self-check 不过 |
-| 7 | **邮件** | 命令 8 的 `--send-mail` 段 | 实发成功且 `mail.log` 有记录 | `2` 未实发 |
+| 8 | **报告** | 等价命令 8 `report`（不含发信） | 四份产物齐全且 `self-check` 三项 `OK` | `2` self-check 不过 |
 | — | （不是阶段）写 skip flag | `data/tmp/skip_daily_<d>.flag` | — | 写失败不改退出码，只记 stderr |
 
-> **阶段 7「邮件」在没给 `--send-mail` 时记为 `SKIP`**，不是失败。UI 上这一步显示为灰色「已跳过（未要求发信）」。
+> **邮件阶段已移出 run（2026-12-29 21:33 用户拍板）**：编排不再有「邮件」这一行，`STAGE_NAMES` 8 项不含「邮件」；`--send-mail` 参数与 `report/mail.py` 模块保留、不删不改，只是不再由 `run` 调度。UI 上不再出现「已跳过（未要求发信）」这一步。
 
 **`ingest` 阶段已从 `run` 中删除 —— 明确结论与理由**：
 
@@ -453,20 +456,21 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 | `collect` 灌库时的源根 | 同上（临时改写常量） | `commands.py:466` `with _source_root(out_dir):`；`:552` 起 `_source_root` 说明「临时把 K 线源目录指向 root」 |
 | `check` 校验对象 | 外部 `D:\AI文档\BOT\groups\股票投资组\` 下的 `trade_data/` 与 `data_hub/` | `stockgroup/config.py:54` `TRADE_DATA_DIR`、`:57` `DATA_HUB_DIR`；`stockgroup/data/csvio.py:83` `return config.TRADE_DATA_DIR / kind` |
 
-**结论（写进编排，不含糊）**：`run` 的 **`bar` 由阶段 1「采集行情」产出**，`run` 的 **`check` 校验的是外部派生层（`trade_data/` + `data_hub/`），不校验阶段 1 刚采的那份**。因此：
+**结论（2026-12-29 按用户需求改写；原「不含派生层」结论见下 Q-43 表其推翻注）**：`run` 的 **`bar` 由阶段 1「采集行情」产出**；`run` 的 **`check`（阶段 4）在 `hub=program` 下校验的是阶段 2 刚产出的 `data/hub`（`config.hub_root()`），在 `hub=legacy` 下仍校验外部只读派生层（`data_hub/`）**。因此：
 
-- 「启动复盘」按钮覆盖的是**行情层采集 + 全部计算与产出**，**不包含派生层（`data_hub` 数据集）的构建**——派生层归数据整理员产出，本程序对 `D:\AI文档\BOT` 一个字节都不写（宪章与 P-01）。
-- 若某日 `data_hub` 当日份未由数据整理员产出，`run` 会在阶段 2 以 `3` 退出，`run_progress.json` 的 `error.code` 记 `data_missing`。UI 此时应显示「派生层未就绪，请先让数据整理员出数」，**不得**把它显示成程序故障。
+- 「启动复盘」按钮覆盖的是**行情层采集 + 派生层生产（build-hub，12 数据集）+ 派生层灌库（ingest-hub）+ 全部计算与产出**。派生层写的是本仓库自产目录 `data/hub`（`config.DATA_HUB_BUILT_DIR`）与自有库 `data/stockgroup_hub.db`（`config.HUB_DB_PATH`），**本程序对 `D:\AI文档\BOT` 一个字节都不写**（宪章与 P-01）。
+- `hub=legacy` 时，阶段 2「派生层生产」与阶段 3「派生层灌库」记 `SKIP`（2026-12-29 开发经理拍板 Q-2：`config.source_of("hub") != "program"` 时不调 build-hub/ingest-hub、不写 `data/hub`，legacy 以外部只读 `data_hub` 为准），阶段 4 的 `check` 仍校验外部只读根。
+- 若 `hub=program` 且采集落盘的 `data/collect/meta.json` 的 `as_of` ≠ 目标日（非交易日或源尚未出当日数据），阶段 2 的 `build-hub` 会在 `_validate_src` 以 `3` 退出，`run_progress.json` 的 `error.code` 记 `data_missing`、`stage="派生层生产"`，下游保持 `PENDING`、不回落 legacy。UI 此时显示「派生层未就绪…」，**不得**把它显示成程序故障。
 
 **开发经理裁定（2026-12-12，三条全部已定，编号 Q-43/Q-44/Q-45；不再是待确认项）**：
 
 | 编号 | 问题 | 裁定 | 理由 |
 |---|---|---|---|
-| **Q-43** | 「从数据采集开始」是否应含派生层（`data_hub` 构建） | **不含**。`run` 覆盖行情层采集 + 全部计算与产出，派生层仍由外部（数据整理员）产出 | 宪章与 P-01 定死 `D:\AI文档\BOT` 一字节不写；派生层构建是全新功能面，不在本契约范围。若用户要真一键到底，须另开需求，不在此处塞 |
+| **Q-43** | 「从数据采集开始」是否应含派生层（`data_hub` 构建） | ~~**不含**。`run` 覆盖行情层采集 + 全部计算与产出，派生层仍由外部（数据整理员）产出~~ → **已被用户 2026-12-29 需求推翻**（`docs/需求/需求_20261229_按钮链路接入派生层.md`，用户原话「把 collect→build-hub→ingest-hub 一并接进按钮链路」）：`run` 现含派生层生产与派生层灌库两步（阶段 2、3，8 阶段编排序见上表；2026-12-29 21:33 起邮件阶段已移出 run）；派生层写本仓自产目录 `data/hub` 与 `data/stockgroup_hub.db`，仍不写 `D:\AI文档\BOT` | 用户 2026-12-29 19:21 新需求取代原裁定；设计见 `docs/架构/设计_20261229_按钮链路接入派生层.md` |
 | **Q-44** | 是否让 `run` 把 `check` 指向本仓库 `data/collect/` | **不指向**，维持现状 | `check` 验的是派生层不是行情层，指向 `data/collect/` 在本前提下毫无意义，且会破坏 P-03 七天并行期「以旧产出为准」的前提 |
-| **Q-45** | UI 按钮触发（无 `--send-mail`）的 `run` 是否写 skip flag | **写**。语义按原契约不变：全部阶段 `OK`/`SKIP` 即写 `skip_daily_<d>.flag`；`--send-mail` 时另加「邮件实发」条件 | 同一日数据不变，重跑无产出差异；挡住重复跑是正确行为。UI 须把该状态显示为「当日已完成」并给「强制重跑」入口（即 `--force`），不许显示「什么都没发生」 |
+| **Q-45** | UI 按钮触发（无 `--send-mail`）的 `run` 是否写 skip flag | **写**。语义按原契约不变：全部阶段 `OK`/`SKIP` 即写 `skip_daily_<d>.flag`；2026-12-29 21:33 起 run 不再含邮件阶段，`--send-mail` 的「邮件实发」附加条件不再适用 | 同一日数据不变，重跑无产出差异；挡住重复跑是正确行为。UI 须把该状态显示为「当日已完成」并给「强制重跑」入口（即 `--force`），不许显示「什么都没发生」 |
 
-以上三条不再需要用户拍板——都是工程内部边界，与用户可感知行为无关。**若日后用户要求「按钮一键到底含派生层」，那是新需求，走需求单，不许在本契约内扩范围。**
+以上三条不再需要用户拍板——都是工程内部边界，与用户可感知行为无关。**若日后用户要求「按钮一键到底含派生层」，那是新需求，走需求单，不许在本契约内扩范围。** → **2026-12-29 用户已提该需求**（`docs/需求/需求_20261229_按钮链路接入派生层.md`）：Q-43 已推翻，派生层生产/灌库两步已纳入 `run`（8 阶段，2026-12-29 21:33 去邮件阶段）；Q-44、Q-45（`--send-mail` 条件随邮件阶段移出 run 而不再适用）见上表。
 
 **取锁失败（`lock`）的处置 —— 与进度文件强相关，缺一即错**：
 
@@ -478,7 +482,7 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 - **先取 `data/outputs/<d>/.lock`**（`O_CREAT|O_EXCL`），已存在则拒绝并报持锁 PID/时间。取锁前须 `mkdir(parents=True, exist_ok=True)` 建出 `data/outputs/<d>/`——否则首个 run 会因目录不存在而取不到锁。
 - 任一阶段 `GateFailure` → 立即停，写 `FAILED.json`，**下游一个都不跑**。
 - `--force` 只跳过 `skip_daily_<d>.flag` 检查，**不跳过任何门禁**。
-- 全部完成且邮件实发（若 `--send-mail`）才写 `tmp/skip_daily_<d>.flag`。
+- 全部阶段 `OK`/`SKIP` 即写 `tmp/skip_daily_<d>.flag`（2026-12-29 21:33 起 run 不再含邮件阶段，不再有「邮件实发」条件；`--send-mail` 参数保留但 run 不调度邮件，见命令 9 阶段表）。
 
 #### 9.0.1 陈锁（stale lock）处置
 
@@ -508,13 +512,13 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 
 用法：`python -m stockgroup run <YYYY-MM-DD> [--send-mail] [--force] [--commit]`
 
-语义：缺省 `false`。不加时与实现前逐字节一致（不开额外连接、不取快照、不写任何表）。加 `--commit` 时，阶段 4「交易员决策」在产出三份载荷之后，把当日**已定价的卖出决策**落库；写入范围 / 判据（`price_cents is not None and deferred is False`）/ 事务 / 幂等与命令 6 `trader --commit` 完全相同，实现在 `stockgroup/cli/trader_run.py::_commit_sells`，`pipeline/runner.py` 只转调不重写（分层铁律）。
+语义：缺省 `false`。不加时与实现前逐字节一致（不开额外连接、不取快照、不写任何表）。加 `--commit` 时，阶段 6「交易员决策」（2026-12-29 8 阶段编排：阶段 6 不变，去邮件后编号 1~8；原 9 阶段排 6、再原七阶段排 4）在产出三份载荷之后，把当日**已定价的卖出决策**落库；写入范围 / 判据（`price_cents is not None and deferred is False`）/ 事务 / 幂等与命令 6 `trader --commit` 完全相同，实现在 `stockgroup/cli/trader_run.py::_commit_sells`，`pipeline/runner.py` 只转调不重写（分层铁律）。
 
 与 `trader --commit` 的关系：同一份落库实现、同一条判据、同样的 `BEGIN IMMEDIATE`（契约 `ledger-write-contracts.md` §4.1）。区别只在入口——`trader --commit` 一账户一次；`run --commit` 一轮覆盖 rightlong/leftlong/right 三账户，每账户各自独立事务，一个账户失败不影响另两个已提交的部分（与 §2.3.4 P-6「逐笔独立事务」同口径）。幂等：重跑同日 + `--commit` 不产生第二行（七元组判重），回执如实报 skip 数。
 
-退出码：落库失败（`GateFailure` 持仓行缺失/超卖/账户行缺失，或 `sqlite3.IntegrityError`）→ 阶段 4 记 `FAIL`、`error.code = gate_failure`、退出码 `2`，下游一个都不跑。落库成功或全 skip → 阶段 4 仍 `OK`，退出码不变。
+退出码：落库失败（`GateFailure` 持仓行缺失/超卖/账户行缺失，或 `sqlite3.IntegrityError`）→ 阶段 6 记 `FAIL`、`error.code = gate_failure`、退出码 `2`，下游一个都不跑。落库成功或全 skip → 阶段 6 仍 `OK`，退出码不变。
 
-可观测：① 阶段 4 的 message（落在 `run_progress.json` 的 `stages[].message`、`--json` 的 `stages[].detail`）在 `--commit` 时追加 `commit trade=<带符号增量> holding=<带符号增量> ratchet=<带符号增量> stopcount=<带符号增量> cash=<三账户现金合计带符号增量分>`（例：`commit trade=+1 holding=-1 ratchet=-1 stopcount=-3 cash=+6130091`；清仓会减 `holding` 行并删 `ratchet`/`stopcount` 行，故增量可为负）；② `--json` 顶层多 `commit` 对象 `{"enabled":true,"tables":{...},"cash_cents":<int>,"receipts":{"insert":N,"skip":N}}`，关闭时 `{"enabled":false}`；`cash_cents` 为**三账户现金合计增量（整数分）**，实测 `pipeline/runner.py:1088` 给 int（2026-12-19 裁定 R-3 订正：原写 `{...}` 字典，与实现不符，按实现改正文）；③ 不加 `--commit` 时四表与 `account.cash_cents` 逐项不变（回归用例断言六项全等）。
+可观测：① 阶段 6（交易员决策）的 message（落在 `run_progress.json` 的 `stages[].message`、`--json` 的 `stages[].detail`）在 `--commit` 时追加 `commit trade=<带符号增量> holding=<带符号增量> ratchet=<带符号增量> stopcount=<带符号增量> cash=<三账户现金合计带符号增量分>`（例：`commit trade=+1 holding=-1 ratchet=-1 stopcount=-3 cash=+6130091`；清仓会减 `holding` 行并删 `ratchet`/`stopcount` 行，故增量可为负）；② `--json` 顶层多 `commit` 对象 `{"enabled":true,"tables":{...},"cash_cents":<int>,"receipts":{"insert":N,"skip":N}}`，关闭时 `{"enabled":false}`；`cash_cents` 为**三账户现金合计增量（整数分）**，实测 `pipeline/runner.py:1088` 给 int（2026-12-19 裁定 R-3 订正：原写 `{...}` 字典，与实现不符，按实现改正文）；③ 不加 `--commit` 时四表与 `account.cash_cents` 逐项不变（回归用例断言六项全等）。
 
 ### 9.1 进度文件契约（UI 唯一进度来源）
 
@@ -538,12 +542,12 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 | `started_at` | string | 本次 run 开始时刻，UTC TEXT `YYYY-MM-DD HH:MM:SS`（规范 1.6 时间口径） |
 | `updated_at` | string | 本次写入时刻，同上格式。**每阶段开始时与结束时各更新一次**，其余时刻不变 |
 | `finished_at` | string\|null | 全部阶段结束时刻；未结束为 `null` |
-| `current_stage` | string\|null | 当正在跑的阶段名（必须是上表 7 个阶段名之一）；未开始或已结束为 `null` |
+| `current_stage` | string\|null | 当正在跑的阶段名（必须是上表 8 个阶段名之一）；未开始或已结束为 `null` |
 | `overall_status` | string | 枚举 `NOT_STARTED`/`RUNNING`/`SUCCESS`/`FAILED`，取值见下 |
 | `exit_code` | int\|null | 已结束填真实退出码；运行中为 `null` |
 | `error` | object\|null | 失败时 `{"stage": "数据门禁", "code": "gate_failure", "message": "FAIL=3 mismatch=0"}`；否则 `null` |
-| `stages` | array | **开跑前一次性预置 7 项，全部 `PENDING`**（UI 才能算百分比分母），逐项推进 |
-| `stages[].name` | string | 阶段名，逐字取 7 个之中 |
+| `stages` | array | **开跑前一次性预置 8 项，全部 `PENDING`**（UI 才能算百分比分母），逐项推进 |
+| `stages[].name` | string | 阶段名，逐字取 8 个之中 |
 | `stages[].status` | string | 枚举 `PENDING`/`RUNNING`/`OK`/`FAIL`/`SKIP` |
 | `stages[].started_at` | string\|null | 该阶段开始时刻，UTC TEXT；未开始 `null` |
 | `stages[].finished_at` | string\|null | 该阶段结束时刻；未结束 `null` |
@@ -593,10 +597,26 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
       "message": "stocks=4606 etf=5 index=6 fail=0 rows=2906532"
     },
     {
-      "name": "数据门禁",
+      "name": "派生层生产",
       "status": "OK",
       "started_at": "2026-12-04 11:45:15",
-      "finished_at": "2026-12-04 11:45:38",
+      "finished_at": "2026-12-04 11:52:22",
+      "elapsed_sec": 426.6,
+      "message": "12 datasets, gaps=7"
+    },
+    {
+      "name": "派生层灌库",
+      "status": "OK",
+      "started_at": "2026-12-04 11:52:22",
+      "finished_at": "2026-12-04 11:52:44",
+      "elapsed_sec": 21.5,
+      "message": "写入 1 个交易日"
+    },
+    {
+      "name": "数据门禁",
+      "status": "OK",
+      "started_at": "2026-12-04 11:52:44",
+      "finished_at": "2026-12-04 11:53:07",
       "elapsed_sec": 23.1,
       "message": "rows=4606 mismatch=0 gaps=6 FAIL=0"
     },
@@ -631,20 +651,12 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
       "finished_at": "2026-12-04 11:47:03",
       "elapsed_sec": 8.4,
       "message": "4 files, self-check team-balance=OK funnel=OK copies-md5=OK"
-    },
-    {
-      "name": "邮件",
-      "status": "SKIP",
-      "started_at": null,
-      "finished_at": null,
-      "elapsed_sec": null,
-      "message": "未给 --send-mail，跳过发信"
     }
   ]
 }
 ```
 
-**失败样例（`数据门禁` 挂在 stage 2，下游三项记 `PENDING` 而非 `SKIP`）**：
+**失败样例（`数据门禁` 挂在阶段 4，下游阶段保持 `PENDING` 而非 `SKIP`；序列含 8 阶段，阶段 2/3 为 2026-12-29 新增，2026-12-29 21:33 起不含邮件阶段）**：
 
 ```json
 {
@@ -670,6 +682,22 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
       "finished_at": "2026-12-04 11:45:15",
       "elapsed_sec": 914.6,
       "message": "stocks=4606 etf=5 index=6 fail=0 rows=2906532"
+    },
+    {
+      "name": "派生层生产",
+      "status": "OK",
+      "started_at": "2026-12-04 11:45:15",
+      "finished_at": "2026-12-04 11:52:22",
+      "elapsed_sec": 426.6,
+      "message": "12 datasets, gaps=7"
+    },
+    {
+      "name": "派生层灌库",
+      "status": "OK",
+      "started_at": "2026-12-04 11:52:22",
+      "finished_at": "2026-12-04 11:52:44",
+      "elapsed_sec": 21.5,
+      "message": "写入 1 个交易日"
     },
     {
       "name": "数据门禁",
@@ -710,20 +738,12 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
       "finished_at": null,
       "elapsed_sec": null,
       "message": "未开始（上游失败，不跑）"
-    },
-    {
-      "name": "邮件",
-      "status": "PENDING",
-      "started_at": null,
-      "finished_at": null,
-      "elapsed_sec": null,
-      "message": "未开始（上游失败，不跑）"
     }
   ]
 }
 ```
 
-> **下游为什么记 `PENDING` 而不是 `SKIP`**：`SKIP` 在本契约里只有一个含义——「这一步按参数要求本就不该跑」（如未给 `--send-mail` 的邮件段）。上游失败导致下游不跑不是「本就不该跑」，用 `SKIP` 会让 UI 显示成「正常跳过」，掩盖了失败。**这条不许为了让 UI 好看而改。**
+> **下游为什么记 `PENDING` 而不是 `SKIP`**：`SKIP` 在本契约里只有一个含义——「这一步按参数要求本就不该跑」（如 `hub=legacy` 时派生层生产/灌库两阶段记 `SKIP`；2026-12-29 21:33 起邮件阶段已移出 run，不再有「未给 `--send-mail` 的邮件段」这一 `SKIP` 来源）。上游失败导致下游不跑不是「本就不该跑」，用 `SKIP` 会让 UI 显示成「正常跳过」，掩盖了失败。**这条不许为了让 UI 好看而改。**
 
 **退出码**：`run` 不新造退出码，一律透传失败阶段的码（`1`/`2`/`3`，语义见附录 B）。全部成功为 `0`。
 
@@ -731,17 +751,20 @@ lock → 采集行情(collect) → 数据门禁(check) → 选股(screen)
 ```
 [run] 2026-12-04 lock acquired pid=12345
 [run] 采集行情     OK  stocks=4606 etf=5 index=6 fail=0
+[run] 派生层生产   OK  12 datasets, gaps=7
+[run] 派生层灌库   OK  写入 1 个交易日
 [run] 数据门禁     OK  mismatch=0 FAIL=0
 [run] 选股         OK  main A=8 B=39 C=40 D=4336 sum=4423
 [run] 交易员决策   OK  rightlong leftlong right
 [run] 全轮校验     OK  4 equations balanced, funnel closed
 [run] 报告         OK  4 files
-[run] 邮件         SKIP（未给 --send-mail）
 [run] skip flag written
 [run] total elapsed 1032s
 ```
 
-**验收**：退出码 `0`，`total elapsed < 1500s`（25 分钟，需求 §5.2 窗口）；`data/outputs/<d>/run_progress.json` 存在且 `overall_status == "SUCCESS"`、`stages` 长度为 `7`、`finished_at` 非 `null`。
+**验收**：退出码 `0`，`total elapsed < 1500s`（25 分钟，需求 §5.2 窗口）；`data/outputs/<d>/run_progress.json` 存在且 `overall_status == "SUCCESS"`、`stages` 长度为 `8`（含 `派生层生产`、`派生层灌库`；2026-12-29 21:33 起不含邮件阶段）、`finished_at` 非 `null`。
+
+> **风险注记（2026-12-29，开发经理 Q-1 拍板）**：性能预算保持 **25 分钟不变**、不改性能目标；常态实测 352.5 s（采集 263.9 s）+ build-hub 426.6 s + ingest-hub 21.5 s ≈ **800.6 s ≈ 13.3 分钟**，作为验收口径；最坏组合（采集 910 s + build-hub 675 s + 其余 ≈90 s ≈ **28.3 分钟**）可能超预算，列为已知风险项、**不写成已通过**（依据见 `docs/架构/设计_20261229_按钮链路接入派生层.md` §八）。
 
 > 上面成败两个样例里的 `elapsed_sec`（914.6 / 23.1 / 42.4 / …）**是据实测耗量取值的示意数，不是判据**：`collect` 段取自 W35 全量真跑 914.58 s（本文 `:434`），其余各段**尚无实测**（`screen`/`report`/`gates` 均未实现，见 D.7）。判据只有「`total < 1500s`」一条。
 
@@ -1311,7 +1334,7 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 
 **1800 秒阈值**在代码里是常量 `ui/sources.py:29 PROGRESS_STALL_SECONDS: int = 1800`，**不许从配置或请求参数覆盖**——改阈值等于改判定口径，须走宪章流程。
 
-**七阶段名逐字固定**（`ui/sources.py:35-43`，照抄 §9.1）：`采集行情` / `数据门禁` / `选股` / `交易员决策` / `全轮校验` / `报告` / `邮件`。UI 只显示这七个名字，**不许自行改名或增删阶段**。
+**八阶段名逐字固定**（`ui/sources.py:37-48`；2026-12-29 21:33 用户拍板从 run 移除「邮件」阶段，由 9 阶段改 8 阶段；2026-12-29 起增「派生层生产」「派生层灌库」，改前七名为 `:38-46`，后端改后以实测行号为准；照抄 §9.1）：`采集行情` / `派生层生产` / `派生层灌库` / `数据门禁` / `选股` / `交易员决策` / `全轮校验` / `报告`。UI 只显示这八个名字，**不许自行改名或增删阶段**（进度条总步数 = 1 步「准备快照」+ 8 阶段 = **9 步**）。
 
 ---
 
@@ -1479,7 +1502,7 @@ PYTHONPATH=./vendor python -m stockgroup switches --set gate legacy; echo $?    
 | `trader` | `trader_run.py:736 build_payload` 恒程序算法 | `program` | **`program`** |
 | `ledger` | `--commit` 恒写四表（`settle.py:78` / `settle_buys.py:697`） | `program` | **`program`** |
 | `report` | `report_run.py:114 run_report` 恒写四产物 | `program` | **`program`** |
-| `run` | `runner.py:102 run_pipeline` 恒七阶段 | `program` | **`program`** |
+| `run` | `runner.py:102 run_pipeline` 恒八阶段（2026-12-29 21:33 去邮件阶段） | `program` | **`program`** |
 
 - **裁定**：接入接线后 `switches.json` 应写成 `default="legacy"`，`modules` = `{"ingest":"legacy","collect":"program","hub":"legacy","gate":"program","screen":"program","trader":"program","ledger":"program","report":"program","run":"program"}`。`default` 保留 `legacy`（九键全部显式写出，`default` 只作缺键兜底；缺键兜底到旧路是 fail-closed 偏保守）。
 - **ADR 原文「全 legacy（等价于当前行为）」不成立**：实测 9 键中 7 键现行为已是 `program`（第 2 列）。
@@ -1529,7 +1552,7 @@ ADR 文件正文未改（非本人创建，遵守 C-01），以本节与定稿�
 | `trader` | `cli/trader_run.py:736 build_payload`（首行读 `source_of("trader")`） | 现状程序算法；消费方 `trader_run.py:99/:274`、`runner.py:937`、`report_run.py:311` 不改 | 读 legacy 三份 md → 同形 payload 并附 `"legacy_artifact": true`；缺件退 3、不可适配退 2；不回落 |
 | `ledger` | 新增 `account/ledger.py:require_ledger_writable()`（唯一读 `source_of("ledger")`）。调用点：`account/settle.py:78 settle_sells` 入口第一行、`account/settle_buys.py:697 settle_buys` 入口第一行 | 现状：`--commit` 写四表 + `account.cash_cents` | 抛 `GateFailure` 退 2；四表与 `account.cash_cents` 零写入；不加 `--commit` 的预览照常退 0 |
 | `report` | `cli/report_run.py:114 run_report`（首行分支） | 现状四产物 + 两镜像 + 自检（`:142` 起） | 立即退 0、不读输入、零文件；文本 `[report] report=legacy：跳过程序报告（不产出文件）`；JSON 单行 `{"ok": true, "exit_code": 0, "legacy": true, "skipped": true, "skip_reason": "report=legacy"}` |
-| `run` | `pipeline/runner.py:102 run_pipeline`（开头、取锁之前） | 现状七阶段 | `raise GateFailure("run=legacy：程序编排已停用；请把 switches.json 的 run 改回 program，或按模块分步执行")` → 退 **2**；不取锁、不写进度/flag、不调任何阶段 |
+| `run` | `pipeline/runner.py:102 run_pipeline`（开头、取锁之前） | 现状八阶段（2026-12-29 21:33 去邮件阶段） | `raise GateFailure("run=legacy：程序编排已停用；请把 switches.json 的 run 改回 program，或按模块分步执行")` → 退 **2**；不取锁、不写进度/flag、不调任何阶段 |
 
 **legacy 侧补充输出规格（可判）**：
 
@@ -1539,7 +1562,7 @@ ADR 文件正文未改（非本人创建，遵守 C-01），以本节与定稿�
 | `gate=legacy` | `cmd_check` 文本一行 `[check] gate=legacy：跳过程序门禁（check.run_check 未调用）`；`--json` 单行 `{"ok": true, "exit_code": 0, "as_of": "<date>", "skipped": true, "skip_reason": "gate=legacy"}`；不读 `DATA_HUB_DIR`、缺目录不报 3 |
 | `trader=legacy` | payload 多一键 `"legacy_artifact": true`（`program` 侧没有此键）。`trader_run.run_trader`、`runner._run_one_trader`（`commit` 为真且标记为真）→ `GateFailure("trader=legacy：旧 Bot 交易员产物不得落程序账本（--commit 被拒绝）")`；`settle-orders` 读到前日 `trader_<id>_<d>.json` 含该标记（含只预览）→ `GateFailure("trader=legacy：旧 Bot 产物不进入程序执行链")` |
 | `ledger=legacy` | `require_ledger_writable()` 为 `settle_sells` / `settle_buys` 入口第一行调用；`trader` / `settle-orders` / `settle-buys` / `run` 任何 `--commit` 走到写函数均 `GateFailure` 退 2、零写入 |
-| `report=legacy` 在 run | 阶段 6 `_stage_report` 认 stdout `skipped` 记 OK「report=legacy，跳过报告」；阶段 7 `_stage_gates_recheck` 整段跳过记 OK「report=legacy，跳过报告补算与复检」；阶段 8 `_stage_mail`（`:1350`）跳过记 OK「report=legacy，跳过发信」 |
+| `report=legacy` 在 run | 阶段 8 `_stage_report` 认 stdout `skipped` 记 OK「report=legacy，跳过报告」；阶段 8 之后 `_stage_gates_recheck` 整段跳过记 OK「report=legacy，跳过报告补算与复检」（不是独立阶段）。（原阶段 9 `_stage_mail` 已按 2026-12-29 21:33 用户拍板从 run 移除，不再由 run 调度；邮件模块保留。） |
 | `run=legacy` | 拒绝发生在 `run_pipeline` 取锁之前；`--json` 走 R-1 失败形态（单行四字段 `ok=false, code=gate_failure, message, exit_code=2`） |
 
 **落地时序约束**：`switches.json` 现值九键全 `legacy`（未改）。接线实现后、`switches.json` 按 §14.9.1 改前，只要实现里 `program` 成为生效值，行为即改变（如 collect 会去抓数）——**接线与 §14.9.1 初始取值必须同一次提交/同一批交付一起落地**，等价性才成立。
@@ -1583,8 +1606,8 @@ PYTHONPATH=./vendor "$PY" -m pytest tests/integration/test_switch_wiring.py -q
 | A-21 | ledger=legacy 预览 | 同命令不加 `--commit` → 退 0、零写入；回执与 ledger=program 预览**逐行相同** |
 | A-22 | report=program | fixture 输入齐备的 tmp `OUTPUTS_DIR` → `run_report` 退 0；四产物 + 两镜像存在、自检通过 |
 | A-23 | report=legacy | `run_report` 退 0；`OUTPUTS_DIR` 零新增文件；文本含 `report=legacy`；`--json` 为 `{"ok": true, "exit_code": 0, "legacy": true, "skipped": true, "skip_reason": "report=legacy"}` |
-| A-24 | report=legacy 在 run | 阶段 6 状态 OK、message 含 `report=legacy`；阶段 7 不调 `run_gates`；阶段 8 不调 `_stage_mail`（桩计数 0）；均记 OK |
-| A-25 | run=program | 基线：其余键全 program、`run_pipeline` 七阶段全部经桩调用、退 0；进度末态正常 |
+| A-24 | report=legacy 在 run | 阶段 8（报告）状态 OK、message 含 `report=legacy`；阶段 8 后复核不调 `run_gates`；阶段 1~8 全部经桩调用（2026-12-29 起桩清单含 `_stage_hubbuild`/`_stage_ingest_hub`，8 阶段不含邮件桩）；均记 OK |
+| A-25 | run=program | 基线：其余键全 program、`run_pipeline` 八阶段全部经桩调用（含 `_stage_hubbuild`、`_stage_ingest_hub`；8 阶段不含邮件阶段）、退 0；进度末态正常 |
 | A-26 | run=legacy | `run <d> --force --json` → 退 2（`gate_failure`，message 含 `run=legacy`）；取锁 0 次、进度/flag 文件零写入、各阶段 0 次调用 |
 | A-27 | 出口不被接线改变 | 接线后 `-m stockgroup switches --json` 退 0；九键齐全、`kind` 与 §14.4 常量一致；`source` 随 `switches.json` 变化（`collect` 一次 legacy、一次 program 各验一次）；`default_missing` 与 `switches_file` 照旧 |
 
@@ -1595,10 +1618,10 @@ PYTHONPATH=./vendor "$PY" -m pytest tests/integration/test_switch_wiring.py -q
 **组合约束（实现判据）**：
 
 1. **`run=legacy` 一票否决**：不论其它八键取值，退 2、不取锁、不写任何文件、不调任何阶段（A-26）。
-2. **`report=legacy` 且 `run=program`**：阶段 6 跳过记 OK；阶段 7 复检与阶段 8 发信一并跳过记 OK（§14.10 末表）。`run --json` 的阶段 message 必须如实写「report=legacy，跳过…」，不得写「4 份产物已落盘」「已发信」。
+2. **`report=legacy` 且 `run=program`**：阶段 8 跳过记 OK；阶段 8 后复核跳过记 OK（§14.10 末表）。阶段 9 发信已按 2026-12-29 21:33 用户拍板移出 run，不再有该阶段。`run --json` 的阶段 message 必须如实写「report=legacy，跳过…」，不得写「4 份产物已落盘」「已发信」。
 3. **`ledger=legacy`**：任何命令的 `--commit` 走到 `settle_sells`/`settle_buys` 即退 2、零写入（含 `account.cash_cents`）；只读预览（不带 `--commit`）照常可跑且回执与 program 侧一致（A-21）。
 4. **`trader=legacy` 的产物不得进入程序执行链**：`trader --commit` 与 `settle-orders`（任何形态）遇 `legacy_artifact: true` 一律退 2（A-17、A-18）。
-5. **`trader=legacy` 且 `gate=program`**（`run=program` 时）：阶段 5 门禁会对适配载荷照常跑等式/停损等判据，载荷缺键或不满足等式时按门禁 FAIL 非 0 退出——预期 fail-closed；该组合是否允许（或规定灰度时 trader 与 gate 必须同侧）**待开发经理拍板**（N-3）。
+5. **`trader=legacy` 且 `gate=program`**（`run=program` 时）：阶段 7 门禁会对适配载荷照常跑等式/停损等判据，载荷缺键或不满足等式时按门禁 FAIL 非 0 退出——预期 fail-closed；该组合是否允许（或规定灰度时 trader 与 gate 必须同侧）**待开发经理拍板**（N-3）。
 6. **`screen=legacy` 且 `trader=program`**：`trader` / `report` 读的必是 `data/outputs/<d>/screen_<d>.json`（适配器写出的同名同形产物）；该文件缺失/格式坏由下游按既有数据缺失/门禁失败口径退出，不隐式找回 `program` 结果。反之 `screen=program` 也不读 Bot 产物。
 
 **未决 / 新增问题清单**：
@@ -1606,8 +1629,8 @@ PYTHONPATH=./vendor "$PY" -m pytest tests/integration/test_switch_wiring.py -q
 | # | 问题 | 证据缺口 / 现状 | 需要谁定 |
 |---|---|---|---|
 | N-1 | `screen` / `trader` 的 legacy 内容字段映射（`tiered_*.json` / 三份 md → 程序产物） | **N-1 已定稿（2026-12-16 W256，样本 20261211 实测）**：逐字段映射见 §14.13 与 `docs/架构/legacy产物字段映射定稿_20261216.md`；A-13 / A-16 正向断言生效；真实成交行/右长通过名单等样本未覆盖项仍 fail-closed 退 2 | **已完成（技术架构师 W256，样本由开发经理复制到 `docs/需求/legacy样本/20261211/`；原「待用户复制后再定」阻塞解除）** |
-| N-2 | `gate=legacy` 在 `run` 中跳过阶段 2/5/7 是否批准 | ADR §5.2 只写「`cmd_check` 一次都没被调用」；本定稿扩展为 run 内三处全跳过（否则门禁只关一半是假开关） | **已批准（开发经理 2026-12-16）：四处全跳过、各记 OK，阶段 message 含 `gate=legacy`** |
-| N-3 | `trader=legacy` + `gate=program` 组合是否允许 | 组合下阶段 5 门禁可能对适配载荷 FAIL；允许并接受 FAIL，或禁止组合，都需拍板 | **已裁定（开发经理 2026-12-16）：允许组合、不禁止；门禁照常对适配载荷计算，FAIL 即预期 fail-closed、不加特殊处理** |
+| N-2 | `gate=legacy` 在 `run` 中跳过阶段 4/7（2026-12-29 21:33 去邮件阶段后为 8 阶段，原 9 阶段写 4/7/9；再原七阶段为 2/5/7）是否批准 | ADR §5.2 只写「`cmd_check` 一次都没被调用」；本定稿扩展为 run 内三处全跳过（否则门禁只关一半是假开关）。另：2026-12-29 新增 `hub=legacy` 时跳过阶段 2「派生层生产」与阶段 3「派生层灌库」（记 `SKIP`，开发经理 Q-2 拍板，见命令 9 Q-43 行与设计文档 `docs/架构/设计_20261229_按钮链路接入派生层.md`） | **已批准（开发经理 2026-12-16）：四处全跳过、各记 OK，阶段 message 含 `gate=legacy`；2026-12-29 起 hub=legacy 两阶段记 SKIP（Q-2）** |
+| N-3 | `trader=legacy` + `gate=program` 组合是否允许 | 组合下阶段 7 门禁可能对适配载荷 FAIL；允许并接受 FAIL，或禁止组合，都需拍板 | **已裁定（开发经理 2026-12-16）：允许组合、不禁止；门禁照常对适配载荷计算，FAIL 即预期 fail-closed、不加特殊处理** |
 | N-4 | 回写 `ADR_20261210_模块开关G-03.md` §3.3 与 §八 Q-3/Q-4 | ADR 非本人创建（C-01 不直接改）；定稿在本文 §14.9~§14.12 与 `docs/架构/G-03模块开关接线定稿_20261216.md` | **已完成（开发经理 2026-12-16 回写 ADR §3.3 与 §八 Q-3/Q-4）** |
 | N-5 | §14.9.1 初始取值的落地时机与执行人 | `switches.json` 现值九键全 `legacy`（未改）；接线与取值必须同批落地，否则等价性不成立（§14.10 末） | **已落地（开发经理 2026-12-16 改 `switches.json` 为 Q-3 取值：ingest/hub=legacy，其余七键 program；已用 `switches --json` 实测退 0）** |
 | N-6 | `switches.json` 缺 `default` 时兜底 `program` 与「缺键偏保守用 legacy」并存 | 实现未改（仍按 §14.5 回退 `program`）；本定稿只要求九个键显式写出，不改缺省语义 | 无需拍板，记录口径 |
@@ -1766,7 +1789,7 @@ $PY -m stockgroup settle-orders right 2026-12-04 --db tmp/w237copy.db; echo $?
 
 - **`untouched` 与 `deferred` 的划分是否够用**：本节把「B 类当日未触及」与「停牌或 A 类待执行」分开列。若实现方认为还需要「已作废待覆盖」单独一档，须先回头改本节，不许在代码里加第五个键再倒填。
 - **回执行数形态**：文本模式目前只定「一行摘要 + 逐条明细」，**具体措辞未写死**（JSON 才是判据面）。若要像 `check` 那样逐行定文案，须另立一节。
-- **该命令是否要进 `run`**：**已由 §11.1 P-2 与本节 §15.1 定死「不进」**。若将来要接，必须先改 `plan.md` 的性能预算与 `cli-contracts.md` 命令 9 的七阶段表，不是本命令能自行决定的事。
+- **该命令是否要进 `run`**：**已由 §11.1 P-2 与本节 §15.1 定死「不进」**（settle-orders / settle-buys 落库命令本身仍不进 run，P-2「run 不传 `--commit`」未被推翻）。若将来要接，必须先改 `plan.md` 的性能预算与 `cli-contracts.md` 命令 9 的阶段表（2026-12-29 21:33 起为八阶段表，邮件阶段已移除）。**注意**：§11.1 P-2 是对 `--commit` 的裁定，与 2026-12-29 Q-43 推翻「派生层不进 run」是两件事；本命令不进 run 的结论不变。
 
 ---
 
@@ -2398,7 +2421,7 @@ W1 实跑结果（2026-12-24 开发经理复核，回执 `docs/开发/_回执_20
 | `exit_code` | int | 透传失败阶段码 `1`/`2`/`3`，全成功 `0` |
 | `as_of` | string | 跑批日 |
 | `stages` | array | 每阶段 `{"name","status","elapsed_sec"[,"detail"]}`，`status` 取 `"OK"`/`"FAIL"`/`"SKIP"`（**与 `run_progress.json` 同一套枚举**，见 §9.1；`PENDING`/`RUNNING` 只出现在进度文件里，**不会**出现在 `--json` 结果里——`--json` 是跑完之后的一次性结果，未跑到的下游阶段必须在此**剔掉**而不是原样照搬） |
-| `stages[].name` | string | **逐字取 §9.1 的 7 个阶段名**：`采集行情`/`数据门禁`/`选股`/`交易员决策`/`全轮校验`/`报告`/`邮件` |
+| `stages[].name` | string | **逐字取 §9.1 的 8 个阶段名**：`采集行情`/`派生层生产`/`派生层灌库`/`数据门禁`/`选股`/`交易员决策`/`全轮校验`/`报告`（2026-12-29 21:33 起不含`邮件`） |
 | `stages[].detail` | string | 仅 `status` 为 `OK`/`FAIL` 时出现，取该阶段的 `message` 原文；`SKIP` 不带 |
 | `total_elapsed_sec` | float | 总耗时，判据 `< 1500` |
 | `failed_json` | string\|null | 失败时 `FAILED.json` 路径；成功为 `null` |
@@ -2414,7 +2437,7 @@ W1 实跑结果（2026-12-24 开发经理复核，回执 `docs/开发/_回执_20
 |---|---|---|
 | `as_of` | string | 跑批日（`YYYY-MM-DD`） |
 | `tz` | string | 恒 `"UTC"`（与进度文件同口径） |
-| `stage` | string | 失败阶段名，逐字取 §9.1 的 7 个名字 |
+| `stage` | string | 失败阶段名，逐字取 §9.1 的 8 个名字（2026-12-29 21:33 起不含`邮件`） |
 | `code` | string | 失败码：`data_missing` / `gate_failure` / `fetch_failed` / `usage_error` |
 | `message` | string | 失败原因原文 |
 | `exit_code` | int | 该阶段应透传的退出码 `1`/`2`/`3` |

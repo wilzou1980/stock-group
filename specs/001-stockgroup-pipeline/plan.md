@@ -44,7 +44,7 @@ python -m stockgroup run 2026-12-04
 | **Testing** | **pytest 9.2.0（vendor）**；文件 `tests/test_<模块名>.py`、函数 `test_<被测行为>` | 规范 3.2-12 强制 pytest，禁 `pytest.skip` 掉失败用例；vendor 模式已实测 `pytest 9.2.0` 可跑 |
 | **Target Platform** | Windows 10 单机，`D:\AI文档\软件开发` 本地目录 | 用户 2026-12-04「本地运行即可」 |
 | **Project Type** | **CLI 单进程**（`python -m stockgroup`）跑业务流水线；**另有 UI 层**：本机桌面看板，标准库 `http.server` 托管、只绑 `127.0.0.1`、零第三方依赖（用户 2026-12-05 拍板 B、2026-12-07 确认「本项目需要 UI」）。业务侧无服务，UI 侧有本地端口 | 需求 §1.6 原「无 Web」句已于 2026-12-07 由用户推翻，见 `docs/需求/需求_20261206_web端与灰度替换.md` §五 |
-| **Performance Goals** | 单日全流水线 **≤ 25 分钟**（现状 19:30 起跑、20:00 前交付 = 30 分钟窗口）；SQLite 灌库 **< 180 s**、全池查询 **< 2 s**、库 **< 800 MB**（双库各判，见 cli-contracts §命令 11） | 【实测】collector 全池 514.1 s；最终版灌库 82.67 s、库 409.2 MB、查询 0.0244 s |
+| **Performance Goals** | 单日全流水线 **≤ 25 分钟**（现状 19:30 起跑、20:00 前交付 = 30 分钟窗口）；SQLite 灌库 **< 180 s**、全池查询 **< 2 s**、库 **< 800 MB**（双库各判，见 cli-contracts §命令 11） | 【实测】collector 全池 514.1 s；最终版灌库 82.67 s、库 409.2 MB、查询 0.0244 s。**风险注记（2026-12-29，预算不改）**：`run` 已纳入 `build-hub`（实测 426.6 s）+`ingest-hub`（21.5 s），常态合计 ≈13.3 分钟在预算内；最坏组合（采集 910 s + build-hub 675 s + 其它 ≈90 s ≈ **28.3 分钟**）可能超 25 分钟，为已知风险项、未写成已通过，见 `docs/架构/设计_20261229_按钮链路接入派生层.md` §八 |
 | **Constraints** | ①`D:\AI文档\BOT` 只读 ②断言不得注释掉 ③一封定稿禁止重发 ④跨日口径不一致必须拒绝比较 ⑤金额整数分、时间 UTC TEXT、连接必须有 `PRAGMA foreign_keys=ON` | 需求 §5.3 红线 5 条；规范 3.1-1/6 |
 | **Scale/Scope** | 全池 4,606 只 / 可交易池 **4,423**（12-04）/ 单只 640 根 / 3 账户。日 K 行数**不写死**（2026-12-09 实测 2,907,003 = daily 2,899,963 + etf 3,200 + index 3,840，只作记录）：每交易日 +3 行的来源是 157 只未满 640 根的次新股，已满 640 根的 4,449 只净增 0 | 【实测】`可交易池_20261204.csv` 4,423 行；12-09 `ingest --all` 4,617 文件 2,907,003 行；行数漂移机制见 `docs/测试/_回执_20261209_W97.md` |
 
@@ -159,7 +159,7 @@ stockgroup/                      # 主包，运行时零第三方依赖
 │   ├── fundamental.py           # F1~F4（F2 取 derived 的 deduct_q/deduct_qoq）
 │   └── money_tech.py            # M1~M3（含 m1_mode 三支）+ P1~P3 + 涨跌停
 ├── pipeline/                    # 流水线层
-│   ├── runner.py                # 阶段编排（7 阶段，含采集行情）、锁、skip flag
+│   ├── runner.py                # 阶段编排（8 阶段，含采集行情、派生层生产、派生层灌库；2026-12-29 21:33 起不含邮件阶段）、锁、skip flag
 │   ├── progress.py              # 进度文件写者：每阶段两次原子写 data/outputs/<d>/run_progress.json（UI 唯一进度来源，契约见 cli-contracts.md §9.1）
 │   └── gates.py                 # 跨阶段门禁与漏斗闭合
 ├── report/                      # 报告层
