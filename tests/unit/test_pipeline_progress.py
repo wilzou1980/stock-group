@@ -3,7 +3,7 @@
 功能：
     钉住 W252 验收发现的毫秒级观察项：`run_pipeline` 取锁后写出的第一版
     `run_progress.json` 里，`current_stage="采集行情"` 时该项 `stages[0].status`
-    必须是 `RUNNING`、其余六项 `PENDING`（契约 §9.1「overall_status=RUNNING」
+    必须是 `RUNNING`、其余七项 `PENDING`（契约 §9.1「overall_status=RUNNING」
     一行括号内的口径）。同时逐版检查「`current_stage` 非 null ⇒ 对应阶段是
     `RUNNING`；`current_stage` 为 null ⇒ 没有任何 `RUNNING`」这条不变量。
 
@@ -40,6 +40,8 @@ from stockgroup.pipeline.progress import (
     STAGE_CHECK,
     STAGE_COLLECT,
     STAGE_GATES,
+    STAGE_HUBBUILD,
+    STAGE_INGEST_HUB,
     STAGE_NAMES,
     STAGE_REPORT,
     STAGE_SCREEN,
@@ -56,15 +58,17 @@ CASE_ROOT: Path = (
 AS_OF: date = date(2026, 12, 4)
 COMPACT: str = "20261204"
 
-# 契约 §9.1 的七阶段名，逐字照抄（不从被测常量读取，防改名后用例跟着绿）
+# 契约 §9.1 的八阶段名，逐字照抄（不从被测常量读取，防改名后用例跟着绿；
+# W282 照契约新阶段表补了「派生层生产」「派生层灌库」，去掉了「邮件」）
 CONTRACT_STAGE_NAMES: tuple[str, ...] = (
     "采集行情",
+    "派生层生产",
+    "派生层灌库",
     "数据门禁",
     "选股",
     "交易员决策",
     "全轮校验",
     "报告",
-    "邮件",
 )
 
 # 契约 §9.1 要求的首版形态：当前阶段是采集行情，动作摘要是采集动作
@@ -170,7 +174,7 @@ def _recheck_stub(progress: Any, outcome: Any, *_a: Any, **_kw: Any) -> bool:
 
 
 def _install_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """把六个业务阶段与复核换成短替身；邮件段保留真实实现（无 --send-mail 记 SKIP）。
+    """把八个业务阶段与复核换成短替身（W282 起含派生层生产、派生层灌库两步）。
 
     参数：
         monkeypatch: pytest 补丁器。
@@ -182,6 +186,8 @@ def _install_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
     副作用：替换 runner 模块内阶段函数。
     """
     plan: tuple[tuple[str, str], ...] = (
+        ("_stage_hubbuild", STAGE_HUBBUILD),
+        ("_stage_ingest_hub", STAGE_INGEST_HUB),
         ("_stage_check", STAGE_CHECK),
         ("_stage_screen", STAGE_SCREEN),
         ("_stage_traders", STAGE_TRADERS),
@@ -262,7 +268,7 @@ def _assert_consistent(version: dict[str, Any], index: int) -> None:
         )
         return
     assert current in by_name, (
-        f"第 {index + 1} 版 current_stage={current} 不是七阶段之一"
+        f"第 {index + 1} 版 current_stage={current} 不是八阶段之一"
     )
     assert by_name[current]["status"] == "RUNNING", (
         f"第 {index + 1} 版 current_stage={current} 但该项状态为 "
@@ -386,6 +392,8 @@ def test_every_written_version_keeps_current_stage_consistent(
     statuses = {item["name"]: item["status"] for item in last["stages"]}
     assert statuses[STAGE_COLLECT] == "OK"
     assert statuses[STAGE_GATES] == "OK"
-    assert statuses["邮件"] == "SKIP"
+    assert statuses[STAGE_HUBBUILD] == "OK"
+    assert statuses[STAGE_INGEST_HUB] == "OK"
+    assert "邮件" not in statuses, "邮件阶段已移出 run 编排，不得再出现在进度里"
     assert all(st in ("OK", "SKIP") for st in statuses.values())
     assert all(item["name"] in STAGE_NAMES for item in last["stages"])

@@ -1,15 +1,17 @@
 """pipeline/runner.py 行为回归：取锁、当日完成、阶段推进与失败传播。
 
 功能：
-    把 W184（docs/测试/_回执_20261212_W184.md）用一次性脚本验过的七条 K 判据
+    把 W184（docs/测试/_回执_20261212_W184.md）用一次性脚本验过的 K 判据
     固化成可重复运行的 pytest 用例。此前仓库只有 test_contract_surface.py 的
     「模块可导入」检查，runner 的取锁/推进/退码全无自动回归保护。
 
     隔离：monkeypatch config.OUTPUTS_DIR / TMP_DIR / DB_PATH 到 tmp_path，
-    并把八个阶段全换成短替身（采集真跑要 400~900 秒），绝不碰 data/stockgroup.db。
+    并把八个阶段全换成短替身（采集真跑要 400~900 秒；W282 起另两个派生层阶段
+    也换成替身，防真跑 build-hub / ingest-hub 的 12 份产物），绝不碰
+    data/stockgroup.db。
 
 依据：specs/001-stockgroup-pipeline/contracts/cli-contracts.md 命令 9 与 §9.1
-      （七阶段名、取锁失败一个字节都不写、下游记 PENDING 不记 SKIP、--json 单行）。
+      （八阶段名、取锁失败一个字节都不写、下游记 PENDING 不记 SKIP、--json 单行）。
 """
 
 from __future__ import annotations
@@ -31,7 +33,8 @@ from stockgroup.pipeline.progress import (
     STAGE_CHECK,
     STAGE_COLLECT,
     STAGE_GATES,
-    STAGE_MAIL,
+    STAGE_HUBBUILD,
+    STAGE_INGEST_HUB,
     STAGE_NAMES,
     STAGE_REPORT,
     STAGE_SCREEN,
@@ -41,16 +44,18 @@ from stockgroup.pipeline.progress import (
 AS_OF = date(2026, 12, 4)
 COMPACT = "20261204"
 
-# 契约 cli-contracts.md §9.1 的七阶段名，逐字照抄、顺序即执行顺序。
+# 契约 cli-contracts.md §9.1 的八阶段名，逐字照抄、顺序即执行顺序。
 # 这是判据本身，不从被测代码读取，避免被测代码改名后用例跟着绿。
+# W282：2026-12-29 21:33 拍板把邮件阶段移出 run，并接入派生层两阶段。
 CONTRACT_STAGE_NAMES: tuple[str, ...] = (
     "采集行情",
+    "派生层生产",
+    "派生层灌库",
     "数据门禁",
     "选股",
     "交易员决策",
     "全轮校验",
     "报告",
-    "邮件",
 )
 
 
@@ -107,16 +112,38 @@ def _recheck_stub(progress: Any, outcome: Any, *_a: Any, **_kw: Any) -> bool:
     return True
 
 
-def _install_ok_stages(monkeypatch: pytest.MonkeyPatch) -> None:
-    """把阶段 1~6 与复核换成短替身；阶段 7（邮件）保留真实实现以验 SKIP 态。"""
-    for fn_name, stage in (
+def _install_ok_stages(
+    monkeypatch: pytest.MonkeyPatch, *, stub_hub: bool = True
+) -> None:
+    """把八个阶段与复核换成短替身。
+
+    参数：
+        monkeypatch: pytest 补丁器。
+        stub_hub: 是否也把派生层生产、派生层灌库两阶段换掉；传 False 时这两项
+            跑真实实现（在 hub=legacy 下验 SKIP 态）。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：替换 runner 模块内阶段函数。
+    """
+    pairs: list[tuple[str, str]] = [
         ("_stage_collect", STAGE_COLLECT),
         ("_stage_check", STAGE_CHECK),
         ("_stage_screen", STAGE_SCREEN),
         ("_stage_traders", STAGE_TRADERS),
         ("_stage_gates", STAGE_GATES),
         ("_stage_report", STAGE_REPORT),
-    ):
+    ]
+    if stub_hub:
+        pairs.extend(
+            [
+                ("_stage_hubbuild", STAGE_HUBBUILD),
+                ("_stage_ingest_hub", STAGE_INGEST_HUB),
+            ]
+        )
+    for fn_name, stage in pairs:
         monkeypatch.setattr(runner, fn_name, _ok_stage(stage))
     monkeypatch.setattr(runner, "_stage_gates_recheck", _recheck_stub)
 
@@ -216,7 +243,7 @@ def test_success_releases_lock_and_writes_flag(
 def test_midstage_failure_leaves_downstream_pending_and_writes_failed_json(
     sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """B-1：阶段 2 失败 → 该阶段 FAIL、下游 5 项 PENDING（不是 SKIP）、FAILED.json 八字段齐。"""
+    """B-1：数据门禁失败 → 该阶段 FAIL、下游 4 项 PENDING（不是 SKIP）、FAILED.json 八字段齐。"""
     _install_ok_stages(monkeypatch)
 
     def fail_check(progress: Any, outcome: Any, *_a: Any, **_kw: Any) -> bool:
@@ -240,8 +267,10 @@ def test_midstage_failure_leaves_downstream_pending_and_writes_failed_json(
     }
     statuses = {item["name"]: item["status"] for item in progress["stages"]}
     assert statuses[STAGE_COLLECT] == "OK"
+    assert statuses[STAGE_HUBBUILD] == "OK"
+    assert statuses[STAGE_INGEST_HUB] == "OK"
     assert statuses[STAGE_CHECK] == "FAIL"
-    for name in (STAGE_SCREEN, STAGE_TRADERS, STAGE_GATES, STAGE_REPORT, STAGE_MAIL):
+    for name in (STAGE_SCREEN, STAGE_TRADERS, STAGE_GATES, STAGE_REPORT):
         assert statuses[name] == "PENDING", (
             f"{name} 应为 PENDING，实得 {statuses[name]}"
         )
@@ -262,7 +291,7 @@ def test_midstage_failure_leaves_downstream_pending_and_writes_failed_json(
     assert failed["stage"] == STAGE_CHECK
     assert failed["code"] == "gate_failure"
     assert failed["exit_code"] == 2
-    assert len(failed["stages"]) == 7
+    assert len(failed["stages"]) == 8
 
 
 def test_json_stdout_is_exactly_one_line_and_human_log_goes_stderr(
@@ -290,7 +319,7 @@ def test_json_stdout_is_exactly_one_line_and_human_log_goes_stderr(
 def test_stage_names_and_order_match_contract(
     sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """B-3：七阶段名与顺序与契约 §9.1 逐字一致（常量层 + 落盘层双验）。"""
+    """B-3：八阶段名与顺序与契约 §9.1 逐字一致（常量层 + 落盘层双验）。"""
     _install_ok_stages(monkeypatch)
 
     assert STAGE_NAMES == CONTRACT_STAGE_NAMES, "progress 常量与契约阶段名/顺序漂移"
@@ -303,9 +332,22 @@ def test_skip_is_independent_state_not_failure(
     sandbox: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
-    """C-2（runner 侧）：未给 --send-mail 的邮件段记 SKIP，与 FAIL 并列、不算失败。"""
-    _install_ok_stages(monkeypatch)
+    """C-2（runner 侧）：hub=legacy 时派生层两阶段记 SKIP，与 FAIL 并列、不算失败。
+
+    2026-12-29 21:33 起邮件阶段已移出 run 编排，SKIP 态改由派生层两阶段在
+    hub=legacy 下承载（此时两阶段不换替身，跑真实实现以验 SKIP 文案）。
+    """
+    switches = tmp_path / "switches.json"
+    switches.write_text(
+        json.dumps(
+            {"default": "program", "modules": {"hub": "legacy"}}, ensure_ascii=False
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config, "SWITCHES_FILE", switches)
+    _install_ok_stages(monkeypatch, stub_hub=False)
 
     code = runner.run_pipeline(_args(sandbox, send_mail=False))
     captured = capsys.readouterr()
@@ -313,7 +355,13 @@ def test_skip_is_independent_state_not_failure(
     statuses = {item["name"]: item["status"] for item in progress["stages"]}
 
     assert code == 0
-    assert statuses[STAGE_MAIL] == "SKIP", f"邮件应为 SKIP，实得 {statuses[STAGE_MAIL]}"
+    assert statuses[STAGE_HUBBUILD] == "SKIP", (
+        f"派生层生产应为 SKIP，实得 {statuses[STAGE_HUBBUILD]}"
+    )
+    assert statuses[STAGE_INGEST_HUB] == "SKIP", (
+        f"派生层灌库应为 SKIP，实得 {statuses[STAGE_INGEST_HUB]}"
+    )
+    assert "邮件" not in statuses, "邮件阶段已移出 run 编排"
     assert "SKIP" in captured.out, (
         f"非 --json 模式人读日志应走 stdout，实得 {captured!r}"
     )

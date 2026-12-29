@@ -1141,7 +1141,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
         异常：内部异常转 500。
         副作用：起一个 CLI 子进程；写库、进度文件与 skip flag 均由该子进程按
                 `--commit` 契约完成，HTTP 处理器本身不直接写库、不碰 CLI 的锁文件。
-                 终止端点会杀子进程并按快照还原库与当日产物。
+                 终止端点会杀子进程并按快照还原库、当日产物、采集目录与派生层
+                 （`data/hub` 与 `data/stockgroup_hub.db`）。
         """
         raw_path = urlsplit(self.path).path
         path = unquote(raw_path)
@@ -1257,13 +1258,15 @@ class _BoardHandler(BaseHTTPRequestHandler):
               ① 没有「本界面启动」的记录 → 409，绝不误杀别的进程；
               ② 子进程已自行结束 → 409，且明确说明「未做任何回滚」；
               ③ 子进程还活着 → terminate（grace 秒后 kill），再按启动前快照
-                 还原整库、`<跑批日>` 产物目录与采集落盘目录，并把 `.lock` 与
+                 还原整库、`<跑批日>` 产物目录、采集落盘目录、派生层目录
+                 `data/hub` 与派生层库 `data/stockgroup_hub.db`，并把 `.lock` 与
                  当日完成标记**还原成跑前状态**（跑前有就放回，没有才删）；
               ④ 回滚是否成功如实写进响应，成功才报 `rolled_back=true`。
         参数：无（从 self.server 取启动记录）。
         返回：无。
         异常：无（快照还原失败转 500 并如实说明「库未还原」）。
-        副作用：杀子进程；覆盖 `config.DB_PATH`；删除/还原产物目录与锁文件。
+        副作用：杀子进程；覆盖 `config.DB_PATH`；删除/还原产物目录、采集目录、
+              派生层目录与派生层库、锁文件。
         """
         record = _read_launch_record(self.server)
         if record is None:
@@ -1294,6 +1297,9 @@ class _BoardHandler(BaseHTTPRequestHandler):
                     "db_restored": False,
                     "outputs_action": "kept",
                     "collect_action": "kept",
+                    "hub_action": "kept",
+                    "hub_db_restored": False,
+                    "hub_db_sha256": "",
                     "removed_files": [],
                     "restored_files": [],
                     "db_sha256": "",
@@ -1330,12 +1336,17 @@ class _BoardHandler(BaseHTTPRequestHandler):
                     "ok": True,
                     "aborted": True,
                     "rolled_back": bool(facts.get("db_restored"))
-                    or facts.get("outputs_action") in ("restored", "removed"),
+                    or facts.get("outputs_action") in ("restored", "removed")
+                    or bool(facts.get("hub_db_restored"))
+                    or facts.get("hub_action") in ("restored", "removed"),
                     "as_of": as_of,
                     "exit_code": exit_code,
                     "db_restored": facts.get("db_restored"),
                     "outputs_action": facts.get("outputs_action"),
                     "collect_action": facts.get("collect_action"),
+                    "hub_action": facts.get("hub_action"),
+                    "hub_db_restored": facts.get("hub_db_restored"),
+                    "hub_db_sha256": facts.get("hub_db_sha256"),
                     "removed_files": facts.get("removed_files"),
                     "restored_files": facts.get("restored_files"),
                     "reason": "已终止并回滚到启动前状态",
@@ -1368,7 +1379,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
     def _launch_or_reject(self, as_of: str, lock_path: Path, command: str) -> None:
         """真起子进程并在确认取到 CLI 锁后回 202；任何不确定都如实拒。
 
-        功能：② 锁已在 → 409；③ 拍启动前快照（库 + 当日产物）；④ Popen 失败 → 500；
+        功能：② 锁已在 → 409；③ 拍启动前快照（库 + 当日产物 + 采集目录 + 派生层
+              两块）；④ Popen 失败 → 500；
               ⑤ 起不来锁 → 409/500（并把没用上的快照丢掉）；⑥ 拿到锁 → 202，
               同时记下子进程句柄与快照供 /api/run/abort 使用。
               所有判断都以 CLI 的 `.lock` 为准，不拿 `Popen` 返回对象成功冒充
@@ -1379,7 +1391,8 @@ class _BoardHandler(BaseHTTPRequestHandler):
             command: 命令行文本（仅用于回包展示）。
         返回：无。
         异常：OSError / ValueError / sqlite3.Error 由调用方兜底。
-        副作用：拍一份快照（复制整库与当日产物）并裁到 3 份；起子进程；写响应。
+        副作用：拍一份快照（复制整库、当日产物、采集目录、`data/hub` 与
+              `data/stockgroup_hub.db`）并裁到 3 份；起子进程；写响应。
         """
         if lock_path.is_file():
             self._reply_run_failure(

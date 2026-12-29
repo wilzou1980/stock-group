@@ -34,15 +34,16 @@ PROGRESS_STALL_SECONDS: int = 1800
 # gaps 文件名的严格形状：gaps_<8位日期>，不含 gaps_financial_<日期> 等派生缺口
 _GAPS_STEM_RE = re.compile(r"gaps_(\d{8})")
 
-# 七阶段名：逐字取 cli-contracts.md §9.1，不许改写
+# 八阶段名：逐字取 cli-contracts.md §9.1，不许改写（2026-12-29 起邮件阶段移出 run）
 STAGE_NAMES: tuple[str, ...] = (
     "采集行情",
+    "派生层生产",
+    "派生层灌库",
     "数据门禁",
     "选股",
     "交易员决策",
     "全轮校验",
     "报告",
-    "邮件",
 )
 
 
@@ -911,7 +912,7 @@ def collect_snapshot() -> dict[str, Any]:
           "trade_meta": read_trade_data_meta 结果,
           "progress": read_run_progress 结果,
           "gaps": read_gaps_files 结果,
-          "stages": 七阶段名元组,
+          "stages": 八阶段名元组,
         }
         两个日期必须分开：as_of 回答「数据到哪天」，run_date 回答「哪一天跑批」。
         用户 2026-12-12 拍板看板默认显示 12-09（bar 最新交易日），而进度文件

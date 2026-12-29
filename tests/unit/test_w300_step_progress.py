@@ -33,7 +33,8 @@ from stockgroup.pipeline import runner
 from stockgroup.pipeline.progress import (
     PROGRESS_FILE_NAME,
     STAGE_COLLECT,
-    STAGE_MAIL,
+    STAGE_HUBBUILD,
+    STAGE_INGEST_HUB,
     STAGE_NAMES,
     STAGE_TRADERS,
     RunProgress,
@@ -177,7 +178,7 @@ def _fake_kline(prefix_code: str) -> list[dict[str, str]]:
 
 
 def test_blank_stage_has_progress_zero_of_one() -> None:
-    """① 七个未开始阶段都带 progress=0/1，六个既有字段与 PENDING 语义不变。
+    """① 八个未开始阶段都带 progress=0/1，六个既有字段与 PENDING 语义不变。
 
     参数：无。
 
@@ -236,14 +237,21 @@ def test_begin_set_progress_end_and_skip_land_on_disk(case_dir: Path) -> None:
     assert stage["status"] == "OK"
     assert stage["progress"] == {"done": TRADER_COUNT, "total": TRADER_COUNT}
 
-    progress.begin(STAGE_MAIL, "发邮件")
-    progress.skip(STAGE_MAIL, "未给 --send-mail")
-    stage = _stage_of(json.loads(target.read_text(encoding="utf-8")), STAGE_MAIL)
+    # W282：邮件阶段已移出 run 编排，SKIP 态改用派生层两阶段验（hub=legacy 即 SKIP）
+    progress.begin(STAGE_HUBBUILD, "生产当日派生层数据")
+    progress.skip(STAGE_HUBBUILD, "hub=legacy：跳过派生层生产")
+    stage = _stage_of(json.loads(target.read_text(encoding="utf-8")), STAGE_HUBBUILD)
+    assert stage["status"] == "SKIP"
+    assert stage["progress"] == {"done": 1, "total": 1}
+
+    progress.begin(STAGE_INGEST_HUB, "灌入当日派生层库")
+    progress.skip(STAGE_INGEST_HUB, "hub=legacy：跳过派生层灌库")
+    stage = _stage_of(json.loads(target.read_text(encoding="utf-8")), STAGE_INGEST_HUB)
     assert stage["status"] == "SKIP"
     assert stage["progress"] == {"done": 1, "total": 1}
 
     with pytest.raises(ValueError):
-        progress.begin(STAGE_MAIL, "非法 total", total=0)
+        progress.begin(STAGE_HUBBUILD, "非法 total", total=0)
     with pytest.raises(ValueError):
         progress.set_progress(STAGE_TRADERS, TRADER_COUNT + 1, TRADER_COUNT)
     with pytest.raises(TypeError):

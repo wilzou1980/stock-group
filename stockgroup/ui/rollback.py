@@ -8,10 +8,16 @@
 
 边界：
     - 快照落在 `data/tmp/rollback/<跑批日>_<时间戳>/`，不进 `data/outputs/`；
-    - 还原范围 = 库文件 + `<跑批日>` 产物目录 + 采集落盘目录 + 当日锁与「已完成」标记；
+    - 还原范围 = 库文件 + `<跑批日>` 产物目录 + 采集落盘目录 + 派生层目录
+      （`config.DATA_HUB_BUILT_DIR`）+ 派生层库（`config.HUB_DB_PATH`）+ 当日锁与
+      「已完成」标记；
       采集落盘目录（`config.COLLECT_OUT_DIR`，即 `data/collect/`）**要还原**——
       需求 §一④ 的口径是「回滚今天的所有操作」，产物回了而 `collect/` 没回，
       库里读的源与盘上的源就不自洽（W136 真机实测：`universe.csv` 被重写却没被还原）；
+      派生层两块是 W282 按需求 B-06 扩进来的：`run` 新增「派生层生产」「派生层灌库」
+      两阶段会写 `data/hub` 与 `data/stockgroup_hub.db`，回滚必须一并还原到点击前。
+      `prepare` 只认自产目录 `config.DATA_HUB_BUILT_DIR`——`config.hub_root()` 在
+      legacy 时指向 BOT 只读区，legacy 下也不复制/删除它；
     - 复制/还原失败即抛 `OSError` 或 `sqlite3.Error`，由调用方转成 HTTP 500，
       绝不静默当成「已回滚」。
 """
@@ -61,6 +67,14 @@ class Snapshot:
         skip_flag_existed: 启动前 `skip_daily_<跑批日>.flag` 是否存在。
         lock_copy: 当日锁副本；启动前不存在时为 None。
         lock_existed: 启动前 `.lock` 是否存在。
+        hub_copy: 派生层目录副本（快照内 `hub/`）；启动前不存在时为 None。
+        hub_existed: 启动前 `config.DATA_HUB_BUILT_DIR` 是否存在。
+        hub_db_copy: 派生层库副本（快照内 `stockgroup_hub.db`）；启动前不存在时为 None。
+        hub_db_existed: 启动前 `config.HUB_DB_PATH` 是否存在。
+        hub_tracked: 这份快照是否拍过派生层两块（W282 起 `prepare()` 一律记 True）。
+            只看四个 hub 字段不够：「跑前两块都不存在」时四个字段全是默认值，
+            与 W282 之前的旧快照分辨不开，旧快照不动的判据会把本次新造的派生层
+            目录与库留下来，回滚就不彻底；故另记一个显式标记。
 
     说明：本类是纯数据，不带行为；所有副作用都在模块函数里，便于测试替换。
           三个「是否存在」的布尔值是 W136 补的：跑前就有的标记/锁必须**还原**，
@@ -80,6 +94,11 @@ class Snapshot:
     skip_flag_existed: bool = False
     lock_copy: Path | None = None
     lock_existed: bool = False
+    hub_copy: Path | None = None
+    hub_existed: bool = False
+    hub_db_copy: Path | None = None
+    hub_db_existed: bool = False
+    hub_tracked: bool = False
 
 
 def snapshot_root() -> Path:
@@ -147,6 +166,31 @@ def collect_dir_of() -> Path:
     副作用：无（只读模块常量）。
     """
     return Path(config.COLLECT_OUT_DIR)
+
+
+def hub_dir_of() -> Path:
+    """返回派生层目录（即 `data/hub`，自产目录）。
+
+    功能：只用 `config.DATA_HUB_BUILT_DIR`（自产目录），不用 `config.hub_root()`
+          ——后者在 legacy 时指向 BOT 只读区，回滚绝不能去复制或删除它。
+    参数：无。
+    返回：派生层目录 Path。
+    异常：无。
+    副作用：无（只读模块常量）。
+    """
+    return Path(config.DATA_HUB_BUILT_DIR)
+
+
+def hub_db_path_of() -> Path:
+    """返回派生层库文件路径（即 `data/stockgroup_hub.db`）。
+
+    功能：把「派生层库在哪」收敛到一处，快照与还原共用同一口径。
+    参数：无。
+    返回：派生层库 Path。
+    异常：无。
+    副作用：无（只读模块常量）。
+    """
+    return Path(config.HUB_DB_PATH)
 
 
 def _state_copy(dir_path: Path, name: str) -> Path:
@@ -274,6 +318,22 @@ def prepare(as_of: str, run_compact: str) -> Snapshot:
         collect_copy = dir_path / "collect"
         shutil.copytree(collect_src, collect_copy)
 
+    # 派生层目录与派生层库：run 的「派生层生产」「派生层灌库」两阶段会写它们，
+    # 回滚到点击前必须一并拍下（需求 B-06）。只认自产目录与 HUB_DB_PATH。
+    hub_src = hub_dir_of()
+    hub_existed = hub_src.is_dir()
+    hub_copy: Path | None = None
+    if hub_existed:
+        hub_copy = dir_path / "hub"
+        shutil.copytree(hub_src, hub_copy)
+
+    hub_db_src = hub_db_path_of()
+    hub_db_existed = hub_db_src.is_file()
+    hub_db_copy: Path | None = None
+    if hub_db_existed:
+        hub_db_copy = dir_path / "stockgroup_hub.db"
+        _backup_db(hub_db_src, hub_db_copy)
+
     # 锁与「已完成」标记：只记存在性 + 内容（各只有几十字节），还原时按记录放置
     state_dir = dir_path / _STATE_DIR_NAME
     skip_src = skip_flag_path_of(run_compact)
@@ -305,6 +365,11 @@ def prepare(as_of: str, run_compact: str) -> Snapshot:
         skip_flag_existed=skip_flag_existed,
         lock_copy=lock_copy,
         lock_existed=lock_existed,
+        hub_copy=hub_copy,
+        hub_existed=hub_existed,
+        hub_db_copy=hub_db_copy,
+        hub_db_existed=hub_db_existed,
+        hub_tracked=True,
     )
 
 
@@ -321,28 +386,120 @@ def discard(snap: Snapshot) -> None:
     shutil.rmtree(snap.dir_path, ignore_errors=True)
 
 
+def _hub_tracked(snap: Snapshot) -> bool:
+    """判断这份快照是否拍过派生层两块（`data/hub` 与 `stockgroup_hub.db`）。
+
+    功能：W282 之前的旧 Snapshot（四个 hub 字段全是默认值、`hub_tracked` 也是
+        False）没有拍派生层；
+        旧快照误调 restore 时**绝不能**按「跑前不存在」去删盘上真实的
+        `data/hub` 与 `stockgroup_hub.db`，故未 tracked 时派生层两块的动作都记
+        `kept`、一律不动。
+        W282 起 `prepare()` 显式记 `hub_tracked=True`：只按四个字段判会漏掉
+        「跑前两块都不存在」哪一态（四字段全默认），本次新造的反而删不掉。
+        为兼容不带该属性的旧对象，四个字段任一为真也当 tracked 看待。
+    参数：
+        snap: `prepare()` 的返回或等价旧式对象。
+    返回：`hub_tracked` 为真或四个 hub 字段中任一为真即 True。
+    异常：无。
+    副作用：无（只读字段）。
+    """
+    return (
+        getattr(snap, "hub_tracked", False)
+        or snap.hub_existed
+        or snap.hub_copy is not None
+        or snap.hub_db_existed
+        or snap.hub_db_copy is not None
+    )
+
+
+def _restore_hub_dir(snap: Snapshot) -> str:
+    """还原派生层目录（`config.DATA_HUB_BUILT_DIR`）。
+
+    功能：跑前存在则整目录覆盖回快照副本（顺带抹掉本次新写的当日份与 latest
+        四件）；跑前不存在而本次新造了则整目录删掉。动作三值
+        `restored`/`removed`/`kept`，与 outputs/collect 同口径。
+    参数：
+        snap: 已判定 `_hub_tracked` 为真的快照。
+    返回：动作字符串。
+    异常：
+        `OSError`: 删除或复制失败（调用方须如实报失败）。
+    副作用：覆盖或删除 `config.DATA_HUB_BUILT_DIR`。
+    """
+    hub_dir = hub_dir_of()
+    if snap.hub_existed and snap.hub_copy is not None and snap.hub_copy.is_dir():
+        if hub_dir.is_dir():
+            shutil.rmtree(hub_dir)
+        shutil.copytree(snap.hub_copy, hub_dir)
+        return "restored"
+    if not snap.hub_existed and hub_dir.is_dir():
+        shutil.rmtree(hub_dir)
+        return "removed"
+    return "kept"
+
+
+def _restore_hub_db(snap: Snapshot) -> bool:
+    """还原派生层库（`config.HUB_DB_PATH`）。
+
+    功能：跑前有快照副本则清掉 `-wal`/`-shm` 后逐字节 copy2 回去（连同快照里
+        若有旁挂文件一并放回，保证 sha256 与跑前一致）；跑前不存在而本次新生成了
+        则删主库及其旁挂、返回 False。没有快照副本且跑前存在时不动它。
+    参数：
+        snap: 已判定 `_hub_tracked` 为真的快照。
+    返回：是否发生了「覆盖还原」（即 `hub_db_restored`）。
+    异常：
+        `OSError`: 删除或复制失败（调用方须如实报失败）。
+    副作用：覆盖或删除 `config.HUB_DB_PATH` 及其 `-wal`/`-shm`。
+    """
+    hub_db = hub_db_path_of()
+    if snap.hub_db_copy is not None and snap.hub_db_copy.is_file():
+        for suffix in _DB_SIDE_SUFFIXES:
+            side = Path(f"{hub_db}{suffix}")
+            if side.exists():
+                side.unlink()
+        hub_db.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(snap.hub_db_copy, hub_db)
+        for suffix in _DB_SIDE_SUFFIXES:
+            saved = Path(f"{snap.hub_db_copy}{suffix}")
+            if saved.is_file():
+                shutil.copy2(saved, Path(f"{hub_db}{suffix}"))
+        return True
+    if not snap.hub_db_existed and hub_db.exists():
+        hub_db.unlink()
+        for suffix in _DB_SIDE_SUFFIXES:
+            side = Path(f"{hub_db}{suffix}")
+            if side.exists():
+                side.unlink()
+    return False
+
+
 def restore(snap: Snapshot) -> dict[str, Any]:
-    """把库、当日产物、采集落盘目录与状态文件还原到快照时刻。
+    """把库、当日产物、采集落盘目录、派生层两块与状态文件还原到快照时刻。
 
     功能：按 Q-1「整库快照还原」执行：
           ① 产物目录——启动前存在则整目录覆盖回去，不存在则删掉本次新造的；
           ② 库文件——清掉 `-wal`/`-shm` 后整文件覆盖回去；
           ③ 采集落盘目录——启动前存在则整目录覆盖回去，不存在则删掉本次新造的；
              并清掉重写时留下的 `*-tmp` 半成品；
-          ④ 当日锁与「已完成」标记——**按跑前状态**还原：跑前有就放回原内容，
+          ④ 派生层目录与派生层库（W282 按需求 B-06 扩充）——跑前存在则覆盖回
+             快照副本、跑前不存在而本次新造则删除；旧快照未拍过这两块时一律
+             不动（`_hub_tracked` 判据，防止按「跑前不存在」误删真实目录）；
+          ⑤ 当日锁与「已完成」标记——**按跑前状态**还原：跑前有就放回原内容，
              跑前没有才删除。W134 曾无条件删除，等于把「12-18 已跑过」改成
-             「没跑过」，下次点按钮会重跑一整天（W136 真机实测抓到的缺陷 1）。
+              「没跑过」，下次点按钮会重跑一整天（W136 真机实测抓到的缺陷 1）。
     参数：
         snap: `prepare()` 的返回。
     返回：
         {"db_restored": bool, "outputs_action": "restored"|"removed"|"kept",
          "collect_action": "restored"|"removed"|"kept",
-         "removed_files": [文件名...], "restored_files": [文件名...], "db_sha256": str}。
+         "hub_action": "restored"|"removed"|"kept", "hub_db_restored": bool,
+         "removed_files": [文件名...], "restored_files": [文件名...],
+         "db_sha256": str, "hub_db_sha256": str}。
     异常：
         `OSError`: 删除或复制失败（调用方须如实报失败，不得声称已回滚）。
     副作用：
         覆盖 `config.DB_PATH`；覆盖或删除 `<OUTPUTS_DIR>/<跑批日>`；
-        覆盖或删除 `config.COLLECT_OUT_DIR`；还原或删除 `.lock` 与
+        覆盖或删除 `config.COLLECT_OUT_DIR`；覆盖或删除 `data/hub` 与
+        `data/stockgroup_hub.db`；还原或删除 `.lock` 与
         `skip_daily_<跑批日>.flag`。
     """
     outputs_dir = outputs_dir_of(snap.run_compact)
@@ -368,6 +525,12 @@ def restore(snap: Snapshot) -> dict[str, Any]:
     elif collect_dir.is_dir():
         shutil.rmtree(collect_dir)
         collect_action = "removed"
+
+    hub_action = "kept"
+    hub_db_restored = False
+    if _hub_tracked(snap):
+        hub_action = _restore_hub_dir(snap)
+        hub_db_restored = _restore_hub_db(snap)
 
     db_target = Path(config.DB_PATH)
     db_restored = False
@@ -420,9 +583,12 @@ def restore(snap: Snapshot) -> dict[str, Any]:
         "db_restored": db_restored,
         "outputs_action": outputs_action,
         "collect_action": collect_action,
+        "hub_action": hub_action,
+        "hub_db_restored": hub_db_restored,
         "removed_files": removed_files,
         "restored_files": restored_files,
         "db_sha256": sha256_of(db_target),
+        "hub_db_sha256": sha256_of(hub_db_path_of()),
     }
 
 

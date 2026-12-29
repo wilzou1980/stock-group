@@ -10,11 +10,11 @@
     ① 文件不存在即「未运行」，所以**第一版必须在最慢的阶段（采集行情）之前写完**；
     ② 原子替换（写同目录 `.tmp` 再 `os.replace`），任何时刻读者只会看到完整 JSON，
        看不到写了一半的文件；
-    ③ 七个阶段**开跑前一次性预置为 `PENDING`**，UI 才能算百分比分母；
+    ③ 八个阶段**开跑前一次性预置为 `PENDING`**，UI 才能算百分比分母；
     ④ `started_at`/`updated_at`/`finished_at` 一律 UTC TEXT `YYYY-MM-DD HH:MM:SS`
        （规范 1.6 时间口径），`tz` 常驻 `"UTC"` 供人核对，不靠猜。
 
-    阶段名的七个字面量在这里定稿，与 `contracts/cli-contracts.md` §9.1 逐字一致。
+    阶段名的八个字面量在这里定稿，与 `contracts/cli-contracts.md` §9.1 逐字一致。
     `stockgroup/ui/sources.py:35` 有一份同值常量（那边判进度要用），两处必须同步；
     本模块不改那个文件（非我创建，属 C-01 范围），漂移风险已登记进回执。
 
@@ -39,30 +39,35 @@ from typing import Any
 
 from stockgroup import config
 
-# 七个阶段名：逐字取 cli-contracts.md §9.1，顺序即执行顺序，不许改写或增删
+# 八个阶段名：逐字取 cli-contracts.md §9.1，顺序即执行顺序，不许改写或增删
 STAGE_COLLECT: str = "采集行情"
-# 阶段 2：等价命令 5 check，验外部派生层
+# 阶段 2：等价命令 18 build-hub，生产当日派生层数据（12 数据集）
+STAGE_HUBBUILD: str = "派生层生产"
+# 阶段 3：等价命令 19 ingest-hub，把当日派生层灌进 hub 库
+STAGE_INGEST_HUB: str = "派生层灌库"
+# 阶段 4：等价命令 5 check，验外部派生层
 STAGE_CHECK: str = "数据门禁"
-# 阶段 3：等价命令 7 screen，两套口径分档
+# 阶段 5：等价命令 7 screen，两套口径分档
 STAGE_SCREEN: str = "选股"
-# 阶段 4：等价命令 6 trader ×3，并行
+# 阶段 6：等价命令 6 trader ×3，并行
 STAGE_TRADERS: str = "交易员决策"
-# 阶段 5：pipeline/gates.py 全轮校验
+# 阶段 7：pipeline/gates.py 全轮校验
 STAGE_GATES: str = "全轮校验"
-# 阶段 6：等价命令 8 report（不含发信）
+# 阶段 8：等价命令 8 report（不含发信）
 STAGE_REPORT: str = "报告"
-# 阶段 7：命令 8 的 --send-mail 段，未要求时记 SKIP
+# 折下来的邮件阶段：2026-12-29 起移出 run 编排，不再进 STAGE_NAMES，只留给 _stage_mail
 STAGE_MAIL: str = "邮件"
 
-# 阶段名的固定顺序：预置七个 PENDING 与逐项推进都按它
+# 阶段名的固定顺序：预置八个 PENDING 与逐项推进都按它（不含邮件）
 STAGE_NAMES: tuple[str, ...] = (
     STAGE_COLLECT,
+    STAGE_HUBBUILD,
+    STAGE_INGEST_HUB,
     STAGE_CHECK,
     STAGE_SCREEN,
     STAGE_TRADERS,
     STAGE_GATES,
     STAGE_REPORT,
-    STAGE_MAIL,
 )
 
 # 阶段状态五值：PENDING/RUNNING 只出现在进度文件里，OK/FAIL/SKIP 与 --json 同一套
@@ -123,7 +128,7 @@ def blank_stage(name: str) -> dict[str, Any]:
 
     功能：
         契约 §9.1 规定阶段项含六个字段，未开始时 `started_at`/`finished_at`/
-        `elapsed_sec` 为 `null`、`status` 为 `PENDING`。开跑前七个阶段全用本函数
+        `elapsed_sec` 为 `null`、`status` 为 `PENDING`。开跑前八个阶段全用本函数
         预置，字段集合从第一版起就是全集，UI 不必判键是否存在。
 
     参数：
@@ -133,7 +138,7 @@ def blank_stage(name: str) -> dict[str, Any]:
         单阶段字典，可直接塞进 `stages` 数组。
 
     异常：
-        `ValueError`: 阶段名不在七个之内（写错名字会让 UI 的步骤名对不上）。
+        `ValueError`: 阶段名不在八个之内（写错名字会让 UI 的步骤名对不上）。
 
     副作用：无（纯函数）。
     """
@@ -184,8 +189,8 @@ class RunProgress:
 
         功能：
             构造时填满字段全集：`overall_status="RUNNING"`、`current_stage="采集行情"`、
-            七个阶段先全部预置为 `PENDING`。按契约 §9.1，取锁后的第一版进度须是
-            「采集行情」为 `RUNNING`、其余六项 `PENDING`，故调用方必须在首版落盘前
+            八个阶段先全部预置为 `PENDING`。按契约 §9.1，取锁后的第一版进度须是
+            「采集行情」为 `RUNNING`、其余七项 `PENDING`，故调用方必须在首版落盘前
             先调 `begin(STAGE_COLLECT, …)`（`run_pipeline` 即如此）；只调 `flush()`
             会写出 `current_stage` 指向 `PENDING` 项的不一致快照。
 
@@ -252,14 +257,14 @@ class RunProgress:
             由调用方传入。
 
         参数：
-            stage_name: 阶段名，必须是七个之一。
+            stage_name: 阶段名，必须是八个之一。
             message: 当前动作摘要，如 `抓全池日K 4606 只`。
             total: 该阶段的应做子项总数，至少 1。
 
         返回：无。
 
         异常：
-            `ValueError`: 阶段名不在七个之内，或 total 越界。
+            `ValueError`: 阶段名不在八个之内，或 total 越界。
 
         副作用：写一次进度文件。
         """
@@ -285,7 +290,7 @@ class RunProgress:
             一律不动；落盘仍走 `flush()` 的原子替换。
 
         参数：
-            stage_name: 阶段名，必须是七个之一。
+            stage_name: 阶段名，必须是八个之一。
             done: 已完成数量，0 到 total 之间。
             total: 应做总数，至少 1。
 
@@ -357,7 +362,7 @@ class RunProgress:
         返回：无。
 
         异常：
-            `ValueError`: 阶段名不在七个之内。
+            `ValueError`: 阶段名不在八个之内。
 
         副作用：写一次进度文件。
         """
@@ -439,7 +444,7 @@ class RunProgress:
         """改一项已结案阶段的状态与说明并落盘（不改 `started_at`/`elapsed_sec`）。
 
         功能：
-            供「全轮校验」在阶段 6 之后补算两项时有处更新结论——那时该阶段已由
+            供「全轮校验」在阶段 8 之后补算两项时有处更新结论——那时该阶段已由
             `end()` 收成过 `OK`，再调 `end()` 会把 `finished_at`/`elapsed_sec` 重算一遍，
             记录下来的耗时就变成「含报告阶段」的假值。本方法只改状态与文案。
 
@@ -474,7 +479,7 @@ class RunProgress:
         返回：该阶段的字典（与内部同一对象，改它会直接影响落盘内容）。
 
         异常：
-            `ValueError`: 阶段名不在七个之内。
+            `ValueError`: 阶段名不在八个之内。
 
         副作用：无。
         """
@@ -489,7 +494,7 @@ class RunProgress:
         返回：该阶段字典。
 
         异常：
-            `ValueError`: 阶段名不在七个之内。
+        `ValueError`: 阶段名不在八个之内。
 
         副作用：无。
         """
@@ -533,6 +538,8 @@ __all__ = [
     "STAGE_CHECK",
     "STAGE_COLLECT",
     "STAGE_GATES",
+    "STAGE_HUBBUILD",
+    "STAGE_INGEST_HUB",
     "STAGE_MAIL",
     "STAGE_NAMES",
     "STAGE_REPORT",

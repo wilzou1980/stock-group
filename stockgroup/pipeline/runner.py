@@ -1,16 +1,20 @@
-"""`run` 的总编排：取锁 → 七个阶段串行推进 → 写 skip flag。
+"""`run` 的总编排：取锁 → 八个阶段串行推进 → 写 skip flag。
 
 功能：
     把 `cli-contracts.md` 命令 9 的阶段编排落成一份可执行的实现：
 
     ```
-    lock → 采集行情 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → 邮件 → skip flag
+    lock → 采集行情 → 派生层生产 → 派生层灌库 → 数据门禁 → 选股 → 交易员决策 → 全轮校验 → 报告 → skip flag
     ```
 
-    **本模块不重复实现任何阶段业务**：阶段 1/2/3/6 直接转调 `cli/commands.py` 的
-    `cmd_collect`/`cmd_check`/`cmd_screen`/`cmd_report`（以 `--json` 形态取回机器可读
-    结果），阶段 4 转调 `cli/trader_run.py` 的 `build_payload`，阶段 5 转调
-    `pipeline/gates.py`。这样「`run` 与逐条命令跑出来一致」是结构上只有一份实现。
+    **本模块不重复实现任何阶段业务**：阶段 1/2/3/4/5/8 直接转调 `cli/commands.py` 的
+    `cmd_collect`/`cmd_build_hub`/`cmd_ingest_hub`/`cmd_check`/`cmd_screen`/`cmd_report`
+    （以 `--json` 形态取回机器可读结果），阶段 6 转调 `cli/trader_run.py` 的
+    `build_payload`，阶段 7 转调 `pipeline/gates.py`。这样「`run` 与逐条命令跑出来
+    一致」是结构上只有一份实现。
+
+    「邮件」阶段 2026-12-29 21:33 起已移出 `run` 编排（`docs/决策/裁定_20261229_去掉邮件阶段.md`）：
+    `_stage_mail` 与 `report/mail.py` 原样保留但不再被调度，需要发信时单独调命令 8。
 
     三处需要写清的边界：
 
@@ -23,9 +27,9 @@
        本实现的选择是**正常结束（成功或门禁失败）时删除**，进程被强杀时留下锁由
        UI 按 30 分钟无更新判疑似中断、人工清理。理由与替代方案已写进回执登记缺口。
 
-    阶段 5 与阶段 6 的先后与契约 §9.1 的「六项全过」有矛盾（附件指纹、两处副本要读
-    阶段 6 才生成的简报与微信版）。本实现按契约的阶段表执行：阶段 5 判能判的六项、
-    两项记 `DEFERRED`；阶段 6 报告落盘后再复核一次这两项，不过则整轮判失败、
+    阶段 7 与阶段 8 的先后与契约 §9.1 的「六项全过」有矛盾（附件指纹、两处副本要读
+    阶段 8 才生成的简报与微信版）。本实现按契约的阶段表执行：阶段 7 判能判的六项、
+    两项记 `DEFERRED`；阶段 8 报告落盘后再复核一次这两项，不过则整轮判失败、
     `error.stage` 仍记「全轮校验」。矛盾已写进回执，不改契约。
 
 参数：无（模块级只有常量与函数）。
@@ -35,7 +39,7 @@
     `DataMissingError` / `GateFailure`: 各阶段透传（由 `cli.main()` 翻成 3 / 2）。
 副作用：
     建 `data/outputs/<YYYYMMDD>/`；写进度文件、`FAILED.json`、四份产物、`bar` 表；
-    `--send-mail` 时连 SMTP；写 `data/tmp/skip_daily_<YYYYMMDD>.flag`。
+    写 `data/hub` 与派生层库（hub=program 时）；写 `data/tmp/skip_daily_<YYYYMMDD>.flag`。
 
 依据：`specs/001-stockgroup-pipeline/contracts/cli-contracts.md` 命令 9 与 §9.1；
       `plan.md:196`、`quickstart.md:124`（skip flag 路径）；
@@ -65,6 +69,7 @@ from stockgroup.cli.report_io import md5_of, product_names
 from stockgroup.cli.report_mail import deliver_mail
 from stockgroup.cli.schema import _display_path
 from stockgroup.data import check, db, fetch
+from stockgroup.data.hubbuild.build import DATASET_SPECS, DATASETS, DEFAULT_WORKERS
 from stockgroup.data.port_impl import HubDataPort
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
 from stockgroup.pipeline.gates import (
@@ -86,6 +91,8 @@ from stockgroup.pipeline.progress import (
     STAGE_CHECK,
     STAGE_COLLECT,
     STAGE_GATES,
+    STAGE_HUBBUILD,
+    STAGE_INGEST_HUB,
     STAGE_MAIL,
     STAGE_REPORT,
     STAGE_SCREEN,
@@ -144,15 +151,15 @@ def run_pipeline(args: argparse.Namespace) -> int:
     """`run` 子命令入口：跑完一整天的流水线。
 
     功能：
-        按契约的顺序推进七个阶段。任一阶段失败立即停、写 `FAILED.json`、下游一个都
-        不跑；全部 `OK`/`SKIP` 且（若给了 `--send-mail`）邮件实发才写 skip flag。
+        按契约的顺序推进八个阶段。任一阶段失败立即停、写 `FAILED.json`、下游一个都
+        不跑；全部 `OK`/`SKIP` 即写 skip flag（2026-12-29 起不再看邮件实发）。
 
     参数：
         args: 含 `as_of`（`date`）、`send_mail`（bool）、`force`（bool）、`db`、`json_output`。
 
     返回：
         进程退出码：0 全过；1 用法错误（当日已完成且没给 `--force`）；2 门禁或
-        阶段失败、或要求发信而未实发；3 数据缺失（派生层未就绪、库没建）。
+        阶段失败；3 数据缺失（派生层未就绪、库没建）。
 
     异常：
         `DataMissingError`: 库文件不存在（由各阶段抛出）。
@@ -160,7 +167,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
     副作用：
         建产物目录；写进度文件、`FAILED.json`、`bar` 表、四份产物、skip flag；
-        `--send-mail` 时连 SMTP。
+        `data/hub` 与派生层库（hub=program 时）；`run` 不再连 SMTP。
     """
     # run=legacy：程序编排整体停用，必须在取锁与任何写文件之前退 2
     if config.source_of("run") == "legacy":
@@ -260,15 +267,15 @@ class _Outcome:
     failed_exit_code: int = 2
     # 各阶段的结果摘要，键为阶段名；在 `__init__` 里赋值（可变默认值不能挂在类属性上）
     messages: dict[str, str]
-    # 三份交易员载荷，阶段 5 要用
+    # 三份交易员载荷，阶段 7 要用
     trader_payloads: dict[str, dict[str, Any]]
-    # 筛选摘要，阶段 5 要用
+    # 筛选摘要，阶段 7 要用
     screen_payload: dict[str, Any]
     # 全轮校验结论；未跑到该阶段时为空
     gates: GateResult | None = None
     # `--commit` 的落库结果；未给该开关时为 None（`--json` 里据此输出 enabled=false）
     commit: dict[str, Any] | None = None
-    # report=legacy 时置真，供邮件阶段跳过发信并记 OK
+    # report=legacy 时置真（邮件阶段已移出编排，此字段只供摘要与追溯）
     report_legacy: bool = False
 
     def __init__(self) -> None:
@@ -300,11 +307,11 @@ def _drive(
     as_of_compact: str,
     out_dir: Path,
 ) -> _Outcome:
-    """阶段 1~7 的线性推进。
+    """阶段 1~8 的线性推进。
 
     功能：
         每阶段开始写一次进度、结束写一次；失败立即返回（下游保持 PENDING）。
-        邮件阶段在没给 `--send-mail` 时记 `SKIP`，不算失败。
+        2026-12-29 21:33 起「邮件」阶段已移出编排，这里只推进八个阶段。
 
     参数：
         progress: 进度对象。
@@ -326,42 +333,42 @@ def _drive(
     if not _stage_collect(progress, outcome, args, as_of_compact):
         return outcome
 
-    # ---------- 阶段 2：数据门禁 ----------
+    # ---------- 阶段 2：派生层生产 ----------
+    if not _stage_hubbuild(progress, outcome, args, as_of):
+        return outcome
+
+    # ---------- 阶段 3：派生层灌库 ----------
+    if not _stage_ingest_hub(progress, outcome, args, as_of):
+        return outcome
+
+    # ---------- 阶段 4：数据门禁 ----------
     if not _stage_check(progress, outcome, args, as_of):
         return outcome
 
-    # ---------- 阶段 3：选股 ----------
+    # ---------- 阶段 5：选股 ----------
     if not _stage_screen(progress, outcome, args, as_of, as_of_compact, out_dir):
         return outcome
 
-    # ---------- 阶段 4：交易员决策 ----------
+    # ---------- 阶段 6：交易员决策 ----------
     if not _stage_traders(
         progress, outcome, args, as_of, as_of_text, as_of_compact, out_dir
     ):
         return outcome
 
-    # ---------- 阶段 5：全轮校验（阶段 5 时点，报告两项 DEFERRED） ----------
+    # ---------- 阶段 7：全轮校验（阶段 7 时点，报告两项 DEFERRED） ----------
     if not _stage_gates(progress, outcome, args, as_of, as_of_compact, out_dir):
         return outcome
 
-    # ---------- 阶段 6：报告（含发信由阶段 7 单独判） ----------
+    # ---------- 阶段 8：报告（不含发信） ----------
     if not _stage_report(
         progress, outcome, args, as_of, as_of_text, as_of_compact, out_dir
     ):
         return outcome
 
-    # ---------- 阶段 6 后复核：附件指纹与两处副本 ----------
+    # ---------- 阶段 8 后复核：附件指纹与两处副本 ----------
     if not _stage_gates_recheck(progress, outcome, args, as_of, as_of_compact, out_dir):
         return outcome
 
-    # ---------- 阶段 7：邮件 ----------
-    if outcome.report_legacy:
-        message = "report=legacy：跳过发信"
-        progress.end(STAGE_MAIL, "OK", message)
-        outcome.messages[STAGE_MAIL] = message
-        _log(args, f"[run] {STAGE_MAIL}  OK  {message}")
-    else:
-        _stage_mail(progress, outcome, args)
     return outcome
 
 
@@ -379,7 +386,7 @@ def _invoke_stage(handler: Any, stage_args: argparse.Namespace) -> tuple[int, st
         照旧打 stdout），而 `run` 的标准输出保持干净；子命令的 JSON 也没丢，它连同
         人读日志一起落在标准错误里，排查时照样能看。
 
-        **缓冲区内容回给调用方**：阶段 2 需要用它区分「派生层当日份缺失」（契约
+        **缓冲区内容回给调用方**：阶段 4 需要用它区分「派生层当日份缺失」（契约
         要求退 3、`error.code=data_missing`）与「数据在但不对」（退 2、`gate_failure`），
         而这个区分只有 `check` 的结果 JSON 里有。不解析就没有依据，只能一律猜 2。
 
@@ -497,7 +504,7 @@ def _commit_result(outcome: _Outcome) -> dict[str, Any]:
         开时给四表增量、三账户现金合计与 `insert`/`skip` 计数。
 
     参数：
-        outcome: 结果载体（取阶段 4 写下的 `commit`）。
+        outcome: 结果载体（取阶段 6 写下的 `commit`）。
 
     返回：可直接 `json.dumps` 的字典。
 
@@ -714,13 +721,271 @@ def _stage_collect(
     return True
 
 
+def _invoke_hub_stage(
+    progress: RunProgress,
+    outcome: _Outcome,
+    stage: str,
+    handler: Any,
+    stage_args: argparse.Namespace,
+) -> tuple[bool, str]:
+    """转调一个派生层子命令，把异常与退出码映射成阶段失败。
+
+    功能：
+        派生层生产与派生层灌库两步共用同一套失败映射：项目异常按类型归到
+        `data_missing`/3、`gate_failure`/2、`usage_error`/1；返回码非 0 时按
+        1/2/3 对应 usage_error/gate_failure/data_missing，其余一律 `fetch_failed`/2
+        （沿用 `_stage_collect` 的 `code in (1,2,3)` 规则）。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        stage: 阶段名（派生层生产 / 派生层灌库）。
+        handler: 子命令处理函数。
+        stage_args: 为该子命令组装的命名空间。
+
+    返回：
+        `(是否通过, 子命令写往标准输出的原文)`；失败时第二项为空串。
+
+    异常：无（项目异常已转成失败记录）。
+
+    副作用：写进度文件；被调用的子命令自身副作用照旧。
+    """
+    try:
+        code, stdout_text = _invoke_stage(handler, stage_args)
+    except DataMissingError as err:
+        _mark_failure(progress, outcome, stage, "data_missing", str(err), 3)
+        return False, ""
+    except GateFailure as err:
+        _mark_failure(progress, outcome, stage, "gate_failure", str(err), 2)
+        return False, ""
+    except UsageError as err:
+        _mark_failure(progress, outcome, stage, "usage_error", str(err), 1)
+        return False, ""
+    if code != 0:
+        code_names: dict[int, str] = {
+            1: "usage_error",
+            2: "gate_failure",
+            3: "data_missing",
+        }
+        _mark_failure(
+            progress,
+            outcome,
+            stage,
+            code_names.get(code, "fetch_failed"),
+            f"{stage}未通过，退出码 {code}",
+            code if code in (1, 2, 3) else 2,
+        )
+        return False, ""
+    return True, stdout_text
+
+
+def _hub_is_program() -> bool:
+    """判派生层开关是否 program（只经 `config.hub_root()` 这一个裁决点）。
+
+    功能：
+        契约 A-07 要求 hub 开关只在 `config.py` 读一次，消费方一律不得再读；
+        `hub_root()` 在 program 返回自产的 `DATA_HUB_BUILT_DIR`、legacy 返回
+        只读区的派生层根，故以「是否等于自产目录」判定，不新开第二个真相源。
+
+    参数：无。
+
+    返回：True 表示 `hub=program`。
+
+    异常：
+        `ContractError`: switches.json 损坏或取值非法（由 `hub_root()` 抛出）。
+
+    副作用：只读 switches.json。
+    """
+    return config.hub_root() == config.DATA_HUB_BUILT_DIR
+
+
+def _hubbuild_summary(stdout_text: str, as_of: date) -> tuple[str, str]:
+    """解析 build-hub 的 `--json` 结果并复核 12 份当日 meta。
+
+    功能：
+        契约 §9.1 阶段 2 的成功判据：`--json` 的 `datasets` 键集 == 全 12 数据集键、
+        `as_of` == 目标日，且落盘的每份当日 meta 的 `as_of` 也等于目标日。任一条
+        不满足即判不通过——命令返回 0 不等于产物齐，不补数、不兜底。
+
+    参数：
+        stdout_text: 子命令写往标准输出的原文（`--json` 下是一行 JSON）。
+        as_of: 目标交易日。
+
+    返回：
+        `(成功摘要, 失败原因)`；失败原因为空串表示通过。
+
+    异常：无（解析失败被转成失败原因）。
+
+    副作用：只读 `config.DATA_HUB_BUILT_DIR` 下的当日 meta 文件。
+    """
+    try:
+        payload = json.loads(stdout_text.strip())
+    except (ValueError, TypeError):
+        return "", "派生层生产的产出摘要读不懂（不是合法 JSON）"
+    datasets = payload.get("datasets") if isinstance(payload, dict) else None
+    keys: list[str] = (
+        [
+            item["key"]
+            for item in datasets
+            if isinstance(item, dict) and isinstance(item.get("key"), str)
+        ]
+        if isinstance(datasets, list)
+        else []
+    )
+    expected_day = as_of.isoformat()
+    if sorted(keys) != sorted(DATASETS) or len(keys) != len(DATASETS):
+        return "", f"派生层生产的数据集不是全 12 个（实际 {len(keys)} 个）"
+    if payload.get("as_of") != expected_day:
+        return "", f"派生层生产的 as_of 不是目标日 {expected_day}"
+    compact = as_of.strftime(config.DATE_FORMAT_COMPACT)
+    for key in DATASETS:
+        spec = DATASET_SPECS.get(key)
+        meta_path = (
+            (
+                config.DATA_HUB_BUILT_DIR
+                / spec.subdir
+                / f"{spec.prefix}_{compact}.meta.json"
+            )
+            if spec is not None
+            else None
+        )
+        if meta_path is None or not meta_path.is_file():
+            return "", f"派生层生产的 {key} 当日份 meta 缺失"
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "", f"派生层生产的 {key} 当日份 meta 读不懂"
+        if not isinstance(meta, dict) or meta.get("as_of") != expected_day:
+            return "", f"派生层生产的 {key} 当日份 meta 的 as_of 不是目标日"
+    gaps_total = payload.get("gaps_total")
+    summary = "派生层生产完成，12 个数据集"
+    if isinstance(gaps_total, int):
+        summary = f"{summary}，gaps={gaps_total}"
+    return summary, ""
+
+
+def _stage_hubbuild(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of: date,
+) -> bool:
+    """阶段 2：派生层生产（等价命令 18 `build-hub`）。
+
+    功能：
+        转调 `cmd_build_hub`，显式给齐 `--only` 全 12 数据集键（缺省只有 W1 三键）、
+         `--out` 取 `config.DATA_HUB_BUILT_DIR`、`--src` 取 `config.COLLECT_OUT_DIR`。
+        `hub=legacy` 时记 `SKIP`（不调命令、不写自产目录），与 `gate=legacy` 同向。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（只用于 `_log`）。
+        as_of: 跑批日。
+
+    返回：True 表示该阶段通过。
+
+    异常：无。
+
+    副作用：写派生层当日份、进度文件；被调用的子命令副作用照旧。
+    """
+    if not _hub_is_program():
+        message = "hub=legacy：跳过派生层生产"
+        progress.skip(STAGE_HUBBUILD, message)
+        outcome.messages[STAGE_HUBBUILD] = message
+        _log(args, f"[run] {STAGE_HUBBUILD}  SKIP  {message}")
+        return True
+    progress.begin(STAGE_HUBBUILD, "生产当日派生层数据")
+    build_args = argparse.Namespace(
+        as_of=as_of,
+        out=str(config.DATA_HUB_BUILT_DIR),
+        src=str(config.COLLECT_OUT_DIR),
+        only=",".join(DATASETS),
+        skip=None,
+        workers=DEFAULT_WORKERS,
+        db=None,
+        json_output=True,
+    )
+    ok, stdout_text = _invoke_hub_stage(
+        progress, outcome, STAGE_HUBBUILD, commands.cmd_build_hub, build_args
+    )
+    if not ok:
+        return False
+    message, error = _hubbuild_summary(stdout_text, as_of)
+    if error:
+        _mark_failure(progress, outcome, STAGE_HUBBUILD, "gate_failure", error, 2)
+        return False
+    progress.end(STAGE_HUBBUILD, "OK", message)
+    outcome.messages[STAGE_HUBBUILD] = message
+    _log(args, f"[run] {STAGE_HUBBUILD}  OK  {message}")
+    return True
+
+
+def _stage_ingest_hub(
+    progress: RunProgress,
+    outcome: _Outcome,
+    args: argparse.Namespace,
+    as_of: date,
+) -> bool:
+    """阶段 3：派生层灌库（等价命令 4 `ingest-hub`）。
+
+    功能：
+        转调 `cmd_ingest_hub` 灌当日单日区间，目标库显式取 `config.HUB_DB_PATH`
+        （不给 `hub_db` 时 `--db` 会灌进行情库）。`hub=legacy` 时记 `SKIP`。
+        命令返回 0 还要求标准输出里有那两行 `[ingest-hub]` 汇总，缺了判不通过。
+
+    参数：
+        progress: 进度对象。
+        outcome: 结果载体。
+        args: 命令行参数（只用于 `_log`）。
+        as_of: 跑批日。
+
+    返回：True 表示该阶段通过。
+
+    异常：无。
+
+    副作用：写派生层库、进度文件；被调用的子命令副作用照旧。
+    """
+    if not _hub_is_program():
+        message = "hub=legacy：跳过派生层灌库"
+        progress.skip(STAGE_INGEST_HUB, message)
+        outcome.messages[STAGE_INGEST_HUB] = message
+        _log(args, f"[run] {STAGE_INGEST_HUB}  SKIP  {message}")
+        return True
+    progress.begin(STAGE_INGEST_HUB, "灌入当日派生层库")
+    ingest_args = argparse.Namespace(
+        date_from=as_of,
+        date_to=as_of,
+        hub_db=str(config.HUB_DB_PATH),
+        db=None,
+        json_output=True,
+    )
+    ok, stdout_text = _invoke_hub_stage(
+        progress, outcome, STAGE_INGEST_HUB, commands.cmd_ingest_hub, ingest_args
+    )
+    if not ok:
+        return False
+    lines = [
+        line for line in stdout_text.splitlines() if line.startswith("[ingest-hub]")
+    ]
+    if len(lines) < 2:
+        message = "派生层灌库没有返回两行汇总"
+        _mark_failure(progress, outcome, STAGE_INGEST_HUB, "gate_failure", message, 2)
+        return False
+    message = "派生层灌库完成，写入 1 个交易日"
+    progress.end(STAGE_INGEST_HUB, "OK", message)
+    outcome.messages[STAGE_INGEST_HUB] = message
+    _log(args, f"[run] {STAGE_INGEST_HUB}  OK  {message}")
+    return True
+
+
 def _stage_check(
     progress: RunProgress,
     outcome: _Outcome,
     args: argparse.Namespace,
     as_of: date,
 ) -> bool:
-    """阶段 2：数据门禁（等价命令 5 `check`）。
+    """阶段 4：数据门禁（等价命令 5 `check`）。
 
     功能：
         转调 `cmd_check`。派生层当日份未就绪时按契约 L443 记 `data_missing`、退 3
@@ -741,7 +1006,7 @@ def _stage_check(
     副作用：只读派生层；写进度。
     """
     progress.begin(STAGE_CHECK, "校验派生层当日份与 meta")
-    # gate=legacy：阶段 2 不调 cmd_check，直接记 OK（run_check 一次都不调）
+    # gate=legacy：阶段 4 不调 cmd_check，直接记 OK（run_check 一次都不调）
     if not check.gate_enabled():
         message = "gate=legacy：跳过数据门禁（check.run_check 未调用）"
         progress.end(STAGE_CHECK, "OK", message)
@@ -828,11 +1093,11 @@ def _stage_screen(
     as_of_compact: str,
     out_dir: Path,
 ) -> bool:
-    """阶段 3：选股（等价命令 7 `screen`）。
+    """阶段 5：选股（等价命令 7 `screen`）。
 
     功能：
         转调 `cmd_screen`，随后把当日 `screen_<d>.json` 读回来存进结果载体——
-        阶段 5 的「分档合计」与「十判据计数」要用它，且必须是**落盘的那一份**，
+        阶段 7 的「分档合计」与「十判据计数」要用它，且必须是**落盘的那一份**，
         不能另算一遍（否则两项校验变成自己比自己）。
 
     参数：
@@ -1131,7 +1396,7 @@ def _run_one_trader(
 
 
 def _traders_message(totals: dict[str, Any], commit_enabled: bool) -> str:
-    """拼阶段 4 的结果摘要。
+    """拼阶段 6 的结果摘要。
 
     功能：
         基础文案恒为「三份载荷已落盘，四等式平」；`--commit` 时追加四表增量
@@ -1384,7 +1649,7 @@ def _stage_traders(
     as_of_compact: str,
     out_dir: Path,
 ) -> bool:
-    """阶段 4：三位交易员的决策与三份 `trader_<id>_<d>.json`。
+    """阶段 6：三位交易员的决策与三份 `trader_<id>_<d>.json`。
 
     功能：
         逐位转调 `_do_one_trader`（跑决策、落盘、`--commit` 时落库），并把三位
@@ -1479,7 +1744,7 @@ def _stage_gates(
     as_of_compact: str,
     out_dir: Path,
 ) -> bool:
-    """阶段 5：全轮校验（八项中的六项，报告两项记 DEFERRED）。
+    """阶段 7：全轮校验（八项中的六项，报告两项记 DEFERRED）。
 
     功能：
         转调 `run_gates(include_report_items=False)`。判据是「无 FAIL」——
@@ -1548,12 +1813,11 @@ def _stage_report(
     as_of_compact: str,
     out_dir: Path,
 ) -> bool:
-    """阶段 6：报告（等价命令 8 `report`，**不含发信**）。
+    """阶段 8：报告（等价命令 8 `report`，**不含发信**）。
 
     功能：
-        转调 `cmd_report` 并把 `send_mail` 固定为 False——发信由阶段 7 单独判定，
-        两个阶段各自对应契约里的一行判据，混在一起会让「报告不过」与「邮件没发」
-        共用退出码 2 而无法区分是哪一环。
+        转调 `cmd_report` 并把 `send_mail` 固定为 False——2026-12-29 21:33 起
+        「邮件」阶段已移出 `run` 编排，发信要单独调命令 8（`report --send-mail`）。
 
     参数：
         progress: 进度对象。
@@ -1624,10 +1888,10 @@ def _stage_gates_recheck(
     as_of_compact: str,
     out_dir: Path,
 ) -> bool:
-    """阶段 6 之后：把阶段 5 记 DEFERRED 的两项（附件指纹、两处副本）真算完。
+    """阶段 8 之后：把阶段 7 记 DEFERRED 的两项（附件指纹、两处副本）真算完。
 
     功能：
-        契约把这两项列在阶段 5，却要读阶段 6 才生成的简报与微信版。本实现在此处
+        契约把这两项列在阶段 7，却要读阶段 8 才生成的简报与微信版。本实现在此处
         补算，不过则整轮判失败、`error.stage` 仍记「全轮校验」（保持契约的阶段归属）。
         补算复用同一个 `run_gates`，不另写一套判据。
 
@@ -1705,7 +1969,7 @@ def _call_gates(
     """调 `run_gates`，把「连接/端口」的准备与其失败收成二元组。
 
     功能：
-        阶段 5 与补算两处都要开端口跑漏斗扫描，逻辑完全相同，故抽成一个函数。
+        阶段 7 与补算两处都要开端口跑漏斗扫描，逻辑完全相同，故抽成一个函数。
         端口在这里开与关，`run_gates` 只接收它。
 
     参数：
@@ -1824,12 +2088,20 @@ def _write_gates_detail(
 def _stage_mail(
     progress: RunProgress, outcome: _Outcome, args: argparse.Namespace
 ) -> None:
-    """阶段 7：邮件。
+    """邮件阶段（2026-12-29 21:33 起已移出 `run` 编排，本函数保留但不再被调度）。
 
     功能：
-        没给 `--send-mail` 时记 `SKIP`（契约：不是失败）。给了就真发，并读回
-        `mail.log` 判是否实发——**不读 `run_report` 的返回值**：阶段 6 已经是
+        原来作为 `run` 的第 7 阶段；裁定之后 `run` 只跑八个阶段，`STAGE_MAIL`
+        已从 `STAGE_NAMES` 移除。保留本函数与 `report/mail.py` 不删不改，供需要
+        发信时单独调命令 8。
+
+        未给 `--send-mail` 时记 `SKIP`（契约：不是失败）。给了就真发，并读回
+        `mail.log` 判是否实发——**不读 `run_report` 的返回值**：阶段 8 已是
         `send_mail=False` 跑完的，发信要单独再走一次 `deliver_mail`。
+
+        注意：`STAGE_MAIL` 已不在 `STAGE_NAMES` 内，本函数一旦真被调用，
+        `progress.skip(STAGE_MAIL, ...)` 会抛 `ValueError`；`_drive` 已无任何
+        调用点（测试也有「全程不调 _stage_mail」的断言），故只是保留下来的死代码。
 
         传参口径与 `run_report` 一致：`out_dir`、简报 md5、`as_of_text`。
 
@@ -1951,13 +2223,14 @@ def _finish_success(
     """成功收尾：写进度 SUCCESS + skip flag + stdout 摘要。
 
     功能：
-        skip flag 的写入条件按契约：全部阶段 `OK`/`SKIP`，且给了 `--send-mail` 时
-        邮件实发。**写失败不改退出码**（契约 L417），只记 stderr。
+        走到这里说明全部阶段 `OK`/`SKIP`，按契约直接写 skip flag（2026-12-29
+        裁定：邮件阶段移出编排后不再有「实发」附加条件）。**写失败不改退出码**
+        （契约 L417），只记 stderr。
 
     参数：
         progress: 进度对象。
         outcome: 结果载体。
-        args: 命令行参数（判是否要求发信）。
+        args: 命令行参数（只用于 `_log`）。
         flag_path: skip flag 目标路径。
         elapsed: 总耗时（秒）。
 
@@ -1968,25 +2241,17 @@ def _finish_success(
     副作用：写进度文件、skip flag；向标准输出打印。
     """
     progress.finish_success(0)
-    mail_ok = (
-        (not args.send_mail)
-        or outcome.report_legacy
-        or outcome.messages.get(STAGE_MAIL, "").startswith("邮件实发成功")
-    )
-    if mail_ok:
-        try:
-            flag_path.parent.mkdir(parents=True, exist_ok=True)
-            flag_path.write_text(
-                f"{progress.state['as_of']} {progress.state['finished_at']}\n",
-                encoding="utf-8",
-                newline="\n",
-            )
-            _log(args, "[run] skip flag written")
-        except OSError as err:
-            # 契约 L417：写失败不改退出码，只记 stderr
-            print(f"[run] skip flag 写失败（不影响退出码）：{err}", file=sys.stderr)
-    else:
-        print("[run] skip flag 未写：邮件未实发", file=sys.stderr)
+    try:
+        flag_path.parent.mkdir(parents=True, exist_ok=True)
+        flag_path.write_text(
+            f"{progress.state['as_of']} {progress.state['finished_at']}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        _log(args, "[run] skip flag written")
+    except OSError as err:
+        # 契约 L417：写失败不改退出码，只记 stderr
+        print(f"[run] skip flag 写失败（不影响退出码）：{err}", file=sys.stderr)
     _log(args, f"[run] total elapsed {elapsed}s")
     return 0
 

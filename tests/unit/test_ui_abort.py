@@ -229,17 +229,21 @@ class _FakeProc:
 
 @pytest.fixture
 def sandbox(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """把库、产物目录、快照目录全部关进 `data/tmp/` 下的临时目录。
+    """把库、产物目录、快照目录与派生层两块全部关进 `data/tmp/` 下的临时目录。
 
-    功能：同时钉住五件事——
+    功能：同时钉住七件事——
           ① `config.DB_PATH` 指向迷你库（真快照要复制它）；
           ② `config.OUTPUTS_DIR` 指向临时产物根（`.lock` 与当日目录都落这里）；
           ③ `config.TMP_DIR` 指向临时快照根（`rollback.prune()` 不会碰真实快照）；
           ④ `config.COLLECT_OUT_DIR` 指向临时采集目录（W136 起采集目录也进快照，
              不指走就会复制/删掉真实的 `data/collect/`）；
-          ⑤ 「最新交易日」钉成 RUN_DATE，时钟钉到另一天。
+          ⑤ `config.DATA_HUB_BUILT_DIR` 指向 `root/hub` 与 `config.HUB_DB_PATH`
+             指向 `root/hub_db/stockgroup_hub.db`（W282 起回滚扩到派生层两块，
+             不指走就会复制/删掉真实的 `data/hub/` 与真实的派生层库）；
+          ⑥ 「最新交易日」钉成 RUN_DATE；
+          ⑦ 时钟钉到另一天。
     参数：monkeypatch: pytest 的 monkeypatch。
-    返回：生成器，产出命名空间（root / db / outputs / tmp / collect）。
+    返回：生成器，产出命名空间（root / db / outputs / tmp / collect / hub / hub_db）。
     异常：无。
     副作用：改若干模块属性，用例结束自动还原；结束时删临时目录。
     """
@@ -254,6 +258,8 @@ def sandbox(monkeypatch: pytest.MonkeyPatch) -> Any:
     outputs = root / "outputs"
     tmp = root / "tmp"
     collect = root / "collect"
+    hub = root / "hub"
+    hub_db = root / "hub_db" / "stockgroup_hub.db"
     outputs.mkdir(parents=True, exist_ok=True)
     tmp.mkdir(parents=True, exist_ok=True)
     _make_db(db_path)
@@ -262,6 +268,8 @@ def sandbox(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(_config, "OUTPUTS_DIR", outputs)
     monkeypatch.setattr(_config, "TMP_DIR", tmp)
     monkeypatch.setattr(_config, "COLLECT_OUT_DIR", collect)
+    monkeypatch.setattr(_config, "DATA_HUB_BUILT_DIR", hub)
+    monkeypatch.setattr(_config, "HUB_DB_PATH", hub_db)
     monkeypatch.setattr(
         srv,
         "read_bar_latest_date",
@@ -271,7 +279,13 @@ def sandbox(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(srv, "today_dashed", lambda: "2026-12-19", raising=False)
     try:
         yield SimpleNamespace(
-            root=root, db=db_path, outputs=outputs, tmp=tmp, collect=collect
+            root=root,
+            db=db_path,
+            outputs=outputs,
+            tmp=tmp,
+            collect=collect,
+            hub=hub,
+            hub_db=hub_db,
         )
     finally:
         shutil.rmtree(root, ignore_errors=True)

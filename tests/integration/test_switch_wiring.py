@@ -83,7 +83,9 @@ from stockgroup.pipeline.progress import (
     STAGE_CHECK,
     STAGE_COLLECT,
     STAGE_GATES,
-    STAGE_MAIL,
+    STAGE_HUBBUILD,
+    STAGE_INGEST_HUB,
+    STAGE_NAMES,
     STAGE_REPORT,
     STAGE_SCREEN,
     STAGE_TRADERS,
@@ -237,12 +239,13 @@ def _stage_function_name(stage_name: str) -> str:
     """阶段中文名到 runner 内部函数名的映射。"""
     mapping = {
         STAGE_COLLECT: "_stage_collect",
+        STAGE_HUBBUILD: "_stage_hubbuild",
+        STAGE_INGEST_HUB: "_stage_ingest_hub",
         STAGE_CHECK: "_stage_check",
         STAGE_SCREEN: "_stage_screen",
         STAGE_TRADERS: "_stage_traders",
         STAGE_GATES: "_stage_gates",
         STAGE_REPORT: "_stage_report",
-        STAGE_MAIL: "_stage_mail",
     }
     return mapping[stage_name]
 
@@ -1433,7 +1436,12 @@ def test_a23_report_legacy_skips(
 def test_a24_report_legacy_in_run(
     sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A-24：report=legacy 在 run 里阶段 6 OK、阶段 7 不调 run_gates、阶段 8 不调 _stage_mail。"""
+    """A-24：report=legacy 在 run 里阶段 8 OK、阶段 7 不调 run_gates、全程不调 _stage_mail。
+
+    2026-12-29 21:33 拍板把邮件阶段移出 run 编排：改判为 `_stage_mail` 一次都
+    不调（保留 monkeypatch 记账与 `mail_calls == []`）、进度里不再有「邮件」项；
+    阶段 7 / 阶段 8 的 report=legacy 结论保留；另给新增的派生层两阶段加桩。
+    """
     _write_switches(sandbox, report="legacy")
     out_dir = sandbox.outputs / AS_OF_COMPACT
     progress = RunProgress(out_dir=out_dir, as_of_text=AS_OF_TEXT)
@@ -1445,6 +1453,8 @@ def test_a24_report_legacy_in_run(
 
     for stage_name in (
         STAGE_COLLECT,
+        STAGE_HUBBUILD,
+        STAGE_INGEST_HUB,
         STAGE_CHECK,
         STAGE_SCREEN,
         STAGE_TRADERS,
@@ -1470,12 +1480,11 @@ def test_a24_report_legacy_in_run(
     gates_recheck_state = progress.stage(STAGE_GATES)
     assert gates_recheck_state["status"] == "OK"
     assert "report=legacy" in gates_recheck_state["message"]
-    mail_state = progress.stage(STAGE_MAIL)
-    assert mail_state["status"] == "OK"
-    assert "report=legacy" in mail_state["message"]
+    staged = tuple(item["name"] for item in progress.state["stages"])
+    assert staged == STAGE_NAMES, f"进度里的阶段应与八阶段常量一致，实得 {staged}"
+    assert "邮件" not in staged, "邮件阶段已移出 run 编排"
     assert gate_calls == []
     assert mail_calls == []
-    assert result.messages[STAGE_MAIL] == mail_state["message"]
 
 
 # ---------------------------- run 键（A-25~A-26） ----------------------------
@@ -1486,19 +1495,20 @@ def test_a25_run_program_all_stages(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """A-25：其余键全 program 时七阶段全部经桩调用、退 0、进度末态正常。"""
+    """A-25：其余键全 program 时八阶段全部经桩调用、退 0、进度末态正常。"""
     _write_switches(sandbox)
     db_path = _seed_db(sandbox)
     calls: list[str] = []
 
     for stage_name in (
         STAGE_COLLECT,
+        STAGE_HUBBUILD,
+        STAGE_INGEST_HUB,
         STAGE_CHECK,
         STAGE_SCREEN,
         STAGE_TRADERS,
         STAGE_GATES,
         STAGE_REPORT,
-        STAGE_MAIL,
     ):
         if stage_name == STAGE_COLLECT:
 
@@ -1513,12 +1523,13 @@ def test_a25_run_program_all_stages(
             monkeypatch.setattr(runner, "_stage_collect", _stub_collect)
         else:
             call_name = {
+                STAGE_HUBBUILD: "hubbuild",
+                STAGE_INGEST_HUB: "ingest_hub",
                 STAGE_CHECK: "check",
                 STAGE_SCREEN: "screen",
                 STAGE_TRADERS: "traders",
                 STAGE_GATES: "gates",
                 STAGE_REPORT: "report",
-                STAGE_MAIL: "mail",
             }[stage_name]
             monkeypatch.setattr(
                 runner,
@@ -1548,20 +1559,21 @@ def test_a25_run_program_all_stages(
     assert payload["ok"] is True
     assert calls == [
         "collect",
+        "hubbuild",
+        "ingest_hub",
         "check",
         "screen",
         "traders",
         "gates",
         "report",
         "gates_recheck",
-        "mail",
     ]
     progress_path = sandbox.outputs / AS_OF_COMPACT / PROGRESS_FILE_NAME
     progress_state = json.loads(progress_path.read_text(encoding="utf-8"))
     assert progress_state["overall_status"] == "SUCCESS"
     assert progress_state["exit_code"] == 0
     assert all(stage["status"] in ("OK", "SKIP") for stage in progress_state["stages"])
-    assert progress_state["stages"][-1]["name"] == STAGE_MAIL
+    assert progress_state["stages"][-1]["name"] == STAGE_REPORT
     assert progress_state["stages"][-1]["status"] == "OK"
     flag = sandbox.tmp / f"skip_daily_{AS_OF_COMPACT}.flag"
     assert flag.is_file()
@@ -1577,12 +1589,13 @@ def test_a26_run_legacy_rejected_before_lock(
     calls: list[str] = []
     for stage_name in (
         STAGE_COLLECT,
+        STAGE_HUBBUILD,
+        STAGE_INGEST_HUB,
         STAGE_CHECK,
         STAGE_SCREEN,
         STAGE_TRADERS,
         STAGE_GATES,
         STAGE_REPORT,
-        STAGE_MAIL,
     ):
         monkeypatch.setattr(
             runner,

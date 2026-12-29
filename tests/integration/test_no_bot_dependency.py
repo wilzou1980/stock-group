@@ -4,7 +4,7 @@
     用「毒化探针」把只读区的每一次 `stat`/`lstat`/`open`/`listdir`/`scandir`
     变成 `PermissionError` 并记账，然后在全 `program` 的沙箱里跑真实代码路径：
     报告层的数据元信息与附件清单、UI 数据层元信息、K1 缺省源判定、universe 读取，
-    以及 `run` 七阶段的编排骨架。任何一次触碰都会让用例失败并列出被碰的路径。
+    以及 `run` 八阶段的编排骨架。任何一次触碰都会让用例失败并列出被碰的路径。
 
 纪律：
     全部在 `data/tmp/test_no_bot_dependency/<uuid12>` 沙箱 + `monkeypatch` 改
@@ -39,7 +39,8 @@ from stockgroup.pipeline.progress import (
     STAGE_CHECK,
     STAGE_COLLECT,
     STAGE_GATES,
-    STAGE_MAIL,
+    STAGE_HUBBUILD,
+    STAGE_INGEST_HUB,
     STAGE_REPORT,
     STAGE_SCREEN,
     STAGE_TRADERS,
@@ -459,10 +460,11 @@ def test_legacy_control_reads_bot_so_probe_is_not_blind(
 def test_run_pipeline_program_wiring_does_not_touch_bot(
     sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """全 program 下 `run` 的取锁/进度/七阶段编排/收尾不碰只读区。
+    """全 program 下 `run` 的取锁/进度/八阶段编排/收尾不碰只读区。
 
     功能：
-        八个阶段函数换成记账替身（各阶段内部行为已由 `test_run_commit` 等用例覆盖），
+        九个阶段函数换成记账替身（八阶段 + 阶段 8 后复核；各阶段内部行为已由
+        `test_run_commit` 等用例覆盖），
         其余全部走 `runner.run_pipeline` 的真实代码：跑批日检查、取锁、进度文件、
         阶段顺序、skip flag、`--json` 收尾。断言阶段按序推进、退出码 0、探针零命中。
 
@@ -480,13 +482,14 @@ def test_run_pipeline_program_wiring_does_not_touch_bot(
     # 阶段函数名 → 进度文件里的阶段名
     stage_to_flag = {
         "_stage_collect": STAGE_COLLECT,
+        "_stage_hubbuild": STAGE_HUBBUILD,
+        "_stage_ingest_hub": STAGE_INGEST_HUB,
         "_stage_check": STAGE_CHECK,
         "_stage_screen": STAGE_SCREEN,
         "_stage_traders": STAGE_TRADERS,
         "_stage_gates": STAGE_GATES,
         "_stage_report": STAGE_REPORT,
         "_stage_gates_recheck": STAGE_GATES,
-        "_stage_mail": STAGE_MAIL,
     }
 
     def make_stub(name: str, flag: str) -> Any:
@@ -524,13 +527,14 @@ def test_run_pipeline_program_wiring_does_not_touch_bot(
     assert exit_code == 0
     assert called == [
         "_stage_collect",
+        "_stage_hubbuild",
+        "_stage_ingest_hub",
         "_stage_check",
         "_stage_screen",
         "_stage_traders",
         "_stage_gates",
         "_stage_report",
         "_stage_gates_recheck",
-        "_stage_mail",
     ]
 
 
