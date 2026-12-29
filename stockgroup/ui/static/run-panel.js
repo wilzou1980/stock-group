@@ -22,11 +22,12 @@
   var POLL_MS = 1500;
   var CLOSE_AFTER_DONE_MS = 2400;
   var CLOSE_AFTER_NOTICE_MS = 1600;
-  var TOTAL = 10;
+  var TOTAL = 9;
 
-  // 十个阶段：index 0 是界面侧的快照步骤（流水线没有这个阶段），
-  // 1..9 的 pipeline 字段对应 run_progress.json 里的中文阶段名
-  // （W279：采集行情之后插入「派生层生产」「派生层灌库」两个阶段）。
+  // 九个阶段：index 0 是界面侧的快照步骤（流水线没有这个阶段），
+  // 1..8 的 pipeline 字段对应 run_progress.json 里的中文阶段名
+  // （W279：采集行情之后插入「派生层生产」「派生层灌库」两个阶段；
+  //  W283：2026-12-29 用户拍板把「发邮件」移出 run 编排，阶段数 10→9）。
   // W184：阶段名只用于整体进度折算与读屏播报，弹窗里不再渲染阶段明细行。
   var STAGES = [
     { label: "准备快照", pipeline: null },
@@ -37,8 +38,7 @@
     { label: "选股", pipeline: "选股" },
     { label: "交易员决策", pipeline: "交易员决策" },
     { label: "全轮校验", pipeline: "全轮校验" },
-    { label: "出报告", pipeline: "报告" },
-    { label: "发邮件", pipeline: "邮件" }
+    { label: "出报告", pipeline: "报告" }
   ];
 
   // 徽标文案逐字取设计方案 §3A；「只说不做」，本项目从不真发信
@@ -144,7 +144,7 @@
     return { reached: reached };
   }
 
-  // 总体进度：第 x / 10 阶段 + 百分比（W184 弹窗里唯一一根进度条）
+  // 总体进度：第 x / 9 阶段 + 百分比（W184 弹窗里唯一一根进度条）
   function renderProgress(reached) {
     var safe = typeof reached === "number" ? reached : 0;
     var pct = Math.round((safe / TOTAL) * 100);

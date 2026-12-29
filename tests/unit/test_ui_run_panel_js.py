@@ -120,10 +120,10 @@ def test_step_progress_reads_done_total_and_old_file_falls_back_to_0_1() -> None
     assert new_shape["barAttrs"]["aria-valuemax"] == "10"
     assert new_shape["barAttrs"]["aria-valuetext"] == "已完成 3 / 10"
     assert new_shape["fillWidth"] == "30%"
-    assert new_shape["overallText"] == "第 2 / 10 阶段", (
-        "总体进度仍按阶段数计算（10 阶段：准备快照 + 9 个流水线阶段）"
+    assert new_shape["overallText"] == "第 2 / 9 阶段", (
+        "总体进度仍按阶段数计算（9 阶段：准备快照 + 8 个流水线阶段）"
     )
-    assert new_shape["overallPct"] == "20%"
+    assert new_shape["overallPct"] == "22%"
 
     old_shape = _run("B2")
     assert old_shape["name"] == "选股", "旧进度文件仍能取到当前步骤名"
@@ -135,20 +135,20 @@ def test_step_progress_reads_done_total_and_old_file_falls_back_to_0_1() -> None
     not_started = _run("B3")
     assert not_started["count"] == "已完成 0 / 1"
     assert not_started["name"] == "准备快照"
-    assert not_started["overallText"] == "第 0 / 10 阶段"
+    assert not_started["overallText"] == "第 0 / 9 阶段"
     assert not_started["overallPct"] == "0%"
 
 
 def test_derived_layer_stage_name_and_progress_are_recognized() -> None:
-    """W279 T-21：10 阶段口径下「派生层生产」RUNNING 时步名与总进度按设计 §七 折算。"""
+    """W279 T-21 / W283：9 阶段口径下「派生层生产」RUNNING 时步名与总进度按设计 §七 折算。"""
     out = _run("B4")
     assert out["name"] == "派生层生产", (
         f"RUNNING 阶段是派生层生产，步名应取其 label，实际 {out['name']!r}"
     )
-    assert out["overallText"] == "第 3 / 10 阶段", (
+    assert out["overallText"] == "第 3 / 9 阶段", (
         f"准备快照+采集行情已完成+派生层生产进行中=3，实际 {out['overallText']!r}"
     )
-    assert out["overallPct"] == "30%", f"3/10=30%，实际 {out['overallPct']!r}"
+    assert out["overallPct"] == "33%", f"3/9=33%，实际 {out['overallPct']!r}"
     assert out["count"] == "已完成 0 / 1", (
         f"旧进度无 progress 字段按 0 / 1 如实显示，实际 {out['count']!r}"
     )
@@ -280,11 +280,11 @@ def test_w184_not_updated_shows_only_progress_bars_without_stage_rows() -> None:
     assert running["checkingHidden"] is True, "运行态收起检查态"
     assert running["progressWrapHidden"] is False, "运行态显示总体进度条"
     assert running["stepProgressWrapHidden"] is False, "运行态显示当前步骤进度条"
-    assert running["progressText"] == "第 3 / 10 阶段", (
+    assert running["progressText"] == "第 3 / 9 阶段", (
         f"总体进度按已完成阶段折算：实际 {running['progressText']!r}"
     )
-    assert running["overallPct"] == "30%", (
-        f"总体百分比应为 30%，实际 {running['overallPct']!r}"
+    assert running["overallPct"] == "33%", (
+        f"总体百分比应为 33%，实际 {running['overallPct']!r}"
     )
     assert running["stepName"] == "数据门禁", "步骤进度条取 RUNNING 阶段的名称"
     assert running["stepCount"] == "已完成 3 / 10", (
