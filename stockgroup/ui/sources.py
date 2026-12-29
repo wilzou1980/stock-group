@@ -17,7 +17,8 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import UTC, date, datetime
+from collections.abc import Sequence
+from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
@@ -275,6 +276,354 @@ def read_bar_latest_date() -> dict[str, Any]:
             "error": "bar 表无 daily 行，数据日回退为服务器当日",
         }
     return {"ok": True, "date": str(latest), "source": "bar", "error": None}
+
+
+# ---------- 「更新数据」判定：最近交易日与是否可更新（需求 2026-12-29） ----------
+
+# A 股收盘时刻（本机时间整点 15:00）：不早于该时刻才算「已收盘」
+MARKET_CLOSE_HOUR: int = 15
+
+# 本机固定东八区（国内单机，不读系统时区），与 hubbuild/meta.py 的 LOCAL_TZ 同口径
+LOCAL_TZ: timezone = timezone(timedelta(hours=8))
+
+# 交易日探针用的指数代码：上证综指；腾讯带前缀映射取 fetch.INDEX_TX，不在此重复写死
+PROBE_INDEX_CODE: str = "000001"
+
+# 探针取多少根指数日K：最长假期（春节约 9 天）加缓冲，60 根足够回看最近交易日
+PROBE_KLINE_DAYS: int = 60
+
+# 探针来源标识：回执与 basis 里写明依据是腾讯指数日K
+PROBE_SOURCE: str = "tencent_index_kline"
+
+
+def now_local() -> datetime:
+    """取本机当前时刻（固定东八区）。
+
+    功能：判定函数的默认时钟来源，与 today_dashed 的「本机时间」口径一致，
+          但固定东八区偏移，不读系统时区（国内单机运行）。
+    参数：无。
+    返回：带 +08:00 时区的当前时刻。
+    异常：无。
+    副作用：只读系统时钟。
+    """
+    return datetime.now(LOCAL_TZ)
+
+
+def _is_dashed_date(text: str) -> bool:
+    """判断字符串是否为规范的 YYYY-MM-DD 真实日期。
+
+    功能：供判定纯函数与行情源探针过滤日期字段：格式不规范或日期不存在
+          （如 2026-02-30）一律判 False，不靠长度硬猜。
+    参数：
+        text: 待校验的日期串。
+    返回：合法时为 True，否则 False。
+    异常：无（解析失败转成 False）。
+    副作用：无（纯函数）。
+    """
+    try:
+        parsed = datetime.strptime(text, config.DATE_FORMAT_DASHED)
+    except (TypeError, ValueError):
+        return False
+    return parsed.strftime(config.DATE_FORMAT_DASHED) == text
+
+
+def probe_trading_days() -> dict[str, Any]:
+    """用腾讯指数日K探针取真实交易日列表，作为交易日与当日日K是否已出的唯一依据。
+
+    功能：走 `stockgroup.data.fetch.fetch_kline`（腾讯前复权日K，与行情采集同一
+          取数方式，两域名兜底加重试）取上证综指最近 `PROBE_KLINE_DAYS` 根日K，
+          把每根的 day 当作「那一天是交易日且已收出日K」的事实依据。
+          不看星期、不写死假日表、不用库内 bar 判交易日。
+    参数：无。
+    返回：
+        {"ok": bool, "days": 升序日期串列表, "source": "tencent_index_kline",
+         "symbol": 带前缀指数代码, "error": 中文原因|None, "detail": 技术详情|None}。
+    异常：无（取数失败在返回值里体现为 ok=False）。
+    副作用：发起一次 HTTPS 请求（失败时按 fetch 的重试规则重试）。
+    """
+    from stockgroup.data import fetch
+
+    symbol = fetch.INDEX_TX[PROBE_INDEX_CODE]
+    try:
+        bars = fetch.fetch_kline(symbol, days=PROBE_KLINE_DAYS)
+    except (OSError, ValueError) as exc:
+        return {
+            "ok": False,
+            "days": [],
+            "source": PROBE_SOURCE,
+            "symbol": symbol,
+            "error": "行情源暂时不可达，判不出最近交易日，请稍后再试。",
+            "detail": f"腾讯指数日K取数失败：{exc!r}",
+        }
+    days = sorted(
+        {
+            str(bar.get("day") or "")
+            for bar in bars
+            if _is_dashed_date(str(bar.get("day") or ""))
+        }
+    )
+    if not days:
+        return {
+            "ok": False,
+            "days": [],
+            "source": PROBE_SOURCE,
+            "symbol": symbol,
+            "error": "行情源没有返回可用的交易日数据，判不出最近交易日，请稍后再试。",
+            "detail": f"腾讯指数日K返回 0 根有效日K（symbol={symbol}）",
+        }
+    return {
+        "ok": True,
+        "days": days,
+        "source": PROBE_SOURCE,
+        "symbol": symbol,
+        "error": None,
+        "detail": None,
+    }
+
+
+def read_daily_latest_date() -> dict[str, Any]:
+    """只读取库 bar 表 kind='daily' 的最新交易日，供「是否可更新」比较。
+
+    功能：与 `read_bar_latest_date` 的差别：看板数据日读不到时回退服务器当日，
+          这里不回退——库没 daily 行就是 None（按需求 §一.3 视为可更新），
+          库读失败就是 ok=False，绝不编一个日期出来比较。
+    参数：无（路径取 config.DB_PATH）。
+    返回：
+        {"ok": bool, "date": "YYYY-MM-DD"|None, "error": 中文原因|None,
+         "detail": 技术详情|None}。
+    异常：无（内部消化）。
+    副作用：只读打开数据库一次（mode=ro），走 idx_bar_trade_date 倒序取首行。
+    """
+    if not config.DB_PATH.is_file():
+        return {
+            "ok": True,
+            "date": None,
+            "error": None,
+            "detail": "数据库文件不存在，视为库内没有 daily 行",
+        }
+    try:
+        conn = _open_readonly(config.DB_PATH)
+        try:
+            latest = _latest_daily_trade_date(conn)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return {
+            "ok": False,
+            "date": None,
+            "error": "暂时读不到库里的最新交易日，请稍后再试。",
+            "detail": f"读取 bar 最新交易日失败：{exc!r}",
+        }
+    return {"ok": True, "date": latest, "error": None, "detail": None}
+
+
+def _update_check_payload(
+    *,
+    ok: bool,
+    can_update: bool,
+    latest_trade_date: str | None,
+    db_latest_date: str | None,
+    basis: dict[str, Any] | None,
+    error: str | None,
+    detail: str | None = None,
+) -> dict[str, Any]:
+    """拼「是否可更新」的返回体，各分支字段一次写齐，避免写法走样。
+
+    功能：can_update 恒为 bool、两个日期字段显式给值；失败时 can_update=False
+          且 latest_trade_date=None，前端据此走失败提示，不会被误当成
+          「已完成 <日期>」（需求 §三 A-05）。
+    参数：
+        ok: 判定是否成功。
+        can_update: 是否可更新。
+        latest_trade_date: 最近交易日或 None。
+        db_latest_date: 库 bar daily 最新交易日或 None。
+        basis: 判定依据字典或 None。
+        error: 给人看的中文失败原因或 None。
+        detail: 技术详情（只进日志，不进响应体）。
+    返回：可直接 JSON 序列化的字典。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    payload: dict[str, Any] = {
+        "ok": ok,
+        "can_update": can_update,
+        "latest_trade_date": latest_trade_date,
+        "db_latest_date": db_latest_date,
+        "basis": basis,
+        "error": error,
+    }
+    if detail is not None:
+        payload["detail"] = detail
+    return payload
+
+
+def _resolve_latest_trade_date(
+    local_now: datetime, days: list[str]
+) -> tuple[str | None, dict[str, Any]]:
+    """从行情源给出的交易日列表里取「最近交易日」，并给出判定依据。
+
+    功能：按需求 §一.2 与未决问题 Q-2 的双条件：今天是交易日、已过 15:00
+          （含 15:00）且行情源已有今天日K → 最近交易日 = 今天；否则 → 今天之前
+          最近的一个交易日。三个条件缺一即退到上一个交易日（例如盘中腾讯已有
+          当日未收盘的日K，「已过 15:00」不成立，仍取上一个交易日）。
+    参数：
+        local_now: 东八区当前时刻。
+        days: 行情源给出的交易日（升序、已去重）。
+    返回：(最近交易日或 None, 判定依据字典)。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    today = local_now.date().isoformat()
+    closed = (local_now.hour, local_now.minute) >= (MARKET_CLOSE_HOUR, 0)
+    today_is_trade_day = today in days
+    today_bar_ready = today_is_trade_day and closed
+    earlier = [item for item in days if item < today]
+    latest: str | None
+    if today_bar_ready:
+        latest = today
+    else:
+        latest = earlier[-1] if earlier else None
+    basis: dict[str, Any] = {
+        "today": today,
+        "today_is_trade_day": today_is_trade_day,
+        "closed": closed,
+        "today_bar_ready": today_bar_ready,
+        "source_latest_trade_date": days[-1] if days else None,
+    }
+    return latest, basis
+
+
+def decide_update(
+    now: datetime,
+    db_latest_date: str | None,
+    trading_days: Sequence[str],
+) -> dict[str, Any]:
+    """判定「现在该不该更新数据」，纯函数：不读盘、不联网、不取时钟。
+
+    功能：需求 §一.3 / §三 A-01 的判定口径：库 bar daily 最新交易日等于或新于
+          最近交易日 → 已是最新，can_update=False；库最新早于最近交易日 →
+          可更新；库内没有 daily 行（db_latest_date 为 None）→ 可更新；
+          判不出最近交易日 → ok=False 的失败。交易日与「当日是否已收出日K」
+          全部来自入参 trading_days（由 probe_trading_days 给出，可被测试替身注入）。
+    参数：
+        now: 当前时刻；带时区的按东八区换算，不带时区的按东八区本地时刻理解。
+        db_latest_date: 库 bar daily 最新交易日，"YYYY-MM-DD" 或 None。
+        trading_days: 行情源给出的交易日列表（任意顺序，函数内去重排序）。
+    返回：
+        {"ok", "can_update", "latest_trade_date", "db_latest_date", "basis", "error"}。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    local_now = (
+        now.astimezone(LOCAL_TZ)
+        if now.tzinfo is not None
+        else now.replace(tzinfo=LOCAL_TZ)
+    )
+    days = sorted({str(item) for item in trading_days if _is_dashed_date(str(item))})
+    latest, basis = _resolve_latest_trade_date(local_now, days)
+    if latest is None:
+        return _update_check_payload(
+            ok=False,
+            can_update=False,
+            latest_trade_date=None,
+            db_latest_date=db_latest_date,
+            basis=basis,
+            error="行情源没有给出今天之前的交易日，判不出最近交易日。",
+        )
+    if db_latest_date is not None and not _is_dashed_date(db_latest_date):
+        return _update_check_payload(
+            ok=False,
+            can_update=False,
+            latest_trade_date=latest,
+            db_latest_date=db_latest_date,
+            basis=basis,
+            error="库里最新交易日的日期格式异常，无法比较。",
+        )
+    can_update = db_latest_date is None or db_latest_date < latest
+    return _update_check_payload(
+        ok=True,
+        can_update=can_update,
+        latest_trade_date=latest,
+        db_latest_date=db_latest_date,
+        basis=basis,
+        error=None,
+    )
+
+
+def _failed_check(
+    now_text: str,
+    db_latest_date: str | None,
+    basis: dict[str, Any] | None,
+    error: str,
+    detail: str,
+) -> dict[str, Any]:
+    """拼判定失败的返回体（带 now 与只进日志的技术详情）。
+
+    功能：读库失败与行情源不可达两条失败分支共用，保证失败形态一致：
+          ok=False、can_update=False、latest_trade_date=None、error 是一句人话。
+    参数：
+        now_text: 东八区当前时刻的 ISO 文本。
+        db_latest_date: 已读到的库最新交易日或 None。
+        basis: 判定依据或 None。
+        error: 给人看的中文原因。
+        detail: 技术详情（由调用方写日志，不进响应体）。
+    返回：可直接序列化的字典。
+    异常：无。
+    副作用：无。
+    """
+    payload = _update_check_payload(
+        ok=False,
+        can_update=False,
+        latest_trade_date=None,
+        db_latest_date=db_latest_date,
+        basis=basis,
+        error=error,
+        detail=detail,
+    )
+    payload["now"] = now_text
+    return payload
+
+
+def check_update() -> dict[str, Any]:
+    """只读判定「现在该不该更新数据」，供首页「更新数据」按钮的检查态调用。
+
+    功能：需求 §一.2/§一.3 的编排入口：取本机时刻 → 只读取库 bar daily 最新交易日
+          → 调行情源探针取真实交易日 → 交给纯函数 decide_update 出结论。
+          读库失败先返回（不联网）；源不可达返回 ok=False 的失败形态（A-05）。
+    参数：无。
+    返回：
+        {"ok", "can_update", "latest_trade_date", "db_latest_date", "now",
+         "basis", "error"}；失败时另带 detail（技术详情，由调用方转日志）。
+    异常：无（读库、取数失败均在返回值里体现）。
+    副作用：只读打开数据库一次（如有）；访问一次行情源。
+    """
+    now = now_local()
+    now_text = now.isoformat(timespec="seconds")
+    db = read_daily_latest_date()
+    if not db.get("ok"):
+        return _failed_check(
+            now_text,
+            None,
+            None,
+            str(db.get("error") or "暂时读不到库里的最新交易日，请稍后再试。"),
+            str(db.get("detail") or "读取库内最新交易日失败"),
+        )
+    raw_db_date = db.get("date")
+    db_latest = str(raw_db_date) if raw_db_date else None
+    probe = probe_trading_days()
+    if not probe.get("ok"):
+        return _failed_check(
+            now_text,
+            db_latest,
+            {"source": probe.get("source"), "symbol": probe.get("symbol")},
+            str(
+                probe.get("error") or "行情源暂时不可达，判不出最近交易日，请稍后再试。"
+            ),
+            str(probe.get("detail") or "行情源探针失败"),
+        )
+    payload = decide_update(now, db_latest, list(probe.get("days") or []))
+    payload["now"] = now_text
+    return payload
 
 
 def read_pool_counts() -> dict[str, Any]:

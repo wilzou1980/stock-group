@@ -40,6 +40,7 @@ from stockgroup import config
 from stockgroup.ui import DEFAULT_HOST, DEFAULT_PORT, rollback
 from stockgroup.ui.render import render_page, render_run_status
 from stockgroup.ui.sources import (
+    check_update,
     collect_snapshot,
     read_accounts,
     read_bar_latest_date,
@@ -84,6 +85,9 @@ API_STATUS_PATH: str = "/api/run-status"
 
 # 首页日期筛选：按交易日取当日资产与持仓（只读，W144）
 API_PORTFOLIO_PATH: str = "/api/portfolio"
+
+# 首页「更新数据」：先只读判定是否可更新（需求 2026-12-29，W272）
+API_UPDATE_CHECK_PATH: str = "/api/update-check"
 
 # 唯一写入口
 API_RUN_PATH: str = "/api/run"
@@ -993,11 +997,36 @@ class _BoardHandler(BaseHTTPRequestHandler):
         if path == API_PORTFOLIO_PATH:
             self._serve_portfolio(query or {})
             return True
+        if path == API_UPDATE_CHECK_PATH:
+            self._serve_update_check()
+            return True
         self._send_json(
             HTTPStatus.NOT_FOUND,
             '{"ok": false, "error": "unknown api route"}',
         )
         return True
+
+    def _serve_update_check(self) -> None:
+        """只读判定「现在该不该更新数据」，不写库、不启子进程、不写文件。
+
+        功能：GET /api/update-check（需求 §三 A-02）：调 sources.check_update()
+              取 can_update / latest_trade_date / db_latest_date / now / basis。
+              判定成功回 200；判不出来（行情源不可达、读库失败）回 503，
+              回包仍带 can_update=false 与一句人话 error，技术详情只写 stderr
+              不进响应体，也不冒充「已完成」（A-05）。
+        参数：无（无查询参数）。
+        返回：无（直接写响应体）。
+        异常：_OriginRejected: 已在调用方校验过来源，这里不会再抛。
+        副作用：只读打开数据库一次（如有）；访问一次行情源；失败时往 stderr 写一行。
+        """
+        payload = check_update()
+        detail = payload.pop("detail", None)
+        if not payload.get("ok"):
+            if detail is not None:
+                sys.stderr.write(f"update-check 判定失败：{detail}\n")
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, _dumps(payload))
+            return
+        self._send_json(HTTPStatus.OK, _dumps(payload))
 
     def _serve_portfolio(self, query: dict[str, list[str]]) -> None:
         """按交易日返回当日现金、持仓市值、总资产与持仓明细（只读）。
