@@ -585,6 +585,10 @@ def _load_history(
     """history 路径：当日全市场批量入库 + 逐只从本地库取序列算分位。
 
     功能：
+        0. 离线优先：先逐只按主键查当日 PE 是否已在库；库内已有该日任意一只的行，
+           即认定「当日批量已入库」，**不发 HTTPS、不写本地库**（checks 的
+           `offline` 为 True），直接进入第 2 步；库内当日一行都没有（未回填过的
+           交易日）才走第 1 步的在线路径（口径与行为不变）；
         1. 取当日全市场 PE_TTM（`filter=(TRADE_DATE='<day>')`，一般 2 个请求）并
            `INSERT OR REPLACE` 入本地库；
         2. 按 universe 行序逐只从库取序列，交给现成的 `rank_percent` 算分位
@@ -623,11 +627,25 @@ def _load_history(
     pe_history.reset_request_count()
     conn = pe_history.connect(db_path)
     try:
-        batch = pe_history.fetch_day(day)
-        if not batch:
-            raise OSError(f"{day_text} 批量接口返回 0 行，拒绝用空批次覆盖本地库")
-        pe_history.upsert_day(conn, day_text, batch)
-        batch_codes = {code for code, _text in batch}
+        # 离线优先：逐只按主键查当日 PE 是否已在库（整表扫要 250 s 量级，逐只只要 0.1 s 量级）。
+        # 只要库内已有该日任意一只的行，就认定「当日批量已入库」：既不调 fetch_day 也不调
+        # upsert_day —— 零 HTTPS、零写库；当日缺行的那几只按「当日批量缺该只行」点名，
+        # 闸门只看 `code in batch_codes`，故离线与在线两条路径的分位口径一字不差。
+        # 库内当日一行都没有（未回填过的交易日）才走在线批量取数。
+        offline = False
+        batch: list[tuple[str, str]] = []
+        present = {
+            code for code in codes if pe_history.has_day_row(conn, code, day_text)
+        }
+        if present:
+            offline = True
+            batch_codes = present
+        else:
+            batch = pe_history.fetch_day(day)
+            if not batch:
+                raise OSError(f"{day_text} 批量接口返回 0 行，拒绝用空批次覆盖本地库")
+            pe_history.upsert_day(conn, day_text, batch)
+            batch_codes = {code for code, _text in batch}
 
         rows: list[dict[str, str]] = []
         gaps: list[dict[str, str]] = []
@@ -712,8 +730,10 @@ def _load_history(
             ),
             "min_points": MIN_POINTS,
             "mode": "history",
+            "offline": offline,
             "requests": pe_history.request_count(),
-            "batch_rows": len(batch),
+            # 离线时库内当日行数就是当日批量行数（没再发请求，len(batch) 恒 0）
+            "batch_rows": len(present) if offline else len(batch),
             "batch_codes": len(batch_codes),
             "missing_db": len(missing_db),
             "missing_day": len(missing_day),
