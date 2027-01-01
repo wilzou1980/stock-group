@@ -601,6 +601,100 @@ def _finalize_gaps(
     return _merge_with_existing_gaps(path, fresh_gaps)
 
 
+def _columns_for_day(key: str, day: date) -> tuple[str, ...]:
+    """取某数据集在目标交易日的落盘列契约。
+
+    功能：按目标日裁决列集。活动数据集只有 `snapshot`/`snapshot_etf` 在
+        2027-01-04 起换新形态（末尾多 outer_vol、inner_vol 两列）；其余数据集
+        一律返回 `DATASET_SPECS` 里登记的列契约，不随日期变化。
+
+    参数：
+        key: 数据集键（必须在 `DATASET_SPECS` 内）。
+        day: 目标交易日。
+
+    返回：
+        该数据集当日的列契约元组。
+
+    异常：
+        `KeyError`: 键不在 `DATASET_SPECS` 内（与 `_write_dataset` 原行为一致）。
+
+    副作用：无。
+    """
+    if key == "snapshot":
+        return contracts.snapshot_columns_for(day)
+    if key == "snapshot_etf":
+        return contracts.snapshot_etf_columns_for(day)
+    return DATASET_SPECS[key].columns
+
+
+def _note_for_day(key: str, day: date) -> str:
+    """取某数据集在目标交易日的 meta.note 口径注记。
+
+    功能：`snapshot`/`snapshot_etf` 在 2027-01-04 起用扩展版注记（写明外盘/
+        内盘取腾讯 f7/f8×100 转股、0 为真值、取不到为空、停牌行为空、生效日
+        2027-01-04）；此前及以外的数据集仍用原注记（与现盘 meta 逐字一致）。
+
+    参数：
+        key: 数据集键（必须在 `DATASET_SPECS` 内）。
+        day: 目标交易日。
+
+    返回：
+        该数据集当日的 meta.note 文本。
+
+    异常：
+        `KeyError`: 键不在 `DATASET_SPECS` 内。
+
+    副作用：无。
+    """
+    if key == "snapshot":
+        return (
+            snapshot_a.SNAPSHOT_NOTE_EXTENDED
+            if contracts.outer_inner_effective(day)
+            else snapshot_a.SNAPSHOT_NOTE
+        )
+    if key == "snapshot_etf":
+        return (
+            etf_a.SNAPSHOT_ETF_NOTE_EXTENDED
+            if contracts.outer_inner_effective(day)
+            else etf_a.SNAPSHOT_ETF_NOTE
+        )
+    return DATASET_SPECS[key].note
+
+
+def _source_for_day(key: str, day: date) -> str:
+    """取某数据集在目标交易日的 meta.source 来源说明。
+
+    功能：`snapshot`/`snapshot_etf` 在 2027-01-04 起用扩展版来源说明（追加
+        「outer_vol/inner_vol 恒取腾讯 qt.gtimg f7/f8（手×100 转股）…」）；
+        此前及以外的数据集仍用原来源说明（与现盘 meta 逐字一致）。
+
+    参数：
+        key: 数据集键（必须在 `DATASET_SPECS` 内）。
+        day: 目标交易日。
+
+    返回：
+        该数据集当日的 meta.source 文本。
+
+    异常：
+        `KeyError`: 键不在 `DATASET_SPECS` 内。
+
+    副作用：无。
+    """
+    if key == "snapshot":
+        return (
+            snapshot_a.SNAPSHOT_SOURCE_EXTENDED
+            if contracts.outer_inner_effective(day)
+            else snapshot_a.SNAPSHOT_SOURCE
+        )
+    if key == "snapshot_etf":
+        return (
+            etf_a.SNAPSHOT_ETF_SOURCE_EXTENDED
+            if contracts.outer_inner_effective(day)
+            else etf_a.SNAPSHOT_ETF_SOURCE
+        )
+    return DATASET_SPECS[key].source
+
+
 def _write_dataset(
     out_dir: Path,
     day: date,
@@ -631,12 +725,13 @@ def _write_dataset(
         key=key,
         prefix=spec.prefix,
         subdir=spec.subdir,
-        columns=spec.columns,
+        # 列契约 / 来源 / 注记按目标日裁决（2027-01-04 起 snapshot 两集换新形态）
+        columns=_columns_for_day(key, day),
         rows=rows,
-        source=spec.source,
+        source=_source_for_day(key, day),
         checks=checks,
         gaps=len(gaps),
-        note=spec.note,
+        note=_note_for_day(key, day),
     )
 
 

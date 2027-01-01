@@ -161,6 +161,38 @@ def validate_columns(
     )
 
 
+def validate_columns_any(
+    actual: Sequence[str], variants: Sequence[Sequence[str]], label: str
+) -> tuple[str, ...]:
+    """校验列名是否逐字等于任一份登记形态，命中即返回该形态。
+
+    功能：用于「一个数据集有两种合法列形」的场景（如收盘快照 2027-01-04 前
+        16 列、之后 18 列）。**逐字整表比对**每一份登记形态，列数、列名、列序
+        都要完全相等才算命中；19 列、列序错、未知列都不命中，仍抛契约错，
+        不放开成子集匹配。
+
+    参数：
+        actual: 文件里读到的列名。
+        variants: 合法的列形态清单（每项是一份完整列名元组）。
+        label: 出错时用于定位的文件标识。
+
+    返回：
+        命中的那一份列名元组。
+
+    异常：
+        ContractError: 不逐字等于任何一份登记形态。
+
+    副作用：无。
+    """
+    for expected in variants:
+        if tuple(actual) == tuple(expected):
+            return tuple(expected)
+    raise ContractError(
+        f"{label} 列契约不符：期望以下任一形态 {[list(v) for v in variants]}；"
+        f"实际 {len(actual)} 列：{list(actual)}"
+    )
+
+
 def read_header(csv_path: Path) -> tuple[str, ...]:
     """只读表头，用于灌库前的结构预检。
 
@@ -261,6 +293,51 @@ def read_csv(
                 f"{csv_path} 数据行字段数不符：期望 {len(columns)} 个字段，实际 {len(row)} 个：{row}"
             )
         result.append(dict(zip(columns, row, strict=True)))
+    return result
+
+
+def read_csv_any(
+    csv_path: Path, variants: Sequence[Sequence[str]]
+) -> list[dict[str, str]]:
+    """把单份 CSV 按「多种登记形态之一」读成 `list[dict[str, str]]`。
+
+    功能：表头必须逐字等于 `variants` 中的某一份（列数、列名、列序全等），
+        否则抛契约错；读到哪一份就用哪一份的列名做键。用于收盘快照这类
+        「新旧两种形态并存」的数据集，历史份与新份都能读，未知列仍被拒。
+
+    参数：
+        csv_path: CSV 文件路径。
+        variants: 合法的列形态清单。
+
+    返回：
+        行字典列表，顺序与文件一致；新形态的键比旧形态多出末尾两列。
+
+    异常：
+        ContractError: 文件不存在、没有表头、列不符任何形态或数据行字段数不符。
+
+    副作用：
+        打开并读取该文件。
+    """
+    if not csv_path.is_file():
+        raise ContractError(f"CSV 文件不存在：{csv_path}")
+    # 本仓库唯一允许直接 open 的 CSV 位置：业务代码一律经本模块读 .csv
+    with open(csv_path, encoding=CSV_ENCODING, newline="") as handle:
+        reader = csv.reader(handle)
+        header = next(reader, None)
+        if not header:
+            raise ContractError(f"CSV 文件没有表头：{csv_path}")
+        columns = validate_columns_any(header, variants, str(csv_path))
+        width = len(columns)
+        result: list[dict[str, str]] = []
+        for row in reader:
+            if not row or (width == 1 and not row[0].strip()):
+                continue
+            if len(row) != width:
+                raise ContractError(
+                    f"{csv_path} 数据行字段数不符：期望 {width} 个字段，"
+                    f"实际 {len(row)} 个：{row}"
+                )
+            result.append(dict(zip(columns, row, strict=True)))
     return result
 
 

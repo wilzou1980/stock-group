@@ -30,6 +30,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from stockgroup import config
@@ -151,7 +152,8 @@ TRADABLE_POOL_COLUMNS: tuple[str, ...] = (
     "tradable",
 )
 
-# 收盘快照当日份，16 列；2026-12-04 起前五列价格改由 Wind 首发（口径变更 snapshot_price_cols）
+# 收盘快照当日份，旧形态 16 列；2026-12-04 起前五列价格改由 Wind 首发（口径变更 snapshot_price_cols）
+# 2027-01-04 起写盘改新形态 SNAPSHOT_COLUMNS_EXTENDED（18 列），旧常量保留供读历史份与按日裁决
 SNAPSHOT_COLUMNS: tuple[str, ...] = (
     "code",
     "name",
@@ -192,6 +194,32 @@ SNAPSHOT_ETF_COLUMNS: tuple[str, ...] = (
     "is_suspended",
     "pct_chg",
     "as_of",
+)
+
+# 2027-01-04 起收盘快照末尾追加的两列（外盘/内盘，单位股），顺序固定
+SNAPSHOT_OUTER_INNER_COLUMNS: tuple[str, ...] = ("outer_vol", "inner_vol")
+
+# 外盘/内盘两列的生效日（含当日）：目标日 >= 该日写 18/20 列，之前仍写 16/18 列
+SNAPSHOT_OUTER_INNER_EFFECTIVE_DATE: str = "2027-01-04"
+
+# 收盘快照新形态，18 列 = 旧 16 列 + 末尾 outer_vol、inner_vol
+SNAPSHOT_COLUMNS_EXTENDED: tuple[str, ...] = (
+    SNAPSHOT_COLUMNS + SNAPSHOT_OUTER_INNER_COLUMNS
+)
+
+# ETF 收盘快照新形态，20 列 = 旧 18 列 + 末尾 outer_vol、inner_vol
+SNAPSHOT_ETF_COLUMNS_EXTENDED: tuple[str, ...] = (
+    SNAPSHOT_ETF_COLUMNS + SNAPSHOT_OUTER_INNER_COLUMNS
+)
+
+# 读取侧接受的两种形态：历史份 16/18 列与新份 18/20 列都放行，未知列与列序错仍报错
+SNAPSHOT_COLUMN_VARIANTS: tuple[tuple[str, ...], ...] = (
+    SNAPSHOT_COLUMNS,
+    SNAPSHOT_COLUMNS_EXTENDED,
+)
+SNAPSHOT_ETF_COLUMN_VARIANTS: tuple[tuple[str, ...], ...] = (
+    SNAPSHOT_ETF_COLUMNS,
+    SNAPSHOT_ETF_COLUMNS_EXTENDED,
 )
 
 # 龙虎榜当日份，10 列；实测 BOT data_hub/事件/lhb_20261222.csv 表头 10 列（设计 §3.1 写 14 列，以实测为准）
@@ -367,8 +395,8 @@ CSV_COLUMNS: dict[str, tuple[str, ...]] = {
     "quotes_latest": QUOTES_LATEST_COLUMNS,
     "universe_daily": UNIVERSE_DAILY_COLUMNS,
     "tradable_pool": TRADABLE_POOL_COLUMNS,
-    "snapshot": SNAPSHOT_COLUMNS,
-    "snapshot_etf": SNAPSHOT_ETF_COLUMNS,
+    "snapshot": SNAPSHOT_COLUMNS_EXTENDED,
+    "snapshot_etf": SNAPSHOT_ETF_COLUMNS_EXTENDED,
     "moneyflow": MONEYFLOW_COLUMNS,
     "valuation": VALUATION_COLUMNS,
     "pct_local": PCT_LOCAL_COLUMNS,
@@ -380,6 +408,69 @@ CSV_COLUMNS: dict[str, tuple[str, ...]] = {
     "lhb": LHB_COLUMNS,
     "block": BLOCK_COLUMNS,
 }
+
+
+def outer_inner_effective(day: date) -> bool:
+    """判断目标日是否已到外盘/内盘两列的生效日。
+
+    功能：按目标日裁决——`day >= 2027-01-04` 为真（写 18/20 列），
+        之前为假（仍写 16/18 列）；历史份不追改。
+        日期比较用 ISO 文本（`YYYY-MM-DD` 字典序即时间序），不依赖 locale。
+
+    参数：
+        day: 目标交易日。
+
+    返回：
+        True 表示新形态生效。
+
+    异常：无。
+
+    副作用：无（纯函数）。
+    """
+    return day.isoformat() >= SNAPSHOT_OUTER_INNER_EFFECTIVE_DATE
+
+
+def snapshot_columns_for(day: date) -> tuple[str, ...]:
+    """按目标日给出收盘快照当日份的输出列契约。
+
+    功能：`day >= 2027-01-04` 给新形态 18 列（末尾 outer_vol、inner_vol），
+        之前给旧形态 16 列。
+
+    参数：
+        day: 目标交易日。
+
+    返回：
+        该目标日应写的列名元组。
+
+    异常：无。
+
+    副作用：无（纯函数）。
+    """
+    if outer_inner_effective(day):
+        return SNAPSHOT_COLUMNS_EXTENDED
+    return SNAPSHOT_COLUMNS
+
+
+def snapshot_etf_columns_for(day: date) -> tuple[str, ...]:
+    """按目标日给出 ETF 收盘快照当日份的输出列契约。
+
+    功能：`day >= 2027-01-04` 给新形态 20 列（末尾 outer_vol、inner_vol），
+        之前给旧形态 18 列。
+
+    参数：
+        day: 目标交易日。
+
+    返回：
+        该目标日应写的列名元组。
+
+    异常：无。
+
+    副作用：无（纯函数）。
+    """
+    if outer_inner_effective(day):
+        return SNAPSHOT_ETF_COLUMNS_EXTENDED
+    return SNAPSHOT_ETF_COLUMNS
+
 
 # ===== 可选数据集 =====
 # 事件层与政策层是稀疏数据（最新只到 20261201），**不可断言当日必有**；

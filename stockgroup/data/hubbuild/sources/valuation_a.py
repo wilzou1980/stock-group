@@ -174,7 +174,8 @@ def _load_snapshot_map(
             / f"{SNAPSHOT_PREFIX}_{day.strftime('%Y%m%d')}.csv"
         )
         if path.is_file():
-            rows = csvio.read_csv(path, contracts.SNAPSHOT_COLUMNS)
+            # 读取侧两种形态都接受（2027-01-04 前 16 列、起 18 列），未知列仍 ContractError
+            rows = csvio.read_csv_any(path, contracts.SNAPSHOT_COLUMN_VARIANTS)
             return {row["code"]: row for row in rows}, "built"
     rows, _checks, _gaps = snapshot_a.load_snapshot(src_root, day)
     return {row["code"]: row for row in rows}, "live"

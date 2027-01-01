@@ -105,9 +105,10 @@ def _tx_line(fields: dict[str, str]) -> str:
 
 
 def test_snapshot_column_set_matches_contract() -> None:
-    """snapshot 输出列集合与列序必须逐字等于 contracts.SNAPSHOT_COLUMNS（16 列）。"""
-    assert snapshot_a.SNAPSHOT_OUT_COLUMNS == contracts.SNAPSHOT_COLUMNS
-    assert len(snapshot_a.SNAPSHOT_OUT_COLUMNS) == 16
+    """SNAPSHOT_OUT_COLUMNS 常量指向新形态 contracts.SNAPSHOT_COLUMNS_EXTENDED（18 列），
+    夹具 DAY=2026-12-22 早于 2027-01-04，当日份实际列集仍为旧 16 列（由 build 按日分派）。"""
+    assert snapshot_a.SNAPSHOT_OUT_COLUMNS == contracts.SNAPSHOT_COLUMNS_EXTENDED
+    assert len(snapshot_a.SNAPSHOT_OUT_COLUMNS) == 18
     assert set(snapshot_a.WIND_FIRST_COLS) <= set(contracts.SNAPSHOT_COLUMNS)
     assert len(snapshot_a.WIND_FIRST_COLS) == 5
 
@@ -322,10 +323,11 @@ def test_snapshot_wind_first_when_no_archive(
 def test_etf_load_emits_18_columns_and_five_codes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """snapshot_etf 必须输出 contracts.SNAPSHOT_ETF_COLUMNS（18 列）与 5 只名单。"""
+    """SNAPSHOT_ETF_OUT_COLUMNS 常量指向新形态 contracts.SNAPSHOT_ETF_COLUMNS_EXTENDED（20 列）；
+    夹具 DAY=2026-12-22 早于 2027-01-04，当日份实际列集仍为旧 18 列。"""
     assert len(etf_a.ETF_CODES) == 5
-    assert etf_a.SNAPSHOT_ETF_OUT_COLUMNS == contracts.SNAPSHOT_ETF_COLUMNS
-    assert len(etf_a.SNAPSHOT_ETF_OUT_COLUMNS) == 18
+    assert etf_a.SNAPSHOT_ETF_OUT_COLUMNS == contracts.SNAPSHOT_ETF_COLUMNS_EXTENDED
+    assert len(etf_a.SNAPSHOT_ETF_OUT_COLUMNS) == 20
 
     text_lines = []
     for index, code in enumerate(etf_a.ETF_CODES, start=1):

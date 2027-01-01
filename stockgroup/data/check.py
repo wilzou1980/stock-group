@@ -46,6 +46,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +111,21 @@ MONEYFLOW_ALLOWED_COLUMN_COUNTS: tuple[int, ...] = (
 MONEYFLOW_WIND_COLUMNS: tuple[str, ...] = tuple(
     column for column in contracts.MONEYFLOW_COLUMNS if column.startswith("wind_")
 )
+
+# 收盘快照两数据集的外盘/内盘两列（2027-01-04 起生效的列名清单，真源在契约）
+SNAPSHOT_OUTER_INNER_COLUMNS: tuple[str, ...] = contracts.SNAPSHOT_OUTER_INNER_COLUMNS
+
+# 收盘快照两数据集的文件名前缀（当日份与 latest 都在「收盘快照」子目录下）
+SNAPSHOT_OUTER_INNER_PREFIXES: tuple[str, ...] = ("snapshot", "snapshot_etf")
+
+# 收盘快照子目录名（与 REQUIRED_TABLE_SPECS 里「收盘快照」那一行的子目录一致）
+SNAPSHOT_SUBDIR_NAME: str = "收盘快照"
+
+# 非停牌行「外盘 + 内盘」与「成交量」允许的差，单位股（BOT check_daily.py 同值）
+SNAPSHOT_OUTER_INNER_TOLERANCE_SHARES: int = 100
+
+# 2027-01-04 收盘快照换新形态时，当日份允许比前一份多出的列数（= 外盘/内盘两列）
+SNAPSHOT_ALLOWED_COLUMN_COUNT_STEP: int = len(SNAPSHOT_OUTER_INNER_COLUMNS)
 
 # 财务表列数：由契约现算，不写字面量（规范 §3.6 判据型数字不许写死）
 INDICATORS_COLUMN_COUNT: int = len(contracts.INDICATORS_COLUMNS)
@@ -934,13 +950,133 @@ def _check_column_drift(result: CheckResult, hub_root: Path) -> None:
         previous_columns = _column_count(previous)  # 前一份列数
         checked += 1
         if day_columns != previous_columns:
-            bad.append(
-                f"{day_path.name} 当日{day_columns}列 vs 前一份{previous.name} {previous_columns}列"
-            )
+            previous_day = _DATED_CSV_RE.match(previous.name)  # 前一份的日期段
+            allowed_switch = (
+                prefix in SNAPSHOT_OUTER_INNER_PREFIXES
+                and previous_day is not None
+                and previous_day.group("day")
+                < contracts.SNAPSHOT_OUTER_INNER_EFFECTIVE_DATE.replace("-", "")
+                and day_columns == previous_columns + SNAPSHOT_ALLOWED_COLUMN_COUNT_STEP
+            )  # 2027-01-04 这一次 16→18 / 18→20 的显式放行
+            if allowed_switch:
+                result.notes.append(
+                    f"{day_path.name} 收盘快照加外盘/内盘两列：{previous_columns}→"
+                    f"{day_columns} 列（2027-01-04 生效的显式放行）"
+                )
+            else:
+                bad.append(
+                    f"{day_path.name} 当日{day_columns}列 vs 前一份{previous.name} {previous_columns}列"
+                )
     if bad:
         result.failures.append("当日份列数与前一日不一致：" + "；".join(bad))
     else:
         result.passed.append(f"当日份列数与前一日一致 {checked} 份")
+
+
+def _header_columns(path: Path) -> list[str]:
+    """读一份 CSV 的表头列名（只读第一行）。
+
+    参数：
+        path: 目标 CSV。
+
+    返回：
+        表头列名列表（按原序）。
+
+    异常：
+        OSError: 文件不可读时抛出。
+        StopIteration: 空文件时抛出。
+
+    副作用：只读文件。
+    """
+    with open(path, encoding=CSV_ENCODING, newline="") as handle:
+        return next(csv.reader(handle))
+
+
+def _outer_inner_row_problem(row: dict[str, str]) -> str:
+    """判某行外盘/内盘两列是否不过，返回原因文本；过了返回空串。
+
+    功能：停牌行（is_suspended=1）两列必须为空串；非停牌行三列必须都是数值，
+        且 |outer_vol + inner_vol - vol| ≤ 100 股（与 BOT check_daily.py 同值）。
+
+    参数：
+        row: 一行快照字典（含 outer_vol/inner_vol/vol/is_suspended）。
+
+    返回：
+        不过的原因（含代码），过了为空串。
+
+    异常：无（数值不可转按「非数值」处理）。
+
+    副作用：无。
+    """
+    outer = row.get("outer_vol", "")
+    inner = row.get("inner_vol", "")
+    code = row.get("code", "")
+    if row.get("is_suspended", "") == "1":
+        if outer != "" or inner != "":
+            return f"{code} 停牌但外盘/内盘非空"
+        return ""
+    try:
+        outer_value = Decimal(outer)
+        inner_value = Decimal(inner)
+        vol_value = Decimal(row.get("vol", ""))
+    except (InvalidOperation, ValueError):
+        return f"{code} 外盘/内盘/vol 非数值"
+    diff = abs(outer_value + inner_value - vol_value)
+    if diff > Decimal(SNAPSHOT_OUTER_INNER_TOLERANCE_SHARES):
+        return f"{code} 外盘+内盘 与 vol 差 {diff} 股"
+    return ""
+
+
+def _check_snapshot_outer_inner(result: CheckResult, hub_root: Path) -> None:
+    """校验收盘快照两数据集 2027-01-04 起的外盘/内盘两列。
+
+    功能：只对 as_of >= 2027-01-04 的当日份做三项校验（BOT check_daily.py 同款）：
+        缺 outer_vol/inner_vol 两列判 FAIL；停牌行两列非空判 FAIL；非停牌行
+        |outer+inner-vol| > 100 股判 FAIL（非数值也判 FAIL）。2027-01-04 之前
+        的历史份不做这三项。snapshot 与 snapshot_etf 都读「收盘快照」子目录。
+
+    参数：
+        result: 累积结果。
+        hub_root: 派生层根目录。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：向 `result` 追加失败项、通过项或 note。
+    """
+    if result.as_of.isoformat() < contracts.SNAPSHOT_OUTER_INNER_EFFECTIVE_DATE:
+        return
+    compact = _compact(result.as_of)
+    checked_files = 0  # 三项都查到的当日份数量
+    bad: list[str] = []  # 行级不过明细（最多 8 条）
+    for prefix in SNAPSHOT_OUTER_INNER_PREFIXES:
+        path = hub_root / SNAPSHOT_SUBDIR_NAME / f"{prefix}_{compact}.csv"
+        if not path.is_file():
+            result.notes.append(f"{path.name} 当日份不存在，外盘/内盘校验跳过")
+            continue
+        header = _header_columns(path)
+        absent = [
+            column for column in SNAPSHOT_OUTER_INNER_COLUMNS if column not in header
+        ]
+        if absent:
+            result.failures.append(
+                f"{path.name} 当日份缺列 {','.join(absent)}（2027-01-04 起必须有）"
+            )
+            continue
+        checked_files += 1
+        for row in _read_rows(path):
+            problem = _outer_inner_row_problem(row)
+            if problem:
+                bad.append(f"{path.name} {problem}")
+                if len(bad) >= 8:
+                    break
+    if bad:
+        result.failures.append("收盘快照外盘/内盘校验不过：" + "；".join(bad[:8]))
+    elif checked_files:
+        result.passed.append(
+            f"收盘快照外盘/内盘一致 {checked_files} 份（2027-01-04 起）"
+        )
 
 
 def _read_gaps(hub_root: Path, day: date) -> tuple[list[dict[str, Any]], bool]:
@@ -1411,6 +1547,7 @@ def run_check(as_of: date, hub_root: Path | None = None) -> CheckResult:
     _check_line_endings(result, root)
     _check_bom_manifest(result, root)
     _check_column_drift(result, root)
+    _check_snapshot_outer_inner(result, root)
 
     universe_rows = dataset_rows.get("标的池")
     result.rows = len(universe_rows) if universe_rows else 0

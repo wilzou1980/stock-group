@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from stockgroup.data import ingest_hub
+from stockgroup.data import contracts, ingest_hub
 from stockgroup.data.ingest_hub import ContractError, HubDatasetSpec
 
 # 16 列旧表头（20261106~20261201 实测）
@@ -89,8 +89,13 @@ def test_18列新表头通过校验且pct_chg_as_of不落库(tmp_path: Path) -> 
     mapped = {src for src, _dst, _kind in spec.mapping}
     assert "pct_chg" not in mapped
     assert "as_of" not in mapped
-    # 但已知列包含它们
-    assert set(spec.known_columns) == set(_HEADER_18)
+    # 但已知列包含它们；2027-01-04 起另新增 outer_vol/inner_vol 两列（W329），也登记为已知列
+    assert set(spec.known_columns) == set(_HEADER_18) | set(
+        contracts.SNAPSHOT_OUTER_INNER_COLUMNS
+    )
+    assert set(spec.known_columns) - set(_HEADER_18) == set(
+        contracts.SNAPSHOT_OUTER_INNER_COLUMNS
+    )
 
 
 def test_16列旧格式仍通过(tmp_path: Path) -> None:

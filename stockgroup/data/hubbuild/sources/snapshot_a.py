@@ -37,8 +37,9 @@ if TYPE_CHECKING:
     from datetime import date
     from pathlib import Path
 
-# 本模块产出的列契约（= 派生层 snapshot 当日份 16 列）
-SNAPSHOT_OUT_COLUMNS: tuple[str, ...] = contracts.SNAPSHOT_COLUMNS
+# 本模块产出的列契约（新形态 18 列 = 旧 16 列 + outer_vol、inner_vol）
+# 逐日写盘列集由 `contracts.snapshot_columns_for(day)` 按目标日裁决
+SNAPSHOT_OUT_COLUMNS: tuple[str, ...] = contracts.SNAPSHOT_COLUMNS_EXTENDED
 
 # 本数据集来源说明（写进 meta.source）
 SNAPSHOT_SOURCE: str = (
@@ -48,11 +49,53 @@ SNAPSHOT_SOURCE: str = (
     "vol_ratio/float_mv/pb/name 原值，整行除五列价格外同源（2026-12-04 起）"
 )
 
-# 本数据集口径注记（写进 meta.note）
+# 本数据集口径注记（写进 meta.note；2027-01-04 之前用这一份）
 SNAPSHOT_NOTE: str = (
     "16 列；Wind 五列价格首发、缺列逐字段退腾讯；其余列恒腾讯原值；"
     "vol 为腾讯原始手数×100（股）；amount 万元；市值亿元；"
     "停牌判 last/vol 空或 0"
+)
+
+# 新形态（2027-01-04 起，18 列）口径注记（写进 meta.note）
+SNAPSHOT_NOTE_EXTENDED: str = (
+    "18 列 = 旧 16 列 + 末尾 outer_vol、inner_vol（2027-01-04 起生效）；"
+    "Wind 五列价格首发、缺列逐字段退腾讯；其余列恒腾讯原值；"
+    "vol 为腾讯原始手数×100（股）；amount 万元；市值亿元；"
+    "停牌判 last/vol 空或 0；"
+    "outer_vol/inner_vol 取腾讯 qt.gtimg 同一次请求 f7=外盘/f8=内盘（手×100 转股），"
+    "0 为真值保留、取不到（空或非数值）写空串、停牌行两列为空"
+)
+
+# 新形态（2027-01-04 起）来源说明（写进 meta.source）
+SNAPSHOT_SOURCE_EXTENDED: str = (
+    SNAPSHOT_SOURCE
+    + "；outer_vol/inner_vol 恒取腾讯 qt.gtimg f7/f8（手×100 转股），2027-01-04 起生效"
+)
+
+# 由腾讯合并循环逐列填写的值列（显式列清单，不再用切片）
+# 为什么必须显式：旧写法 [2:-1] 会在末尾新增两列后把 is_suspended 卷进取数循环
+SNAPSHOT_VALUE_COLS: tuple[str, ...] = (
+    "last",
+    "prev_close",
+    "open",
+    "high",
+    "low",
+    "vol",
+    "amount",
+    "turnover_rate",
+    "vol_ratio",
+    "amplitude",
+    "float_mv",
+    "total_mv",
+    "pb",
+)
+
+# 腾讯字段里需要手→股（×100）的列：成交量、外盘、内盘
+LOT_TO_SHARE_COLS: tuple[str, ...] = ("vol", "outer_vol", "inner_vol")
+
+# 外盘/内盘两列在腾讯响应里的字段来源说明（写进 meta.checks.outer_inner_source）
+OUTER_INNER_SOURCE: str = (
+    "腾讯 qt 同一次请求 fl[7]=外盘 / fl[8]=内盘（手×100），2027-01-04 起生效"
 )
 
 # 腾讯快照字段下标（逐字取自 BOT build_baseline.py，少一个都会读到别的列）
@@ -63,6 +106,8 @@ _TX_INDEX: dict[str, int] = {
     "prev_close": 4,
     "open": 5,
     "vol": 6,
+    "outer_vol": 7,
+    "inner_vol": 8,
     "high": 33,
     "low": 34,
     "amount": 37,
@@ -93,7 +138,7 @@ ARCHIVE_FIRST_COLS: tuple[str, ...] = (
 # 归档价与实时价差阈值（百分点）：超过即记冲突明细，供核查「归档是否当日档」
 ARCHIVE_CONFLICT_PCT: Decimal = Decimal("0.5")
 
-# 腾讯保留列（除五列价格外的其余列恒取腾讯）
+# 腾讯保留列（除五列价格外的其余列恒取腾讯；旧形态 16 列时写进 meta.checks）
 TENCENT_KEEP_COLS: tuple[str, ...] = (
     "code",
     "name",
@@ -105,6 +150,12 @@ TENCENT_KEEP_COLS: tuple[str, ...] = (
     "vol_ratio",
     "float_mv",
     "pb",
+)
+
+# 新形态（2027-01-04 起）的腾讯保留列：加外盘/内盘两列（恒腾讯，不来自归档与 Wind）
+TENCENT_KEEP_COLS_EXTENDED: tuple[str, ...] = TENCENT_KEEP_COLS + (
+    "outer_vol",
+    "inner_vol",
 )
 
 # 腾讯批量行情地址前缀（明文 HTTP 80 端口，与 fetch_quote 同源）
@@ -213,9 +264,9 @@ def _parse_tx_lines(text: str, quotes: dict[str, dict[str, str]]) -> None:
             if key == "code":
                 continue
             raw = fields[index] if index < len(fields) else ""
-            if key == "vol":
-                vol_text = _fnum(raw)
-                record[key] = str(Decimal(vol_text) * Decimal(100)) if vol_text else ""
+            if key in LOT_TO_SHARE_COLS:
+                raw_text = _fnum(raw)
+                record[key] = str(Decimal(raw_text) * Decimal(100)) if raw_text else ""
             else:
                 record[key] = raw.strip()
         quotes[code] = record
@@ -353,6 +404,48 @@ def _wind_value(raw: str) -> str:
     return _fnum(str(raw))
 
 
+def _fill_outer_inner(
+    record: dict[str, str],
+    local: dict[str, str],
+    code: str,
+    gaps: list[dict[str, str]],
+) -> None:
+    """给新形态行填 outer_vol / inner_vol 两列（停牌行强制空串）。
+
+    功能：取同一次腾讯请求已解析好的 f7（外盘）/ f8（内盘），解析时已
+        ×100 转股。0 是真值保留为 `"0"`；停牌行（`is_suspended=1`）两列
+        一律空串；非停牌缺值（空串/非数值）也写空串并逐列登记 gap（不判失败）。
+        调用方须保证 `record` 已写好 `is_suspended`。
+
+    参数：
+        record: 正在构建的行字典（就地修改）。
+        local: 该代码的腾讯字段字典（可为空字典）。
+        code: 证券代码。
+        gaps: 缺口列表（就地追加）。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：修改 `record` 与 `gaps`。
+    """
+    if record.get("is_suspended") == "1":
+        record["outer_vol"] = ""
+        record["inner_vol"] = ""
+        return
+    for column in contracts.SNAPSHOT_OUTER_INNER_COLUMNS:
+        value = _fnum(local.get(column, ""))
+        record[column] = value
+        if value == "":
+            gaps.append(
+                {
+                    "code": code,
+                    "field": column,
+                    "error": "腾讯 qt 外盘/内盘字段缺失（空或非数值），留空未填 0",
+                }
+            )
+
+
 def _is_suspended(last: str, vol: str) -> str:
     """按 last/vol 判停牌标记。
 
@@ -461,7 +554,8 @@ def load_snapshot(
         day: 目标交易日。
 
     返回：
-        `(rows, checks, gaps)`：rows 按 code 升序的 16 列行字典列表。
+        `(rows, checks, gaps)`：rows 按 code 升序的行字典列表；2027-01-04 起为
+        18 列（旧 16 列 + 末尾 outer_vol/inner_vol），此前为 16 列（旧形态）。
 
     异常：
         `DataMissingError`: `universe.csv` 缺失。
@@ -471,6 +565,8 @@ def load_snapshot(
     """
     from stockgroup.errors import DataMissingError
 
+    # 按目标日裁决是否写新形态（2027-01-04 起才追加外盘/内盘两列）
+    extended = contracts.outer_inner_effective(day)
     universe_path = src_root / "universe.csv"
     if not universe_path.is_file():
         raise DataMissingError(f"--src 缺少 universe.csv：{universe_path}")
@@ -500,7 +596,8 @@ def load_snapshot(
             "name": archived.get("name") or local.get("name") or names.get(code, ""),
         }
         fallback_cols: list[str] = []
-        for column in SNAPSHOT_OUT_COLUMNS[2:-1]:
+        # 显式列清单（旧写法 [2:-1] 切片会把 is_suspended 卷进取数循环）
+        for column in SNAPSHOT_VALUE_COLS:
             value = (
                 _fnum(archived.get(column, "")) if column in ARCHIVE_FIRST_COLS else ""
             )
@@ -539,6 +636,9 @@ def load_snapshot(
         record["is_suspended"] = _is_suspended(
             record.get("last", ""), record.get("vol", "")
         )
+        if extended:
+            # 新形态（2027-01-04 起）：末尾追加外盘/内盘两列（停牌行强制空串）
+            _fill_outer_inner(record, local, code, gaps)
         if not local and not remote:
             missing.append(code)
             gaps.append(
@@ -553,7 +653,9 @@ def load_snapshot(
     suspended = sum(1 for row in rows if row["is_suspended"] == "1")
     checks: dict[str, object] = {
         "wind_first_cols": list(WIND_FIRST_COLS),
-        "tencent_keep_cols": list(TENCENT_KEEP_COLS),
+        "tencent_keep_cols": list(
+            TENCENT_KEEP_COLS_EXTENDED if extended else TENCENT_KEEP_COLS
+        ),
         "archive_file": "quotes_latest.csv" if archive else "",
         "archive_rows": len(archive),
         "archive_used": archive_used,
@@ -570,4 +672,13 @@ def load_snapshot(
         "missing": len(missing),
         "suspended": suspended,
     }
+    if extended:
+        # 新形态（2027-01-04 起）三项外盘/内盘校验键；旧形态不写，保历史 meta 逐字不变
+        checks["outer_inner_cols"] = list(contracts.SNAPSHOT_OUTER_INNER_COLUMNS)
+        checks["outer_inner_source"] = OUTER_INNER_SOURCE
+        checks["outer_inner_empty"] = sum(
+            1
+            for row in rows
+            if row.get("outer_vol", "") == "" or row.get("inner_vol", "") == ""
+        )
     return rows, checks, gaps

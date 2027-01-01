@@ -302,6 +302,9 @@ _TRADING_SPECS: tuple[HubDatasetSpec, ...] = (
             ("total_mv", "total_mv_cents", _KIND_YI),
             ("pb", "pb", _KIND_REAL),
             ("is_suspended", "is_suspended", _KIND_BOOL),
+            # 2027-01-04 起收盘快照末尾新增外盘/内盘两列（单位股，历史份为空 → NULL）
+            ("outer_vol", "outer_vol", _KIND_INT),
+            ("inner_vol", "inner_vol", _KIND_INT),
         ),
         judge=True,
         required=("code", "name", "last", "prev_close", "is_suspended"),
@@ -331,6 +334,9 @@ _TRADING_SPECS: tuple[HubDatasetSpec, ...] = (
             ("total_mv", "total_mv_cents", _KIND_YI),
             ("pb", "pb", _KIND_REAL),
             ("is_suspended", "is_suspended", _KIND_BOOL),
+            # 2027-01-04 起末尾新增外盘/内盘两列（单位股，历史份为空 → NULL）
+            ("outer_vol", "outer_vol", _KIND_INT),
+            ("inner_vol", "inner_vol", _KIND_INT),
         ),
         required=("code", "name", "last", "prev_close", "is_suspended"),
         # 上游 2026-12-16 起日更并入两列（用户拍板口径）：18 列 = 主表 16 列 +
@@ -1625,6 +1631,9 @@ def _build_snapshot(
         _convert(row.get("total_mv"), _KIND_YI),
         _convert(row.get("pb"), _KIND_REAL),
         _flag(_convert(row.get("is_suspended"), _KIND_BOOL)),
+        # 外盘/内盘两列：单位股（源侧已 ×100）；旧份没有这两列 → None（库内 NULL）
+        _convert(row.get("outer_vol"), _KIND_INT),
+        _convert(row.get("inner_vol"), _KIND_INT),
         now,
         now,
     )

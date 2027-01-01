@@ -91,6 +91,7 @@ from stockgroup.data.contracts import (
     MONEYFLOW_COLUMNS,
     PCT_LOCAL_COLUMNS,
     PCT_WATCHLIST_COLUMNS,
+    SNAPSHOT_COLUMN_VARIANTS,
     SNAPSHOT_COLUMNS,
     UNIVERSE_DAILY_COLUMNS,
 )
@@ -355,7 +356,11 @@ class HubDataPort:
         return best[1] if best else None
 
     def _load_indexed(
-        self, dataset: str, path: Path, columns: tuple[str, ...]
+        self,
+        dataset: str,
+        path: Path,
+        columns: tuple[str, ...],
+        variants: tuple[tuple[str, ...], ...] | None = None,
     ) -> dict[str, dict[str, str]]:
         """读一份整表 CSV 并按 `code` 建索引，结果进缓存。
 
@@ -364,10 +369,14 @@ class HubDataPort:
             4,606 次重复读同一个 4,606 行文件。缓存键是 (数据集名, 文件名)，
             同一次运行内只读一次。
 
+            给了 `variants`（收盘快照两形态）时逐字等于其中任一形态即放行
+            （`csvio.read_csv_any`），否则按 `columns` 单形态严格校验。
+
         参数：
             dataset: 数据集名，仅作缓存键用。
             path: CSV 路径。
-            columns: 契约列名。
+            columns: 单形态契约列名（`variants` 为 None 时生效）。
+            variants: 可接受的多形态列契约（None 表示只认 `columns` 一种）。
 
         返回：`code -> 行字典` 的映射；无 `code` 列的行被跳过。
 
@@ -381,7 +390,12 @@ class HubDataPort:
         if cached is not None:
             return cached
         index: dict[str, dict[str, str]] = {}
-        for row in csvio.read_csv(path, columns):
+        rows = (
+            csvio.read_csv_any(path, variants)
+            if variants is not None
+            else csvio.read_csv(path, columns)
+        )
+        for row in rows:
             code = str(row.get("code", "") or "").strip()
             if not code:
                 continue
@@ -439,7 +453,8 @@ class HubDataPort:
         """取某只股票当日收盘快照。
 
         功能：
-            读 `收盘快照/snapshot_<d>.csv`（16 列）。价格类五列额外给出整数分
+            读 `收盘快照/snapshot_<d>.csv`（2027-01-04 前 16 列、起 18 列，两形态
+            都接受）。价格类五列额外给出整数分
             （`last_cents` / `prev_close_cents` / `open_cents` / `high_cents` /
             `low_cents`），其余比率类字段保持 CSV 原始字符串——PE、PB、换手率
             这类比率不参与金额运算，`data-model.md` §5.1 的「精度分界」规定它们
@@ -461,7 +476,10 @@ class HubDataPort:
         path = self._dated_csv(SNAPSHOT_SUBDIR, SNAPSHOT_PREFIX, as_of)
         if path is None:
             return None
-        index = self._load_indexed("snapshot", path, SNAPSHOT_COLUMNS)
+        # 读取侧两种形态都接受（2027-01-04 前 16 列、起 18 列），未知列仍 ContractError
+        index = self._load_indexed(
+            "snapshot", path, SNAPSHOT_COLUMNS, variants=SNAPSHOT_COLUMN_VARIANTS
+        )
         raw = index.get(code)
         if raw is None:
             return None
