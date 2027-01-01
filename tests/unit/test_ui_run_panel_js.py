@@ -230,8 +230,8 @@ def test_w184_updated_day_prompts_and_closes_only_on_confirm() -> None:
     done = out["completed"]
     assert done["dialogOpen"] is True, "已更新态不自动关弹窗"
     assert done["runDoneHidden"] is False, "已更新态须显示一行提示"
-    assert done["doneText"] == "已完成 2026-12-23 的数据更新", (
-        f"已更新文案须逐字为「已完成 <日期> 的数据更新」，实际 {done['doneText']!r}"
+    assert done["doneText"] == "已更新到当前最新", (
+        f"W319：已更新文案须逐字为「已更新到当前最新」，实际 {done['doneText']!r}"
     )
     assert done["confirmHidden"] is False, "已更新态须显示「确认」按钮"
     assert done["checkingHidden"] is True, "已更新态收起检查态"
@@ -240,6 +240,11 @@ def test_w184_updated_day_prompts_and_closes_only_on_confirm() -> None:
     assert done["rows"] == [], "已更新态不得渲染阶段明细行"
     assert done["launchInDlgHidden"] is True, "已更新态不显示底部「开始更新」"
     assert done["abortBtnHidden"] is True, "已更新态不显示终止按钮"
+    assert done["headHidden"] is True, "W319：完成态标题栏整块不可见"
+    assert done["footHidden"] is True, "W319：完成态底部按钮整块不可见"
+    assert done["noticeHidden"] is True, "W319：完成态不显示 #runNotice"
+    assert done["errorHidden"] is True, "W319：完成态不显示 #runError"
+    assert done["closeConfirmHidden"] is True, "W319：完成态不显示二次确认块"
     assert done["closedCount"] == 0, "已更新态弹出提示后不得自动关闭"
     assert done["reloadCount"] == 0, "已更新态不得触发整页刷新"
 
@@ -247,6 +252,15 @@ def test_w184_updated_day_prompts_and_closes_only_on_confirm() -> None:
     assert after["dialogOpen"] is False, "点「确认」后应关闭弹窗"
     assert after["closedCount"] == 1, "点「确认」应只关闭一次"
     assert after["reloadCount"] == 0, "点确认关闭后不应自动刷新整页（页面数字保持）"
+
+    reopened = out["reopened"]
+    assert reopened["dialogOpen"] is True, "W319 A-04：再点「更新数据」应重新打开弹窗"
+    assert reopened["headHidden"] is False, "W319 A-04：重开弹窗后标题栏须恢复显示"
+    assert reopened["footHidden"] is False, "W319 A-04：重开弹窗后底部按钮须恢复显示"
+    assert reopened["runDoneHidden"] is True, "W319 A-04：重开后不残留完成提示"
+    assert reopened["confirmHidden"] is True, "W319 A-04：重开后不残留「确认」按钮"
+    assert reopened["launchHidden"] is False, "重开后可更新态照旧显示「开始更新」"
+    assert reopened["rows"] == [], "重开后仍不渲染阶段明细行"
 
 
 def test_w184_not_updated_shows_only_progress_bars_without_stage_rows() -> None:
@@ -333,13 +347,13 @@ def test_update_check_available_shows_launch_and_does_not_post_until_clicked() -
 
 
 def test_update_check_not_available_shows_completed_and_confirm_only() -> None:
-    """W-UpdateUI A-04：can_update=false → 「已完成 <日期> 的数据更新」+ 确认，无「开始更新」。"""
+    """W-UpdateUI A-04 / W319：can_update=false → 「已更新到当前最新」+ 确认，无「开始更新」。"""
     checked = _run("U2")["checked"]
     assert checked["dialogOpen"] is True, "已是最新态不自动关弹窗"
     assert checked["checkingHidden"] is True, "已是最新态收起检查态"
     assert checked["runDoneHidden"] is False, "已是最新态须显示完成提示"
-    assert checked["doneText"] == "已完成 2026-12-28 的数据更新", (
-        f"文案须为「已完成 <最近交易日> 的数据更新」，实际 {checked['doneText']!r}"
+    assert checked["doneText"] == "已更新到当前最新", (
+        f"W319：文案须为「已更新到当前最新」，实际 {checked['doneText']!r}"
     )
     assert checked["confirmHidden"] is False, "已是最新态须显示「确认」"
     assert checked["launchHidden"] is True, "已是最新态不得显示「开始更新」"
@@ -349,9 +363,46 @@ def test_update_check_not_available_shows_completed_and_confirm_only() -> None:
     assert checked["stepProgressWrapHidden"] is True, "已是最新态不显示步骤进度条"
     assert checked["rows"] == [], "不渲染阶段明细行"
     assert checked["stateLabel"] == "已完成", "状态短字为「已完成」"
+    assert checked["headHidden"] is True, "W319：完成态标题栏整块不可见"
+    assert checked["footHidden"] is True, "W319：完成态底部按钮整块不可见"
+    assert checked["noticeHidden"] is True, "W319：完成态不显示 #runNotice"
+    assert checked["closeConfirmHidden"] is True, "W319：完成态不显示二次确认块"
     assert checked["closedCount"] == 0, "已是最新态不得自动关闭弹窗"
     assert checked["reloadCount"] == 0, "已是最新态不得整页刷新"
     assert checked["runPostCount"] == 0, "已是最新态不得 POST /api/run"
+
+
+def test_success_run_uses_minimal_completed_state() -> None:
+    """W319：本次跑完 SUCCESS（renderSuccess）同样进极简完成态：一行文案 + 确认，不自动关不刷新。"""
+    out = _run("S")
+    done = out["completed"]
+    assert done["dialogOpen"] is True, "SUCCESS 完成态不自动关弹窗"
+    assert done["runDoneHidden"] is False, "SUCCESS 完成态须显示一行提示"
+    assert done["doneText"] == "已更新到当前最新", (
+        f"W319：SUCCESS 完成态文案须逐字为「已更新到当前最新」，实际 {done['doneText']!r}"
+    )
+    assert done["confirmHidden"] is False, "SUCCESS 完成态须显示「确认」按钮"
+    assert done["checkingHidden"] is True, "SUCCESS 完成态收起检查态"
+    assert done["noticeHidden"] is True, (
+        "W319：不再显示「已完成 <asOf> 复盘 · 时间」提示块"
+    )
+    assert done["errorHidden"] is True, "SUCCESS 完成态不显示错误块"
+    assert done["progressWrapHidden"] is True, "W319：完成态不显示总体进度条"
+    assert done["stepProgressWrapHidden"] is True, "W319：完成态不显示步骤进度条"
+    assert done["headHidden"] is True, "W319：完成态标题栏整块不可见"
+    assert done["footHidden"] is True, "W319：完成态底部按钮整块不可见"
+    assert done["launchHidden"] is True, "完成态不显示「开始更新」"
+    assert done["abortHidden"] is True, "完成态不显示「终止并回滚」"
+    assert done["closeConfirmHidden"] is True, "完成态不显示二次确认块"
+    assert done["rows"] == [], "完成态不渲染阶段明细行"
+    assert done["closedCount"] == 0, "完成态弹出后不得自动关闭弹窗"
+    assert done["reloadCount"] == 0, "完成态不得自动刷新整页"
+    assert done["runPostCount"] == 1, "只 POST 一次 /api/run"
+
+    after = out["afterConfirm"]
+    assert after["dialogOpen"] is False, "点「确认」后应关闭弹窗"
+    assert after["closedCount"] == 1, "点「确认」应只关闭一次"
+    assert after["reloadCount"] == 0, "点确认关闭后不应自动刷新整页"
 
 
 def test_update_check_failure_shows_one_human_sentence_without_launch() -> None:

@@ -23,6 +23,8 @@
   var CLOSE_AFTER_DONE_MS = 2400;
   var CLOSE_AFTER_NOTICE_MS = 1600;
   var TOTAL = 9;
+  // W319：完成态只留这一行文案，不再按日期拼文案
+  var COMPLETE_LINE = "已更新到当前最新";
 
   // 九个阶段：index 0 是界面侧的快照步骤（流水线没有这个阶段），
   // 1..8 的 pipeline 字段对应 run_progress.json 里的中文阶段名
@@ -92,6 +94,15 @@
     window.setTimeout(function () {
       node.textContent = message;
     }, 40);
+  }
+
+  // W319：完成态显隐总开关——极简只留 #runDone + #confirmUpdated，
+  // 标题栏与底部按钮整块收起；非完成态一律复原（需求 A-01 / A-04）。
+  // 参数：complete 为 true 表示进入完成态，false 表示恢复常态。
+  // 返回：无。异常：无。副作用：改若干节点 hidden。
+  function showCompleteChrome(complete) {
+    show(byId("runDlgHead"), !complete);
+    show(byId("runDlgFoot"), !complete);
   }
 
   function indexOfPipeline(name) {
@@ -248,6 +259,7 @@
   // 点按钮后的第一个状态：只报「正在检查」，不提前渲染阶段明细（W137b）
   // W184：检查态只留转圈 + 一句检查提示，进度条与底部「开始更新」按钮都不显示
   function renderChecking() {
+    showCompleteChrome(false);
     show(byId("launchInDlg"), false);
     show(byId("runChecking"), true);
     show(byId("runDone"), false);
@@ -265,6 +277,7 @@
   // W-UpdateUI-20261229：检查结论为「可更新」——只亮出底部「开始更新」，
   // 此时尚未启动任何子进程；用户点「开始更新」才走 launch() → POST /api/run。
   function renderUpdateAvailable() {
+    showCompleteChrome(false);
     show(byId("runChecking"), false);
     show(byId("runDone"), false);
     show(byId("confirmUpdated"), false);
@@ -287,6 +300,7 @@
   // 不显示「已完成」也不显示「开始更新」，不自动启动任何东西（需求 §一.4）。
   function renderCheckFailed() {
     var line = "暂时查不到今天的数据该不该更新，请稍后再点一次「更新数据」。";
+    showCompleteChrome(false);
     show(byId("runChecking"), false);
     show(byId("runDone"), false);
     show(byId("confirmUpdated"), false);
@@ -306,7 +320,7 @@
   // W-UpdateUI-20261229：点首页「更新数据」后先只读地问服务端「今天该不该更新」
   // （GET /api/update-check），不启动子进程、不写任何东西：
   //   can_update=true  → 亮出「开始更新」，用户点了才 POST /api/run；
-  //   can_update=false → 「已完成 <最近交易日> 的数据更新」+「确认」；
+  //   can_update=false → 完成态「已更新到当前最新」+「确认」（W319 极简）；
   //   请求失败/回包不可信 → 一句人话失败提示，不冒充结论。
   function checkUpdate() {
     if (state.busy || state.running || state.pending || state.checking) {
@@ -361,6 +375,7 @@
   // 点弹窗里的「开始更新」后、/api/run 尚未返回时的过渡态：
   // 明确告诉用户「正在启动」，两根进度条先收起，不显示 0% 冒充没在跑
   function renderLoading() {
+    showCompleteChrome(false);
     show(byId("launchInDlg"), false);
     show(byId("runChecking"), true);
     show(byId("runDone"), false);
@@ -373,14 +388,14 @@
     announce("正在启动更新");
   }
 
-  // 后端回 completed=true：今天的数据已经更新过，不重跑（W137b）
-  // 只留一行「已完成 <日期> 的数据更新」，不渲染阶段列表，也不回显后端
-  // reason（里面带着强制重跑参数的命令原文，贴出去等于把命令行给用户看）。
-  // W184：再给一个「确认」按钮，用户点了才关弹窗（不自动关、不刷新页面）。
-  function renderCompleted(body) {
-    var day = (body && (body.date || body.as_of)) || "今天";
-    var line = "已完成 " + day + " 的数据更新";
-    text("runDoneText", line);
+  // W319 完成态：正文只有一行「已更新到当前最新」+ 一个「确认」按钮；
+  // 标题栏（含右上角 ×，对应标题栏里的关闭按钮）与底部按钮整块隐藏。
+  // 两种来源（/api/update-check 回 can_update=false，或 /api/run 回 completed=true）
+  // 以及 renderSuccess 都走这里，文案统一。
+  // 参数：无；返回：无；
+  // 副作用：改节点显隐与文案，不自动关弹窗、不刷新页面（需求 A-02）。
+  function renderComplete() {
+    text("runDoneText", COMPLETE_LINE);
     show(byId("runDone"), true);
     show(byId("confirmUpdated"), true);
     show(byId("runChecking"), false);
@@ -389,11 +404,19 @@
     show(byId("stepProgressWrap"), false);
     show(byId("runNotice"), false);
     show(byId("runError"), false);
-    renderSteps(null);
-    show(byId("launchInDlg"), false);
     show(byId("abortBtn"), false);
+    show(byId("launchInDlg"), false);
+    show(byId("closeConfirm"), false);
+    show(byId("stepList"), false);
+    renderSteps(null);
+    showCompleteChrome(true);
     text("dlgStateLabel", "已完成");
-    announce(line);
+    announce(COMPLETE_LINE);
+  }
+
+  // 旧名保留：renderCompleted() 现在只看完成态本身，不再拼日期
+  function renderCompleted() {
+    renderComplete();
   }
 
   function humanStage(stageName) {
@@ -402,6 +425,7 @@
   }
 
   function renderFailure(prog) {
+    showCompleteChrome(false);
     var exitCode = prog ? prog.exit_code : null;
     var stageName = (prog && prog.error && prog.error.stage) || null;
     // W137b：失败只说「更新失败」+ 一行可读原因，退出码与阶段名进原因句
@@ -426,31 +450,13 @@
     announce(title + "：" + reason);
   }
 
-  function timeOfDay(isoText) {
-    if (!isoText || isoText.length < 19) {
-      return "";
-    }
-    return isoText.slice(11, 19);
-  }
-
-  function renderSuccess(prog, asOf) {
-    var when = timeOfDay(prog ? prog.finished_at : "");
-    var title = "已完成 " + (asOf || "本次") + " 复盘";
-    if (when) {
-      title += " · " + when;
-    }
-    text("runErrorTitle", title);
-    text("runNoticeTitle", title);
-    text("runNoticeBody", "");
-    show(byId("runError"), false);
-    show(byId("runNotice"), true);
-    show(byId("runLoading"), false);
-    show(byId("runDone"), false);
-    show(byId("confirmUpdated"), false);
-    text("dlgStateLabel", "已完成");
+  // W319：本次跑完 SUCCESS 也进统一完成态（不再显示「已完成 <asOf> 复盘 · 时间」）
+  function renderSuccess() {
+    renderComplete();
   }
 
   function renderAborted() {
+    showCompleteChrome(false);
     text("runNoticeTitle", "已回滚");
     text("runNoticeBody", "已回到启动之前：库与产物都还原了，页面马上刷新。");
     show(byId("runNotice"), true);
@@ -462,6 +468,7 @@
   }
 
   function renderUnreachable() {
+    showCompleteChrome(false);
     text("runErrorTitle", "没连上看板服务");
     text("runErrorText", "刷新页面再试；一直这样说明看板进程已经不在了。");
     show(byId("runError"), true);
@@ -503,6 +510,7 @@
 
   function applyProgress(prog, overall, asOf) {
     var view = computeView(prog);
+    showCompleteChrome(false);
     // W184：一旦有真实进度（运行中/失败/完成/终止），检查态的转圈就收起
     show(byId("runChecking"), false);
     show(byId("runDone"), false);
@@ -560,6 +568,7 @@
         state.running = overall === "RUNNING" || overall === "STALLED";
         setBusy(false);
         if (overall === "NOT_STARTED") {
+          showCompleteChrome(false);
           renderProgress(0);
           renderStepProgress(null);
           renderSteps(null);
@@ -587,7 +596,8 @@
           renderCompleted({ date: data.run_date || data.as_of });
           return;
         }
-        if (overall === "SUCCESS" || overall === "ABORTED") {
+        // W319：完成态不自动关弹窗、不自动刷新整页（需求 A-02）；只有终止回滚仍自动刷新
+        if (overall === "ABORTED") {
           scheduleReload();
         }
       })
@@ -650,6 +660,7 @@
         }
         if (!body.ok) {
           setBusy(false);
+          showCompleteChrome(false);
           text("runErrorTitle", "这次没能启动");
           text(
             "runErrorText",
@@ -668,6 +679,7 @@
         if (body.started === false) {
           // 该交易日已经跑完、服务端拒绝重跑（不是失败）
           setBusy(false);
+          showCompleteChrome(false);
           text("runErrorTitle", "这个交易日已经跑过了");
           text(
             "runErrorText",
@@ -827,6 +839,8 @@
       return;
     }
     show(confirmNode(), false);
+    // W319：每次打开弹窗先恢复常态（标题栏/底栏回来），不残留上次完成态的隐藏
+    showCompleteChrome(false);
     if (typeof dialog.showModal === "function" && !dialog.open) {
       dialog.showModal();
     } else if (typeof dialog.show === "function") {

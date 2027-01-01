@@ -242,7 +242,8 @@ def _run_dialog(as_of: str = "") -> str:
     功能：W184 口径——弹窗只留进度条与必要提示，不再放说明段、数据日行与
           阶段明细行（#stepList 为空容器并带 hidden，脚本不再建行）。
           ① 检查态 #runChecking：转圈 + 一句「正在检查今天的数据是否已更新…」；
-          ② 已更新态 #runDone：一行「已完成 <日期> 的数据更新」+「确认」按钮；
+          ② 完成态 #runDone（W319）：一行「已更新到当前最新」+「确认」按钮，
+             标题栏与底部按钮整块隐藏（.modal__head / .modal__foot）；
           ③ 运行态：总体进度 #progressWrap（第 x / 9 阶段 + 百分比）与
              当前步骤进度 #stepProgressWrap 两根进度条；
           ④ 失败只显示一句人话原因，不暴露堆栈与文件名；
@@ -258,7 +259,7 @@ def _run_dialog(as_of: str = "") -> str:
     """
     return (
         '<dialog class="modal" id="runDialog" aria-labelledby="runDlgTitle">\n'
-        '  <div class="modal__head">\n'
+        '  <div class="modal__head" id="runDlgHead">\n'
         '    <h2 class="modal__title" id="runDlgTitle">更新数据 · '
         '<span id="dlgStateLabel">未运行</span></h2>\n'
         '    <button type="button" class="modal__close" aria-label="关闭弹窗" '
@@ -323,7 +324,7 @@ def _run_dialog(as_of: str = "") -> str:
         "      </div>\n"
         "    </div>\n"
         "  </div>\n"
-        '  <div class="modal__foot">\n'
+        '  <div class="modal__foot" id="runDlgFoot">\n'
         '    <button type="button" class="btn btn--danger" id="abortBtn" hidden>'
         "终止并回滚</button>\n"
         '    <button type="button" class="btn btn--primary" id="launchInDlg" hidden>'

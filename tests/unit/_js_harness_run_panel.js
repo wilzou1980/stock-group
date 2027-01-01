@@ -393,7 +393,8 @@ async function main() {
 
   if (scenario === "F") {
     // W-UpdateUI 已是最新分支：检查态 → GET /api/update-check 回 can_update=false →
-    // 一行「已完成 <日期> 的数据更新」+ 确认按钮 → 点确认才关弹窗，不刷新整页
+    // W319 完成态：一行「已更新到当前最新」+ 确认按钮，标题栏/底栏整块隐藏 →
+    // 点确认才关弹窗，不刷新整页；再点「更新数据」重开弹窗时标题栏/底栏恢复
     routes["GET /api/update-check"] = {
       body: {
         can_update: false,
@@ -427,6 +428,12 @@ async function main() {
       rows: stepRows(),
       launchInDlgHidden: byId("launchInDlg").hidden,
       abortBtnHidden: byId("abortBtn").hidden,
+      // W319：完成态标题栏/底栏/提示块/错误块/二次确认块整块不可见
+      headHidden: byId("runDlgHead").hidden,
+      footHidden: byId("runDlgFoot").hidden,
+      noticeHidden: byId("runNotice").hidden,
+      errorHidden: byId("runError").hidden,
+      closeConfirmHidden: byId("closeConfirm").hidden,
       closedCount: dialogClosedCount,
       reloadCount,
       runPostCount
@@ -437,7 +444,26 @@ async function main() {
       closedCount: dialogClosedCount,
       reloadCount
     };
-    process.stdout.write(JSON.stringify({ checking, completed, afterConfirm }));
+    // W319 A-04：重开弹窗（再点「更新数据」）必须恢复常态，不残留完成态隐藏
+    routes["GET /api/update-check"] = {
+      body: { can_update: true, latest_trade_date: "2026-12-23" }
+    };
+    byId("run-launch").dispatch("click");
+    await flush();
+    const reopened = {
+      dialogOpen: byId("runDialog").open,
+      headHidden: byId("runDlgHead").hidden,
+      footHidden: byId("runDlgFoot").hidden,
+      runDoneHidden: byId("runDone").hidden,
+      confirmHidden: byId("confirmUpdated").hidden,
+      launchHidden: byId("launchInDlg").hidden,
+      checkingHidden: byId("runChecking").hidden,
+      rows: stepRows(),
+      stateLabel: textOf("dlgStateLabel")
+    };
+    process.stdout.write(
+      JSON.stringify({ checking, completed, afterConfirm, reopened })
+    );
     return;
   }
 
@@ -572,7 +598,7 @@ async function main() {
   }
 
   if (scenario === "U2") {
-    // 已是最新：显示「已完成 <最近交易日> 的数据更新」+ 确认，不显示「开始更新」
+    // 已是最新（W319）：显示「已更新到当前最新」+ 确认，标题栏/底栏隐藏，不显示「开始更新」
     routes["GET /api/update-check"] = {
       body: {
         can_update: false,
@@ -595,6 +621,11 @@ async function main() {
       stepProgressWrapHidden: byId("stepProgressWrap").hidden,
       rows: stepRows(),
       stateLabel: textOf("dlgStateLabel"),
+      headHidden: byId("runDlgHead").hidden,
+      footHidden: byId("runDlgFoot").hidden,
+      noticeHidden: byId("runNotice").hidden,
+      errorHidden: byId("runError").hidden,
+      closeConfirmHidden: byId("closeConfirm").hidden,
       closedCount: dialogClosedCount,
       reloadCount,
       runPostCount
@@ -673,6 +704,57 @@ async function main() {
       runPostCount
     };
     process.stdout.write(JSON.stringify({ checked }));
+    return;
+  }
+
+  if (scenario === "S") {
+    // W319 本次跑完 SUCCESS：renderSuccess 也进统一完成态（一行「已更新到当前最新」+ 确认），
+    // 不自动关弹窗、不自动刷新整页
+    routes["GET /api/update-check"] = {
+      body: { can_update: true, latest_trade_date: "2026-12-29" }
+    };
+    routes["POST /api/run"] = { body: { ok: true, started: true } };
+    routes["GET /api/run-status"] = {
+      body: {
+        overall_status: "SUCCESS",
+        as_of: "2026-12-29",
+        progress: {
+          stages: [{ name: "采集行情", status: "SUCCESS" }],
+          finished_at: "2026-12-29T20:20:00+08:00"
+        }
+      }
+    };
+    byId("run-launch").dispatch("click");
+    await flush();
+    byId("launchInDlg").dispatch("click");
+    await flush();
+    const completed = {
+      dialogOpen: byId("runDialog").open,
+      runDoneHidden: byId("runDone").hidden,
+      doneText: textOf("runDoneText"),
+      confirmHidden: byId("confirmUpdated").hidden,
+      checkingHidden: byId("runChecking").hidden,
+      noticeHidden: byId("runNotice").hidden,
+      errorHidden: byId("runError").hidden,
+      progressWrapHidden: byId("progressWrap").hidden,
+      stepProgressWrapHidden: byId("stepProgressWrap").hidden,
+      headHidden: byId("runDlgHead").hidden,
+      footHidden: byId("runDlgFoot").hidden,
+      launchHidden: byId("launchInDlg").hidden,
+      abortHidden: byId("abortBtn").hidden,
+      closeConfirmHidden: byId("closeConfirm").hidden,
+      rows: stepRows(),
+      closedCount: dialogClosedCount,
+      reloadCount,
+      runPostCount
+    };
+    byId("confirmUpdated").dispatch("click");
+    const afterConfirm = {
+      dialogOpen: byId("runDialog").open,
+      closedCount: dialogClosedCount,
+      reloadCount
+    };
+    process.stdout.write(JSON.stringify({ completed, afterConfirm }));
     return;
   }
 

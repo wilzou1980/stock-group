@@ -188,11 +188,13 @@ def test_js_failure_title_uses_exit_code_from_progress() -> None:
 
 
 def test_js_skip_badge_label_and_success_title() -> None:
-    """SKIP 徽标逐字取设计方案 §3A；完成态标题取文件的 finished_at 时分秒。"""
+    """SKIP 徽标逐字取设计方案 §3A；W319 完成态统一为「已更新到当前最新」。"""
     text = JS_PATH.read_text(encoding="utf-8")
     assert 'SKIP: "已跳过（未要求发信）"' in text, "SKIP 徽标文案与设计方案不一致"
-    assert "prog.finished_at" in text, "完成态标题必须读进度文件的 finished_at"
-    assert "已完成 " in text and "已完成「" not in text
+    assert "prog.finished_at" not in text, (
+        "W319：完成态只留一行文案，不再显示 finished_at 时分秒"
+    )
+    assert "已更新到当前最新" in text and "已完成「" not in text
 
 
 def test_dialog_has_sr_announce_node_and_loading_transition(
@@ -323,11 +325,11 @@ def test_w184_js_does_not_build_stage_rows_and_completes_with_confirm() -> None:
     assert 'byId("confirmUpdated")' in js, "脚本须绑定确认按钮"
     # 阶段名仍保留在 STAGES 里仅用于进度折算与读屏播报，不再以行形式渲染
     assert "desc:" not in js, "脚本不应再保留阶段行描述字段"
-    assert "已完成 " in js and "的数据更新" in js, (
-        "已更新态文案须为「已完成 <日期> 的数据更新」"
+    assert "已更新到当前最新" in js and '"已完成 " + day' not in js, (
+        "W319：已更新态文案须为「已更新到当前最新」，不再拼日期"
     )
-    assert "function renderSuccess" in js and 'text("runNoticeBody", "")' in js, (
-        "运行完成提示的多余正文应收掉"
+    assert "function renderSuccess" in js and 'text("runNoticeBody", "")' not in js, (
+        "W319：运行完成不再走 #runNotice 提示块（正文/meta 一律不放）"
     )
 
 

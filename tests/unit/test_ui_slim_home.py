@@ -332,11 +332,11 @@ def test_data_day_chip_lives_in_topbar_not_body(
 def test_dialog_completed_state_shows_one_line_and_close_only(
     running_server: tuple[str, int],
 ) -> None:
-    """已完成数据更新时：弹窗只留一行完成提示 + 一个关闭按钮。
+    """已完成数据更新时（W319 极简）：弹窗只留一行「已更新到当前最新」+ 一个「确认」按钮。
 
     判据分三层：
       ① 骨架里有 `#runDone` / `#runDoneText` 两个节点（没有这两行就红）；
-      ② 脚本走 `completed === true` 分支，拼出「已完成 <日期> 的数据更新」，
+      ② 脚本走 `completed === true` 分支，写固定文案「已更新到当前最新」，
          并隐藏二次启动（`launchInDlg`）与终止（`abortBtn`）两个按钮；
       ③ 脚本任何位置都不出现 `--force` 与 `body.reason`——后端 reason 里带着
          `run … --force` 的命令原文，回显就等于把命令行贴给用户。
@@ -348,11 +348,18 @@ def test_dialog_completed_state_shows_one_line_and_close_only(
     assert 'id="runDone"' in html, "弹窗缺完成态容器 #runDone"
     assert 'id="runDoneText"' in html, "弹窗缺完成态文案节点 #runDoneText"
     assert "completed === true" in js, "脚本必须区分 completed=true 的完成态回包"
-    assert '"已完成 " + day + " 的数据更新"' in js, (
-        "完成态文案须为「已完成 <日期> 的数据更新」"
+    assert 'var COMPLETE_LINE = "已更新到当前最新"' in js, (
+        "W319：完成态文案须逐字为「已更新到当前最新」"
     )
+    assert '"已完成 " + day' not in js, "W319：完成态不再按日期拼文案"
     assert 'show(byId("launchInDlg"), false)' in js, "完成态必须隐藏二次启动按钮"
     assert 'show(byId("abortBtn"), false)' in js, "完成态必须隐藏终止按钮"
+    assert 'show(byId("runDlgHead"), !complete)' in js, (
+        "W319：完成态标题栏须整块隐藏（showCompleteChrome）"
+    )
+    assert 'show(byId("runDlgFoot"), !complete)' in js, (
+        "W319：完成态底部按钮须整块隐藏（showCompleteChrome）"
+    )
     assert "--force" not in js, "脚本不得回显后端 reason 里的 --force 命令原文"
     assert "body.reason" not in js, "脚本不得把后端 reason 原文写进页面"
 
