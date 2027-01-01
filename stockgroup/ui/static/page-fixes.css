@@ -341,15 +341,15 @@ table.data .is-num {
   gap: var(--space-6);
   height: 68px;
   padding: 0 40px;
-  background: #ffffff;
-  border-bottom: 1px solid #dedbd3;
+  background: var(--bg-surface);
+  border-bottom: var(--border-hairline) solid var(--line-hairline);
 }
 
 .topbar__title {
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: #17150f;
+  font-size: var(--text-base);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-wide);
+  color: var(--fg-strong);
   white-space: nowrap;
 }
 
@@ -361,9 +361,34 @@ table.data .is-num {
   margin-left: auto;
 }
 
-/* 左侧竖栏的链接与导航项：app.css 已有外观，这里只保证可点目标与焦点环 */
+/* 左侧竖栏的链接与导航项：W312 改 Chrome 导航胶囊（圆角全包、状态层底色），
+   去掉 app.css 的左侧竖线指示，选中的导航项用主色胶囊反白。 */
 .rail__link {
   min-height: var(--target-min);
+  padding: var(--space-2) var(--space-4);
+  border-left: 0;
+  border-radius: var(--radius-pill);
+  transition: background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.rail__link:hover {
+  background: var(--neutral-800);
+  color: var(--neutral-50);
+}
+
+.rail__link:active {
+  background: var(--neutral-700);
+}
+
+.rail__link[aria-current="page"] {
+  border-left-color: transparent;
+  background: var(--primary-700);
+  color: var(--fg-on-primary);
+}
+
+.rail__link[aria-current="page"] .rail__idx {
+  color: var(--primary-200);
 }
 
 .rail__link:focus-visible {
@@ -371,27 +396,35 @@ table.data .is-num {
   outline-offset: 2px;
 }
 
-/* 日期筛选：原生 select 只是去掉默认外观，交互仍是原生下拉 */
+/* 日期筛选：Chrome 描边下拉（8px 圆角、44 高、令牌色、CSS 画箭头） */
 .select.datesel {
   min-width: 168px;
-  height: 44px;
-  padding: 0 28px 0 12px;
-  border: 1px solid #c4c0b6;
-  border-radius: 6px;
-  background-color: #ffffff;
+  height: var(--target-min);
+  padding: 0 var(--space-10) 0 var(--space-4);
+  border: var(--border-hairline) solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  font-family: var(--font-sans);
   font-size: var(--text-sm);
-  color: #17150f;
+  font-weight: var(--weight-medium);
+  color: var(--fg-default);
+  cursor: pointer;
   appearance: none;
-  background-image: linear-gradient(45deg, transparent 50%, #5c5850 50%),
-    linear-gradient(135deg, #5c5850 50%, transparent 50%);
-  background-position: calc(100% - 16px) 19px, calc(100% - 11px) 19px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%),
+    linear-gradient(135deg, var(--fg-muted) 50%, transparent 50%);
+  background-position: calc(100% - 22px) 19px, calc(100% - 17px) 19px;
   background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.select.datesel:hover {
+  border-color: var(--fg-muted);
 }
 
 .select.datesel:disabled {
-  color: #5c5850;
-  background-color: #efede7;
+  color: var(--fg-muted);
+  background-color: var(--neutral-100);
   cursor: not-allowed;
 }
 
@@ -400,12 +433,12 @@ table.data .is-num {
   display: inline-flex;
   align-items: center;
   height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: #efede7;
-  font-size: 12px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--neutral-100);
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  color: #5c5850;
+  color: var(--fg-muted);
   white-space: nowrap;
 }
 
@@ -732,10 +765,10 @@ table.data .is-num {
   min-width: 132px;
   min-height: 48px;
   height: 48px;
-  padding: 0 20px;
-  border-radius: 8px;
+  padding: 0 var(--space-6);
+  border-radius: var(--radius-pill);
   font-size: var(--text-sm);
-  box-shadow: none;
+  box-shadow: var(--shadow-md);
 }
 
 .launch-dock__spacer {
@@ -747,4 +780,165 @@ table.data .is-num {
 .launch-dock > .btn:focus-visible {
   outline: 2px solid #3d5a92;
   outline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------------------
+   W312：按钮/弹窗控件统一按 Google Chrome（Material 3）桌面风格覆盖——
+   只写外观，不改 app.css、不改 HTML 语义与文案。
+   主按钮=主色实心胶囊；次按钮=.btn--ghost 文字态（主色字、悬停主色浅底）；
+   危险按钮=.btn--danger 实心 error 色胶囊；状态层用底色切换，不做缩放动画。
+   所有取值只用 tokens.css 现有变量，点击目标保留 --target-min 44px。
+   ------------------------------------------------------------------------- */
+.btn {
+  min-height: var(--target-min);
+  padding: 0 var(--space-6);
+  border: 0;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-wide);
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.btn:active {
+  transform: none;
+}
+
+.btn:focus-visible {
+  outline: 2px solid #3d5a92;
+  outline-offset: 2px;
+}
+
+.btn--primary {
+  background: var(--primary-600);
+  color: var(--fg-on-primary);
+}
+
+.btn--primary:hover {
+  background: var(--primary-700);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn--primary:active {
+  background: var(--primary-800);
+  box-shadow: none;
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--primary-600);
+  border: 0;
+}
+
+.btn--ghost:hover {
+  background: var(--primary-50);
+  color: var(--primary-700);
+  border-color: transparent;
+}
+
+.btn--ghost:active {
+  background: var(--primary-100);
+}
+
+.btn--danger {
+  background: var(--error-600);
+  color: var(--fg-on-primary);
+  border: 0;
+}
+
+.btn--danger:hover {
+  background: var(--error-700);
+  box-shadow: var(--shadow-sm);
+}
+
+.btn--danger:active {
+  background: var(--error-800);
+  box-shadow: none;
+}
+
+.btn[disabled],
+.btn:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.btn--ghost[disabled],
+.btn--ghost:disabled {
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.btn--primary[disabled],
+.btn--primary:disabled {
+  background: var(--neutral-200);
+  color: var(--neutral-500);
+  opacity: 1;
+}
+
+/* 弹窗：圆角升到 tokens 的 --radius-lg（12px），更接近 Chrome 对话框；
+   关闭按钮改成 44×44 的圆形文字按钮，悬停只铺一层中性色状态底 */
+.modal {
+  border-radius: var(--radius-lg);
+}
+
+.modal__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: var(--text-xl);
+  line-height: 1;
+  transition: background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.modal__close:hover {
+  background: var(--neutral-100);
+  color: var(--fg-strong);
+}
+
+.modal__close:active {
+  background: var(--neutral-200);
+}
+
+/* 危险确认条：去掉左侧竖线，改成 error 色容器上的圆角提示块 */
+.modal__confirm {
+  border: var(--border-hairline) solid var(--error-200);
+  border-left: 0;
+  border-radius: var(--radius-lg);
+  background: var(--error-50);
+  color: var(--error-800);
+  padding: var(--space-4) var(--space-5);
+  font-size: var(--text-sm);
+}
+
+/* 进度条：Chrome 细胶囊轨道，去外框 */
+.progress__track {
+  height: 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--neutral-200);
+  overflow: hidden;
+}
+
+.progress__bar {
+  border-radius: var(--radius-pill);
+}
+
+/* 徽标：改为胶囊形，与 Chrome 的 chip 观感一致 */
+.badge {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
 }
