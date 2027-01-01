@@ -131,57 +131,50 @@ def _write_replay_csv(hub: Path, stamp: str, rows: list[dict[str, str]]) -> Path
 
 
 def _stub_moneyflow_network(monkeypatch: pytest.MonkeyPatch, hub: Path) -> None:
-    """替身掉全部网络取数并把回放候选目录钉到沙箱 hub。"""
-    monkeypatch.setattr(
-        moneyflow_a,
-        "_replay_dirs",
-        lambda hub_root: [hub / moneyflow_a.MONEYFLOW_SUBDIR],
-    )
+    """替身掉全部网络取数（Wind 缺失期口径：只替腾讯排行与 Wind 六列）。
+
+    2026-12-31 起东财 20/60 日六列不取数、不读任何缓存，旧的回放/探测替身已无
+    对应函数，这里只钉住 load_moneyflow 现存的两次出名调用。hub 参数保留是为了
+    不改调用签名（调用方仍按沙箱 hub 传入）。
+    """
+    del hub
     monkeypatch.setattr(moneyflow_a, "fetch_tx_rank", dict)
-    monkeypatch.setattr(
-        moneyflow_a,
-        "probe_source",
-        lambda codes, fetcher, label: (False, 20, ""),
-    )
-    monkeypatch.setattr(
-        moneyflow_a,
-        "fetch_many",
-        lambda codes, fetcher, **kwargs: ({}, [], len(codes), 0),
-    )
     monkeypatch.setattr(moneyflow_a, "fetch_wind_flow", lambda codes: ({}, []))
-    monkeypatch.setattr(moneyflow_a, "window_columns", lambda flow, amounts: {})
 
 
 def test_moneyflow_same_day_rerun_does_not_replay_itself(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """同日重跑不得命中当天自己写出的缓存，必须回放到严格更早的一份。
+    """Wind 缺失期口径（2026-12-31 裁定 #2）：同日重跑也不读任何回放缓存。
 
-    功能：反证方式——当天文件六列写有 SAME_DAY_MARK、12-23 文件写 EARLIER_MARK，
-        若候选仍允许 `<=` 会取到 SAME_DAY_MARK 与来源日期 20261228。
+    功能：沙箱 hub 同时存在当天（20261228）与更早（20261223）两份 moneyflow 缓存，
+        六列都写过标记值；现行口径「不调东财 fflow、不回放 moneyflow 缓存」，
+        故两份都不许被取用：main_net_20d 留空、fallback_used 恒 False，缺口里
+        写明不回放。
     """
     src, hub = _write_moneyflow_fixture(case_dir)
-    same_day = _write_replay_csv(
+    _write_replay_csv(
         hub, "20261228", [{"code": "000001", "main_net_20d": SAME_DAY_MARK}]
     )
-    earlier = _write_replay_csv(
+    _write_replay_csv(
         hub, "20261223", [{"code": "000001", "main_net_20d": EARLIER_MARK}]
     )
     _stub_moneyflow_network(monkeypatch, hub)
     rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
-    assert checks["fallback_source_date"] == "20261223"
-    assert str(checks["fallback_file"]).endswith(earlier.name)
-    assert str(checks["fallback_file"]) != str(same_day)
+    assert checks["fallback_used"] is False
+    assert checks["fallback_source_date"] == ""
+    assert checks["fallback_file"] == ""
     by_code = {row["code"]: row for row in rows}
-    assert by_code["000001"]["main_net_20d"] == EARLIER_MARK
+    assert all(by_code["000001"][col] == "" for col in moneyflow_a.REPLAY_SIX_COLUMNS)
     assert SAME_DAY_MARK not in {row["main_net_20d"] for row in rows}
-    assert any("改回放 2026-12-23" in gap["error"] for gap in gaps), gaps
+    assert EARLIER_MARK not in {row["main_net_20d"] for row in rows}
+    assert any("不回放 moneyflow 缓存" in gap["error"] for gap in gaps), gaps
 
 
 def test_moneyflow_same_day_only_cache_leaves_six_columns_blank(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """只有当天一份缓存时视同没有更早缓存：六列留空且 gap 写无可用回放文件。"""
+    """只有当天一份缓存时六列同样留空（缺失期口径下任何缓存都不取）。"""
     src, hub = _write_moneyflow_fixture(case_dir)
     _write_replay_csv(
         hub, "20261228", [{"code": "000001", "main_net_20d": SAME_DAY_MARK}]
@@ -193,28 +186,28 @@ def test_moneyflow_same_day_only_cache_leaves_six_columns_blank(
     assert checks["fallback_file"] == ""
     assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
     texts = [gap["error"] for gap in gaps]
-    assert any(
-        "缓存目录也没有可用回放文件" in text and "未启用回放" in text for text in texts
-    ), texts
+    assert any("不回放 moneyflow 缓存" in text for text in texts), texts
     assert all("改回放" not in text for text in texts), texts
 
 
 def test_replay_candidates_excludes_target_day_and_later(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_replay_candidates` 只返回严格早于目标日的文件（当天、次日都不进候选）。"""
-    _src, hub = _write_moneyflow_fixture(case_dir)
-    earlier = _write_replay_csv(
-        hub, "20261223", [{"code": "000001", "main_net_20d": "1"}]
-    )
+    """回放候选机制已退役：模块不再有 _replay_dirs / _replay_candidates。
+
+    功能：三份缓存（更早 20261223、当天 20261228、次日 20261229）都摆在 hub 里，
+        现行口径一只都不读，且对应入口函数已被删除（缺失期不回放）。
+    """
+    src, hub = _write_moneyflow_fixture(case_dir)
+    _write_replay_csv(hub, "20261223", [{"code": "000001", "main_net_20d": "1"}])
     _write_replay_csv(hub, "20261228", [{"code": "000001", "main_net_20d": "2"}])
     _write_replay_csv(hub, "20261229", [{"code": "000001", "main_net_20d": "3"}])
-    monkeypatch.setattr(
-        moneyflow_a,
-        "_replay_dirs",
-        lambda hub_root: [hub / moneyflow_a.MONEYFLOW_SUBDIR],
-    )
-    assert moneyflow_a._replay_candidates(hub, DAY) == [earlier]
+    assert not hasattr(moneyflow_a, "_replay_dirs")
+    assert not hasattr(moneyflow_a, "_replay_candidates")
+    _stub_moneyflow_network(monkeypatch, hub)
+    rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["fallback_used"] is False
+    assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
 
 
 def _account(

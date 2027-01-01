@@ -37,12 +37,14 @@ from stockgroup.data import contracts
 from stockgroup.data.hubbuild import derived, writer
 from stockgroup.data.hubbuild import meta as hubmeta
 from stockgroup.data.hubbuild.sources import (
+    audit_a,
     etf_a,
     events_a,
     f10_a,
     indicators_a,
     moneyflow_a,
     pct_local_a,
+    pct_watchlist_a,
     price_index_a,
     snapshot_a,
     universe_a,
@@ -93,6 +95,8 @@ DATASETS: tuple[str, ...] = (
     "f10",
     "lhb",
     "block",
+    "pct_watchlist",
+    "audit",
 )
 
 # 不带 `--only` 时的缺省集合：仍只有 W1 三个。W2 五个全部依赖外网（腾讯/东财/
@@ -238,6 +242,20 @@ DATASET_SPECS: dict[str, _DatasetSpec] = {
         source=events_a.BLOCK_SOURCE,
         note=events_a.EVENTS_NOTE,
     ),
+    "pct_watchlist": _DatasetSpec(
+        prefix="pct_watchlist",
+        subdir=VALUATION_SUBDIR,
+        columns=pct_watchlist_a.PCT_WATCHLIST_OUT_COLUMNS,
+        source=pct_watchlist_a.PCT_WATCHLIST_SOURCE,
+        note=pct_watchlist_a.PCT_WATCHLIST_NOTE,
+    ),
+    "audit": _DatasetSpec(
+        prefix="audit",
+        subdir=EVENTS_SUBDIR,
+        columns=audit_a.AUDIT_OUT_COLUMNS,
+        source=audit_a.AUDIT_SOURCE,
+        note=audit_a.AUDIT_NOTE,
+    ),
 }
 
 
@@ -332,8 +350,8 @@ def _parse_keys(text: str | None, option: str) -> list[str]:
     """解析并校验 `--only`/`--skip` 的逗号分隔数据集键。
 
     功能：空串或空元素报用法错误；键必须在 `contracts.CSV_COLUMNS` 之内
-        （否则是未知键），且属于 `DATASETS` 已实现的十二个数据集（W1 三个 + W2 五个
-        + W3 四个，否则报未实现）。
+        （否则是未知键），且属于 `DATASETS` 已实现的数据集（W1 三个 + W2 五个
+        + W3 四个 + 名单两键，否则报未实现）。
     参数：
         text: 命令行原始值；None 表示未给。
         option: 选项名（`--only` 或 `--skip`）。
@@ -366,7 +384,7 @@ def _select_datasets(only: str | None, skip: str | None) -> list[str]:
     """按 `--only`/`--skip` 选出本次要跑的数据集（规范序）。
 
     功能：同键同时出现在两边即退 1；只给 `--only` 时取其集合（可取 `DATASETS`
-        全部十二个键），否则取 `DEFAULT_DATASETS`（W1 三个）；再剔除 `--skip`；
+        全部键），否则取 `DEFAULT_DATASETS`（W1 三个）；再剔除 `--skip`；
         结果为空也报用法错误。
     参数：
         only: `--only` 原始值或 None。
@@ -563,7 +581,7 @@ def _finalize_gaps(
         为准（§4.6② 幂等），否则与当日既有账本按三元组并集，保住本次未涉及
         数据集的缺口登记。
     已知限制：并集只做「不删别人的」，缺口项不带数据集归属，故某数据集以后不再
-        上报同一缺口时，旧条目会留到下一次全量 12 键构建覆盖（生产每日即全量）。
+        上报同一缺口时，旧条目会留到下一次全量键构建覆盖（生产每日即全量）。
 
     参数：
         path: 当日 `gaps_<YYYYMMDD>.json` 路径（子集时读取）。
@@ -630,10 +648,10 @@ def _load_dataset(
 ) -> tuple[list[dict[str, str]], dict[str, object], list[dict[str, str]]]:
     """按数据集键调对应源模块的加载函数，统一成 `(src, out, day)` 三参入口。
 
-    功能：`universe`/`tradable_pool` 在 `build` 内有复用逻辑，不走这里；其余九个
+    功能：`universe`/`tradable_pool` 在 `build` 内有复用逻辑，不走这里；其余各
         数据集各调自己的加载器。`valuation`/`moneyflow`/`f10` 需要读当日已落盘的
-        快照/行情索引或输出目录上一份 f10，所以多传 `out_dir`（同一次构建里快照
-        排在它们之前）。
+        快照/行情索引或输出目录上一份 f10，`pct_watchlist`/`audit` 需要读输出根下
+        的名单请求文件与历史 audit 份，所以多传 `out_dir`。
 
     参数：
         key: 数据集键（必须在 `DATASETS` 内且不是 universe/tradable_pool）。
@@ -670,6 +688,10 @@ def _load_dataset(
         return events_a.load_lhb(day)
     if key == "block":
         return events_a.load_block(day)
+    if key == "pct_watchlist":
+        return pct_watchlist_a.load_pct_watchlist(out_dir, day)
+    if key == "audit":
+        return audit_a.load_audit(out_dir, day)
     raise UsageError(f"数据集键 {key} 没有加载实现")
 
 

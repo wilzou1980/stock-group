@@ -150,7 +150,7 @@ python -m stockgroup settle-buys <trader_id> <YYYY-MM-DD> --plan PATH [--db PATH
 | 账户 | `structure_cents` 实际装什么 | 代码位置 | 落 `stop_price_cents` | 落 `neckline_cents` |
 |---|---|---|---|---|
 | `right`（右交） | **颈线价** | `traders/right.py:629 neckline_cents = int(row["neckline_cents"])` → `:640 structure_cents=neckline_cents` | **`0`**（手册 `A股筑底突破颈线选股策略.md:115`「**不设**固定目标价、不设 ATR 三线止损、不设回撤百分比止损」→ 右交只有颈线这一条结构线） | **`structure_cents`**（颈线） |
-| `rightlong`（右长） | **止损价**（`close − 2×ATR14`） | `traders/rightlong.py:263 atr_cents=_atr14(bars)` → `:266-270 stop_cents=close−2×ATR` → `:288 structure_cents=stop_cents` | **`structure_cents`**（本来就是止损价） | **`0`**（右长手册 `右侧A级交易策略手册（重建）.md:136` 写颈线「有效前低下方 1%–2% 或 MA60」，但 `grep -rn "MA60\|ma60" stockgroup/traders/*.py` 只命中 `right.py:354` 与 `addposition.py:343`，`rightlong.py` 零命中 → **该线代码里没有，落 0 表示不设**） |
+| `rightlong`（右长） | **止损价**（`close − 2×ATR14`） | `traders/rightlong.py:263 atr_cents=_atr14(bars)` → `:266-270 stop_cents=close−2×ATR` → `:288 structure_cents=stop_cents` | **`structure_cents`**（本来就是止损价） | **`Candidate.neckline_cents`** = **MA60 颈线**（2026-12-31 裁定 #4 起：近 60 根收盘均值含当日、ROUND_HALF_UP 到分、不棘轮、独立计数，算法见 `trader-contracts.md` §3.1 补-4）；**由 `settle_buys.py:215-216` 右长分支从 `(structure, 0)` 改为 `(structure, neckline)` 落值**；不足 60 根才落 `0`（不设） |
 | `leftlong`（左长） | **初始止损价**（P-5 拍板后新增，算法见 §2.3.3(2a-左长)） | 现状 `traders/leftlong.py:376` 只造 `Candidate(code,name,reason)`，`structure_cents` 未传；P-5 选项 (a) 要求在此处补算 | **`structure_cents`**（初始止损价，与右长同语义） | **`Candidate.neckline_cents`**（颈线，新字段，见 §十二 #19）；**不许**取 `structure_cents` |
 
 **为什么右交的 `stop_price_cents` 必须落 `0`，不能也落颈线**：`_pending_stop_line`（`traders/base.py:371`）对三条线**各自独立计数**，`:401-402` 分别取 `holding.stop_price_cents` / `neckline_cents` / 吊灯线，`:405-407` 对 `limit <= 0` 的线 `continue` 跳过。若两列都填颈线，就等于把「止损价」与「颈线」两个计数器指向同一个值——正是 `base.py:395-397` 注释明令禁止的「会让『止损价破 2 日 + 颈线破 1 日』被误判成已满 3 日」。
@@ -651,7 +651,7 @@ grep -c $'\r' specs/001-stockgroup-pipeline/contracts/ledger-write-contracts.md 
 | `cost_px_cents` | `ROUND_HALF_UP(cost_total/qty)` | `plan["cost_px_new_cents"]`（`addposition.py:127` 已算） | `ROUND_HALF_UP(剩余 cost_total / 剩余 qty)`（`settle.py:484-488`） | — |
 | `stop_price_cents` | `买入日 close − 2×ATR14`（`rightlong.py:266`） | **不动**（`trader-contracts.md:518` 加仓不上调止损） | 不动 | — |
 | `buy_date` | 买入日 | **保持首次建仓日**（同上） | 不动 | — |
-| `neckline_cents` | **按账户分流，不许统一取 `Candidate.structure_cents`**（见 §2.3.3(2a) 的三账户表）：右交 = `structure_cents`（颈线）；右长 = **0**；左长 = **`Candidate.neckline_cents`**（新字段，算法见 §2.3.3(2a-左长)） | 不动 | 不动 | — |
+| `neckline_cents` | **按账户分流，不许统一取 `Candidate.structure_cents`**（见 §2.3.3(2a) 的三账户表）：右交 = `structure_cents`（颈线）；右长 = **`Candidate.neckline_cents`（MA60，2026-12-31 裁定 #4）**；左长 = **`Candidate.neckline_cents`**（新字段，算法见 §2.3.3(2a-左长)） | 不动 | 不动 | — |
 | `created_at` / `updated_at` | `now_utc_text()` | 只改 `updated_at` | 只改 `updated_at` | — |
 
 **卖出成本扣减分两支（实测钉死；分派点 `settle.py:430` 的 `if sell_qty == old_qty`）**：开关是「卖出股数是否等于全部持仓」，**不是** `plan` 里的某个标志位。`old_qty` 取自 `holding.qty`（`settle.py:421-424`），`sell_qty` 取自 `plan["qty"]`（`settle.py:425`），越界或非正先抛 `GateFailure`（`settle.py:426-429`）。
@@ -1357,7 +1357,7 @@ PYTHONPATH="vendor;." "$PY" -m stockgroup --help | grep -c "settle-buys"
 | 账户 | `holding.stop_price_cents` | `holding.neckline_cents` |
 |---|---|---|
 | `right` | **`0`** | `== plan` 里该候选的 `structure_cents`（颈线） |
-| `rightlong` | `== plan` 里该候选的 `structure_cents`（止损价） | **`0`** |
+| `rightlong` | `== plan` 里该候选的 `structure_cents`（止损价） | **`== plan` 里该候选的 `neckline_cents`（MA60，2026-12-31 裁定 #4）**；`>= 0`（不足 60 根时 `0`）；**不得为 0 当 plan 带 MA60** |
 | `leftlong` | `== plan` 里该候选的 `structure_cents`（**初始止损价** = `max(结构止损, 2×ATR止损)`，见 §2.3.3(2a-左长)） | `== plan` 里该候选的 `neckline_cents`（**颈线** = 区间最低收盘 × 0.98，**取整口径见 §2.3.3(2a-左长)**，不得按整数分 HALF_UP 判）；且**必须 ≠ `stop_price_cents`**，两格相等即为实现错误 |
 
 **T-6（`ratchet` 初值，含 ATR fail-closed）**

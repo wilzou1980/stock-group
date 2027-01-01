@@ -49,6 +49,33 @@ from stockgroup.traders.types import (
 )
 
 
+def stop_line_streak(bars: list[dict[str, Any]], limit_cents: int) -> int:
+    """数某条线「连续收盘低于线」的根数（甲规则的唯一实现）。
+
+    功能：
+        从末根往前逐根比 `close_cents < limit_cents`，遇不满足即停。
+        `_pending_stop_line` 与 `cli/monitors.py` 的 trigger_status 共用本函数，
+        保证同一算法只有一个实现（契约 §2.9 要求「与 _pending_stop_line 同一算法」）。
+
+    参数：
+        bars: 日 K 升序列表（末根为当日）。
+        limit_cents: 线价（分）；须为正（调用方先滤掉 <=0 的线）。
+
+    返回：连续满足的根数；首根即不满足返回 0；bars 为空返回 0。
+
+    异常：无。
+
+    副作用：无（纯计算）。
+    """
+    streak = 0
+    for bar in reversed(bars):
+        if int(bar["close_cents"]) < limit_cents:
+            streak += 1
+        else:
+            break
+    return streak
+
+
 class _TraderMeta(type):
     """交易员元类：派生 `trader_id` 与 `display_name` 而不写进 `vars(cls)`。
 
@@ -410,14 +437,8 @@ class TraderBase(metaclass=_TraderMeta):
             limit = limits[line_name]
             if limit <= 0:
                 continue
-            streak = 0
-            # 从末根往前数连续收盘低于该线的根数，遇到不满足即停
-            for bar in reversed(bars):
-                if int(bar["close_cents"]) < limit:
-                    streak += 1
-                else:
-                    break
-            if streak >= config.STOP_CONFIRM_DAYS:
+            # 从末根往前数连续收盘低于该线的根数，遇不满足即停（共用实现）
+            if stop_line_streak(bars, limit) >= config.STOP_CONFIRM_DAYS:
                 return line_name
         return None
 

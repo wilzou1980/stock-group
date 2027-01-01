@@ -746,7 +746,7 @@ def test_add_position_requires_merge_keys(case_dir: Path) -> None:
     ("account_id", "expected"),
     [
         (RIGHT, (0, 980)),
-        (RIGHTLONG, (980, 0)),
+        (RIGHTLONG, (980, 960)),
         (LEFTLONG, (980, 960)),
     ],
 )
@@ -758,8 +758,8 @@ def test_stop_and_neckline_splits_by_account(
     功能：
         `traders/base.py::_pending_stop_line` 对「止损价 / 颈线 / 吊灯」三线各自独立
         计数，两列填同一个值会让「止损价破 2 日 + 颈线破 1 日」被误算成 3 日。
-        右交：结构是颈线；右长：结构是止损价、无颈线；左长：结构是止损价、
-        颈线另取计划值。
+        右交：结构是颈线；右长：结构是止损价、颈线取 MA60 颈线值（2026-12-31 裁定
+        #4 起右长不再恒 0）；左长：结构是止损价、颈线另取计划值。
     参数：
         account_id: 账户标识。
         expected: 期望的 `(stop_price_cents, neckline_cents)`。
@@ -840,7 +840,7 @@ def test_three_accounts_land_two_lines_by_table(
     功能：
         契约 T-5 的判据表读的是**库里的列**，不是纯函数返回值，故这里真跑三次
         `settle-buys --commit`，`structure_cents=980`、`neckline_cents=960`，
-        期望 `right=(0, 980)`、`rightlong=(980, 0)`、`leftlong=(980, 960)`
+        期望 `right=(0, 980)`、`rightlong=(980, 960)`、`leftlong=(980, 960)`
         （左长两条线还必须互不相等）。
 
         标的须先有 15 根 bar，否则 `quotes` 无收盘价、`_insert_ratchet` fail closed
@@ -861,7 +861,7 @@ def test_three_accounts_land_two_lines_by_table(
 
     expected: dict[str, tuple[int, int]] = {
         RIGHT: (0, 980),
-        RIGHTLONG: (980, 0),
+        RIGHTLONG: (980, 960),
         LEFTLONG: (980, 960),
     }
     for account_id in expected:

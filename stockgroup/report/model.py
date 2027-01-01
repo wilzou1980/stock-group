@@ -146,19 +146,20 @@ class OrderLine:
 class MonitorLine:
     """一行次日条件监控（简报第四节账户段「条件监控（次日）」表的一行）。
 
-    功能：对应 `trader` 载荷的 `monitors` 键（每条持仓一行，来源见
-        `cli/monitors.py::monitors_payload`）。它不进 `orders`、不参与
-        `settle-orders` 成交判定，只是把有效止损线的「甲/乙」触发规则摆出来。
+    功能：对应 `trader` 载荷的 `monitors` 键（2026-12-31 起逐线分行，每持仓
+        0–4 行，来源见 `cli/monitors.py::monitors_payload`）。它不进 `orders`、不参与
+        `settle-orders` 成交判定，只是把每条线的「甲/乙」触发规则摆出来。
 
     参数：
         code: 6 位股票代码。
         name: 证券简称，查不到为空串。
         side: 方向，本批恒为 `卖出`。
-        line_cents: 有效监控线价（分）；三线全 0 的持仓不出现在此表。
-        line_type: 线名（`止损价` / `颈线` / `吊灯`）。
+        line_cents: 本行线价（分）；线价 ≤ 0 的行不出现在此表。
+        line_type: 线名（`止损价` / `颈线` / `吊灯` / `5%线`）。
         five_line_cents: 5% 硬止损线价（分），即 `Holding.hard_stop_line_cents()`。
         qty: 全仓监控股数（股）。
         trigger_rule: 触发规则固定文本，逐字取自契约 §2.1。
+        trigger_status: 触发状态（`已触发` / `未触发`），逐字取自载荷。
 
     返回：无（数据载体）。
     异常：无。
@@ -168,11 +169,12 @@ class MonitorLine:
     code: str  # 6 位股票代码
     name: str  # 证券简称
     side: str  # 方向：恒为卖出
-    line_cents: int  # 有效监控线价（分）
-    line_type: str  # 线名：止损价 / 颈线 / 吊灯
+    line_cents: int  # 本行线价（分）
+    line_type: str  # 线名：止损价 / 颈线 / 吊灯 / 5%线
     five_line_cents: int  # 5% 硬止损线价（分）
     qty: int  # 全仓监控股数（股）
     trigger_rule: str  # 触发规则固定文本
+    trigger_status: str  # 触发状态：已触发 / 未触发
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +233,7 @@ class AccountSummary:
         monitors: 次日条件监控（可为空元组；空账户如实为空，不占位）。
         trades: 当日成交明细。
         candidate_count: 当日候选只数。
+        leftlong_gate_note: Wind 缺失期左长 ① 不可判的报告说明行（其余为空串）。
 
     返回：无（数据载体）。
     异常：无。
@@ -253,6 +256,7 @@ class AccountSummary:
     monitors: tuple[MonitorLine, ...]  # 次日条件监控（可为空元组）
     trades: tuple[TradeLine, ...]  # 当日成交明细
     candidate_count: int  # 当日候选只数
+    leftlong_gate_note: str = ""  # Wind 缺失期左长①不可判说明行（其余为空串）
 
     @property
     def position_ratio(self) -> Decimal:

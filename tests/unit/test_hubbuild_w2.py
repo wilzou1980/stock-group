@@ -636,47 +636,33 @@ def _write_replay_csv(
 def _patch_moneyflow_deps(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    em_ok: bool,
     rank: dict[str, dict[str, str]] | None = None,
-    hub: Path | None = None,
-    flows: dict[str, list[tuple[str, Decimal]]] | None = None,
-    failures: list[tuple[str, str]] | None = None,
+    wind: dict[str, list[str]] | None = None,
+    wind_failures: list[str] | None = None,
 ) -> list[str]:
-    """替身掉全部网络取数；返回调用过的函数名列表（用于反证实时不读缓存）。
+    """替身掉两次网络取数（腾讯排行 + Wind 六列）；返回调用过的函数名列表。
+
+    功能：2026-12-31 Wind 缺失期口径起，东财 20/60 日六列固定只走 Wind、不调
+        东财 fflow、不回放 moneyflow 缓存；旧的 `_replay_dirs` / `probe_source` /
+        `fetch_many` / `window_columns` 替身已无对应函数，这里只钉住现存的两个
+        出名入口 `fetch_tx_rank` 与 `fetch_wind_flow`。
 
     参数：
         monkeypatch: pytest 的 monkeypatch。
-        em_ok: 东财整源探测结果。
-        rank: 腾讯排行榜替身结果。
-        hub: 给了就把回放候选目录钉到该沙箱 hub。
-        flows: 东财全量取数成功序列（默认空）。
-        failures: 东财逐只失败明细（默认空，用于造部分失败）。
+        rank: 腾讯排行榜替身结果（默认空，触发「排行榜不可用」ALL 缺口）。
+        wind: Wind 原始行替身（Wind 代码→七元组，默认空）。
+        wind_failures: Wind 失败批说明替身（默认空）。
+
+    返回：调用过的函数名列表（用于反证做了哪几次取数）。
     """
     calls: list[str] = []
-    if hub is not None:
-        monkeypatch.setattr(
-            moneyflow_a,
-            "_replay_dirs",
-            lambda hub_root: [hub / moneyflow_a.MONEYFLOW_SUBDIR],
-        )
     monkeypatch.setattr(
         moneyflow_a, "fetch_tx_rank", lambda: _tap(calls, "rank", rank or {})
     )
-
-    def _probe(codes: list[str], fetcher: object, label: str) -> tuple[bool, int, str]:
-        calls.append(f"probe:{label}")
-        return (em_ok if label == "em" else False), 20, ""
-
-    monkeypatch.setattr(moneyflow_a, "probe_source", _probe)
     monkeypatch.setattr(
         moneyflow_a,
-        "fetch_many",
-        lambda codes, fetcher, **kwargs: _tap(
-            calls, "fetch_many", (flows or {}, failures or [], len(codes), 0)
-        ),
-    )
-    monkeypatch.setattr(
-        moneyflow_a, "fetch_wind_flow", lambda codes: _tap(calls, "wind", ({}, []))
+        "fetch_wind_flow",
+        lambda codes: _tap(calls, "wind", (wind or {}, wind_failures or [])),
     )
     return calls
 
@@ -786,7 +772,13 @@ def test_fin_a_eps_nonpositive_leaves_pe_blank() -> None:
 def test_moneyflow_fallback_replay_uses_cache_and_flow_last_date(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """probe False + 有缓存 → fallback_used、来源日期、六列原样、flow_last_date 取缓存行。"""
+    """Wind 缺失期口径（2026-12-31 裁定 #2）：有缓存也不回放；Wind 六列原样落盘。
+
+    功能：沙箱 hub 里摆一份 20261219 的 moneyflow 缓存（六列写有旧值），同时让
+        Wind 替身给出 000001 的七元组；断言 20/60 日东财六列仍整列留空、缓存里的
+        旧值一个字都没进来，wind_ 六列按 Wind 值落盘（净额元→万元 2 位、占比原值、
+        天数取整），退役的 fallback_* 键恒 False/""，flow_last_date 取目标日。
+    """
     src, hub = _write_moneyflow_fixture(case_dir)
     _write_replay_csv(
         hub,
@@ -796,126 +788,108 @@ def test_moneyflow_fallback_replay_uses_cache_and_flow_last_date(
                 "code": "000001",
                 "flow_last_date": "2026-12-19",
                 "main_net_20d": "-7245.69",
-                "main_net_20d_pct": "-7.2457",
-                "days_20d": "12",
-                "main_net_60d": "-12345.67",
-                "main_net_60d_pct": "-12.3457",
                 "days_60d": "34",
             },
             {"code": "600519", "flow_last_date": "2026-12-19"},
         ],
     )
-    _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
+    _patch_moneyflow_deps(
+        monkeypatch,
+        wind={
+            "000001.SZ": [
+                "平安银行",
+                "4000000",
+                "1.5",
+                "20",
+                "6000000",
+                "2.5",
+                "60",
+            ]
+        },
+    )
     rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
-    assert checks["fallback_used"] is True
-    assert checks["fallback_source_date"] == "20261219"
-    assert cast(str, checks["fallback_file"]).endswith("moneyflow_20261219.csv")
-    assert cast(str, checks["flow_last_date_source"]).startswith("缓存回放行原值")
-    for key in (
-        "main_net_20d_nonnull",
-        "main_net_20d_pct_nonnull",
-        "main_net_60d_nonnull",
-        "main_net_60d_pct_nonnull",
-    ):
-        assert checks[key] == 1
+    assert checks["fallback_used"] is False
+    assert checks["fallback_source_date"] == ""
+    assert checks["fallback_file"] == ""
+    assert checks["wind_nonnull"] == 1
+    assert checks["wind_blank"] == 1
     by_code = {row["code"]: row for row in rows}
-    assert by_code["000001"]["flow_last_date"] == "2026-12-19"
-    assert by_code["000001"]["main_net_20d"] == "-7245.69"
-    assert by_code["000001"]["main_net_20d_pct"] == "-7.2457"
-    assert by_code["000001"]["days_20d"] == "12"
-    assert by_code["000001"]["main_net_60d"] == "-12345.67"
-    assert by_code["000001"]["main_net_60d_pct"] == "-12.3457"
-    assert by_code["000001"]["days_60d"] == "34"
-    assert all(by_code["600519"][col] == "" for col in moneyflow_a.REPLAY_SIX_COLUMNS)
-    assert any("改回放 2026-12-19" in gap["error"] for gap in gaps)
+    assert by_code["000001"]["flow_last_date"] == DAY.isoformat()
+    assert by_code["000001"]["wind_main_net_20d"] == "400"
+    assert by_code["000001"]["wind_main_net_20d_pct"] == "1.5"
+    assert by_code["000001"]["wind_days_20d"] == "20"
+    assert by_code["000001"]["wind_main_net_60d"] == "600"
+    assert by_code["000001"]["wind_main_net_60d_pct"] == "2.5"
+    assert by_code["000001"]["wind_days_60d"] == "60"
+    assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
+    assert any("不回放 moneyflow 缓存" in gap["error"] for gap in gaps), gaps
 
 
 def test_moneyflow_fallback_without_cache_leaves_six_columns_blank(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """probe False + 无缓存 → fallback_used=False、六列留空并写 gaps。"""
+    """Wind 缺失期口径：东财 20/60 日六列固定留空 + ALL(只数) 缺口，不论有无缓存。"""
     src, hub = _write_moneyflow_fixture(case_dir)
-    _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
+    _patch_moneyflow_deps(monkeypatch)
     rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
     assert checks["fallback_used"] is False
     assert checks["fallback_source_date"] == ""
     assert checks["fallback_file"] == ""
     assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
-    assert any("六列留空" in gap["error"] for gap in gaps)
+    blank = [gap for gap in gaps if "六列整列留空" in gap["error"]]
+    assert len(blank) == 1, gaps
+    assert blank[0]["code"] == "ALL(2)"
+    assert blank[0]["field"] == "/".join(moneyflow_a.REPLAY_SIX_COLUMNS)
 
 
 def test_moneyflow_realtime_does_not_read_cache(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """probe True → 实时分支走 window_columns、fallback_used=False、不读缓存。"""
+    """排行榜与 Wind 替身被调用；缓存（写着 SHOULD_NOT_BE_READ）一次都不读。"""
     src, hub = _write_moneyflow_fixture(case_dir)
     _write_replay_csv(
         hub,
         "20261219",
         [{"code": "000001", "main_net_20d": "SHOULD_NOT_BE_READ"}],
     )
-    calls = _patch_moneyflow_deps(monkeypatch, em_ok=True, hub=hub)
-    called_read: list[str] = []
-    monkeypatch.setattr(
-        moneyflow_a,
-        "_read_replay_file",
-        lambda path: _tap(called_read, str(path), None),
-    )
-    monkeypatch.setattr(
-        moneyflow_a,
-        "window_columns",
-        lambda flow, amounts: {
-            "main_net_20d": "111",
-            "main_net_20d_pct": "1.11",
-            "days_20d": "7",
-            "main_net_60d": "222",
-            "main_net_60d_pct": "2.22",
-            "days_60d": "30",
-        },
+    calls = _patch_moneyflow_deps(
+        monkeypatch,
+        rank={"000001": {"zljlr": "150.5", "zllr_d5": "300", "zllc_d5": "100"}},
     )
     rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
-    assert "probe:em" in calls and "probe:ths" in calls
-    assert called_read == [], "实时分支不得触碰回放文件"
+    assert "rank" in calls and "wind" in calls
     assert checks["fallback_used"] is False
-    assert checks["fallback_source_date"] == ""
-    assert cast(str, checks["flow_last_date_source"]).startswith("东财日线末根")
-    assert {row["code"]: row["main_net_20d"] for row in rows} == {
-        "000001": "111",
-        "600519": "111",
-    }
+    assert checks["main_net_20d_nonnull"] == 0
+    by_code = {row["code"]: row for row in rows}
+    assert by_code["000001"]["main_net"] == "150.5"
+    assert by_code["000001"]["main_net_5d"] == "200"
+    assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
 
 
 def test_moneyflow_replay_rejects_future_cache(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """缓存文件日期晚于目标日不得被选中（只读更早的一份）。"""
+    """缓存文件日期晚于目标日也不被选中（现行口径：任何缓存都不读）。"""
     src, hub = _write_moneyflow_fixture(case_dir)
     _write_replay_csv(hub, "20261223", [{"code": "000001", "main_net_20d": "FUTURE"}])
     _write_replay_csv(hub, "20261219", [{"code": "000001", "main_net_20d": "PAST"}])
-    _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
-    rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
-    assert checks["fallback_source_date"] == "20261219"
-    assert cast(str, checks["fallback_file"]).endswith("moneyflow_20261219.csv")
-    assert {row["code"]: row["main_net_20d"] for row in rows}["000001"] == "PAST"
+    _patch_moneyflow_deps(monkeypatch)
+    rows, _checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
+    assert any("不回放 moneyflow 缓存" in gap["error"] for gap in gaps), gaps
 
 
 def test_moneyflow_replay_skips_all_blank_cache(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """六列全空的缓存判不可用，继续看更旧的一份。"""
+    """六列全空的缓存更不被取；两份缓存都在也只留空。"""
     src, hub = _write_moneyflow_fixture(case_dir)
-    blank_row = {"code": "000001", "main_net_20d": "", "days_60d": ""}
-    _write_replay_csv(hub, "20261221", [blank_row])
-    _write_replay_csv(
-        hub,
-        "20261218",
-        [{"code": "000001", "main_net_20d": "OLDER_OK"}],
-    )
-    _patch_moneyflow_deps(monkeypatch, em_ok=False, hub=hub)
+    _write_replay_csv(hub, "20261221", [{"code": "000001", "main_net_20d": ""}])
+    _write_replay_csv(hub, "20261218", [{"code": "000001", "main_net_20d": "OLDER_OK"}])
+    _patch_moneyflow_deps(monkeypatch)
     rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
-    assert checks["fallback_source_date"] == "20261218"
-    assert cast(str, checks["fallback_file"]).endswith("moneyflow_20261218.csv")
-    assert {row["code"]: row["main_net_20d"] for row in rows}["000001"] == "OLDER_OK"
+    assert checks["fallback_source_date"] == ""
+    assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
 
 
 def _write_wide_moneyflow_fixture(case_dir: Path) -> tuple[Path, Path]:
@@ -960,90 +934,77 @@ def _write_wide_moneyflow_fixture(case_dir: Path) -> tuple[Path, Path]:
 def test_moneyflow_partial_failure_below_limit_keeps_live_and_records_gap(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """部分失败未超阈值 → 保留实时值、fallback_used=False，但 gaps 必须登记失败只数/失败率/未启用回放。"""
+    """Wind 六列部分失败：有值的照落、失败说明写成一条 ALL(只数) 缺口，东财三键恒 0。
+
+    功能：4 只票里排名榜只回了 000001（其余 3 只逐只写 1/5 日缺口），Wind 六列
+        替身只给 000001 七元组并附一条失败说明——断言 wind_ 六列只 000001 有值、
+        ALL(4) 缺口 field 为 wind 六列、em_*/ths_*/fallback_* 恒 0/False。
+    """
     src, hub = _write_wide_moneyflow_fixture(case_dir)
-    flows = {
-        code: [("2026-12-22", Decimal(100))] for code in ("000001", "000002", "600519")
-    }
     _patch_moneyflow_deps(
         monkeypatch,
-        em_ok=True,
-        hub=hub,
-        flows=flows,
-        failures=[("600036", "OSError: timed out")],
+        rank={"000001": {"zljlr": "150.5", "zllr_d5": "300", "zllc_d5": "100"}},
+        wind={
+            "000001.SZ": ["平安银行", "4000000", "1.5", "20", "6000000", "2.5", "60"]
+        },
+        wind_failures=["Wind 六列：4 批中 4 批失败（整源全失败），异常分布 OSError×1"],
     )
     rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
     assert checks["fallback_used"] is False
-    assert checks["em_failed"] == 1
-    assert checks["em_fail_ratio"] == "0.250"
+    assert checks["em_failed"] == 0
+    assert checks["em_fail_ratio"] == "0.000"
+    assert checks["wind_nonnull"] == 1
     by_code = {row["code"]: row for row in rows}
-    # 成功的那几只走真实 window_columns（一天 100 元 → 0.01 万元），失败的那只六列留空
-    assert by_code["000001"]["main_net_20d"] == "0.01"
-    assert all(by_code["600036"][col] == "" for col in moneyflow_a.REPLAY_SIX_COLUMNS)
-    partial = [gap for gap in gaps if "部分失败" in gap["error"]]
-    assert len(partial) == 1, gaps
-    text = partial[0]["error"]
-    assert "1/4" in text and "25.0%" in text and "未启用回放" in text
-    assert "异常分布 OSError×1" in text and "首例原文：OSError: timed out" in text
-    assert partial[0]["field"] == "/".join(moneyflow_a.REPLAY_SIX_COLUMNS)
+    assert by_code["000001"]["wind_main_net_20d"] == "400"
+    assert by_code["000002"]["main_net"] == ""
+    wind_gaps = [
+        gap for gap in gaps if gap["field"] == "/".join(moneyflow_a.WIND_COLUMNS)
+    ]
+    assert len(wind_gaps) == 1, gaps
+    assert wind_gaps[0]["code"] == "ALL(4)"
+    assert "整源全失败" in wind_gaps[0]["error"]
+    rank_gaps = [gap for gap in gaps if gap["field"] == "main_net/main_net_5d"]
+    assert sorted(gap["code"] for gap in rank_gaps) == ["000002", "600036", "600519"]
 
 
-def test_moneyflow_partial_failure_over_limit_degrades_to_replay(
+def test_moneyflow_wind_failure_keeps_cache_unread(
     case_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """部分失败率超阈值 + 有缓存 → 整日改走回放（fallback_used=True）、缺口写明判源降级。"""
+    """Wind 失败 + 沙箱里有缓存 → 仍不回放（缺失期口径），六列全空。"""
     src, hub = _write_moneyflow_fixture(case_dir)
     _write_replay_csv(
         hub,
         "20261219",
-        [
-            {"code": "000001", "main_net_20d": "-7245.69", "days_60d": "34"},
-            {"code": "600519", "main_net_20d": ""},
-        ],
+        [{"code": "000001", "main_net_20d": "-7245.69", "days_60d": "34"}],
     )
     _patch_moneyflow_deps(
-        monkeypatch,
-        em_ok=True,
-        hub=hub,
-        flows={"000001": [("2026-12-22", Decimal(100))]},
-        failures=[("600519", "timeout")],
-    )
-    rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
-    assert checks["fallback_used"] is True
-    assert checks["fallback_source_date"] == "20261219"
-    assert checks["em_failed"] == 1
-    assert checks["em_fail_ratio"] == "0.500"
-    by_code = {row["code"]: row for row in rows}
-    assert by_code["000001"]["main_net_20d"] == "-7245.69"
-    degraded = [gap for gap in gaps if "判源降级" in gap["error"]]
-    assert len(degraded) == 1, gaps
-    assert "1/2" in degraded[0]["error"] and "50.0%" in degraded[0]["error"]
-    assert "改回放 2026-12-19" in degraded[0]["error"]
-
-
-def test_moneyflow_partial_failure_over_limit_without_cache_keeps_live_and_says_no_replay(
-    case_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """部分失败率超阈值但无缓存 → 保留实时值、fallback_used=False，缺口必须写明「未启用回放」。"""
-    src, hub = _write_moneyflow_fixture(case_dir)
-    _patch_moneyflow_deps(
-        monkeypatch,
-        em_ok=True,
-        hub=hub,
-        flows={"000001": [("2026-12-22", Decimal(100))]},
-        failures=[("600519", "timeout")],
+        monkeypatch, wind_failures=["Wind 六列：1 批中 1 批失败（整源全失败）"]
     )
     rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
     assert checks["fallback_used"] is False
     assert checks["fallback_source_date"] == ""
+    assert checks["wind_nonnull"] == 0
     by_code = {row["code"]: row for row in rows}
-    assert by_code["000001"]["main_net_20d"] == "0.01"
-    assert all(by_code["600519"][col] == "" for col in moneyflow_a.REPLAY_SIX_COLUMNS)
-    texts = [gap["error"] for gap in gaps]
-    assert any("判源降级" in text for text in texts), texts
-    assert any(
-        "缓存目录也没有可用回放文件" in text and "未启用回放" in text for text in texts
-    ), texts
+    assert all(row[col] == "" for row in rows for col in moneyflow_a.REPLAY_SIX_COLUMNS)
+    assert by_code["000001"]["wind_main_net_20d"] == ""
+    assert any("不回放 moneyflow 缓存" in gap["error"] for gap in gaps), gaps
+    assert any("整源全失败" in gap["error"] for gap in gaps), gaps
+
+
+def test_moneyflow_em_and_ths_keys_retired_as_zeros(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """东财/同花顺/回放三组 checks 键保留但恒为退役值（不调东财、不取同花顺、不回放）。"""
+    src, hub = _write_moneyflow_fixture(case_dir)
+    _patch_moneyflow_deps(monkeypatch)
+    _rows, checks, _gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["em_available"] is False and checks["em_probed"] == 0
+    assert checks["em_fetched"] == 0 and checks["em_failed"] == 0
+    assert checks["em_fail_ratio"] == "0.000"
+    assert checks["ths_available"] is False and checks["ths_amount_got"] == 0
+    assert checks["fallback_used"] is False
+    assert checks["fallback_source_date"] == "" and checks["fallback_file"] == ""
+    assert checks["flow_last_date_source"] == "行情索引 last_day → 目标日"
 
 
 def test_wind_failure_gap_carries_exception_distribution_and_body(
@@ -1082,83 +1043,63 @@ def test_wind_failure_gap_carries_exception_distribution_and_body(
 
 
 def test_partial_fail_gap_aggregates_exception_types_with_first_example() -> None:
-    """东财部分失败 gap 必须带异常分布（按类型计数）与各类型首例原文。"""
-    failures = [
-        ("600036", "ValueError: 非 JSON 响应：<html>"),
-        ("000002", "OSError: 连接被重置"),
-        ("600519", "ValueError: 非 JSON 响应：<html>"),
+    """Wind 失败说明必须带异常分布（按类型计数）与首例原文 + 正文前 80 字。"""
+    failures: list[tuple[str, str]] = [
+        ("ValueError", "非 JSON 响应：<html>"),
+        ("OSError", "连接被重置"),
+        ("ValueError", "非 JSON 响应：<html>"),
     ]
-    gap = moneyflow_a._partial_fail_gap(10, 3, Decimal("0.3"), failures)
-    text = gap["error"]
-    assert "3/10" in text
+    text = moneyflow_a._wind_failure_text(10, 3, failures, ["<html> 本月额度已用完"])
+    assert "10 批中 3 批失败" in text
     assert "异常分布 ValueError×2、OSError×1" in text
     assert "首例原文：ValueError: 非 JSON 响应：<html>" in text
-    # 只留首例，不把每条都抄进来
-    assert text.count("非 JSON 响应") == 1
+    assert "响应正文前 80 字：<html> 本月额度已用完" in text
 
 
-def test_consecutive_failures_trip_breaker_and_stop_requesting() -> None:
-    """连续失败达上限 → 停止提交剩余代码：cut 之前一只不少、之后零请求。"""
-    codes = [f"{index:06d}" for index in range(300)]
-    requested: list[str] = []
-
-    def _fail(code: str) -> None:
-        requested.append(code)
-        raise OSError("连接被重置")
-
-    results, failures, cut, trip_at = moneyflow_a.fetch_many(codes, _fail, breaker=True)
-    assert results == {}
-    # 触发熔断的是第 100 只连续失败；并发按 32 只一波，故已请求边界是 128
-    assert trip_at == moneyflow_a.EM_CONSECUTIVE_FAIL_LIMIT
-    assert cut == moneyflow_a.FETCH_WORKERS * 4
-    assert len(failures) == cut
-    # 并发按 32 只一波提交，第 100 只落在第 4 波（32×4=128）里
-    assert len(requested) == moneyflow_a.FETCH_WORKERS * 4
-    assert set(requested) == set(codes[:cut])
-    assert not set(codes[cut:]) & set(requested)
-
-
-def test_breaker_gap_says_start_index_and_how_many_not_requested(
+def test_wind_failure_attempts_twice_per_batch(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
-    """熔断缺口写明「第 k 只起熔断、剩余 m 只未请求、已取 n 只」，且无缓存时如实说未回放。
+    """Wind 单批两次机会：整批全失败时 call_tool 被调 2 次，失败说明聚合一条。"""
+    attempts: list[str] = []
 
-    回放查找直接钉成「无缓存」：`hub=legacy` 下 `_replay_dirs()` 无论 `hub_root`
-    给什么，都会把 BOT 只读镜像挂成二级候选（`data_hub/资金流` 里有真缓存），
-    本用例会随开关状态起落（W240 实测只在 legacy 下红）。回放查找本身的候选顺序
-    由其它用例覆盖，这里只验缺口文案。
-    """
-    total = 300
-    codes = [f"{index:06d}" for index in range(total)]
-    failures = [(code, "OSError: 连接被重置") for code in codes[:100]]
-    monkeypatch.setattr(
-        moneyflow_a,
-        "_collect_em",
-        lambda codes: ({}, True, 20, failures, "", 128, 100),
-    )
-    monkeypatch.setattr(
-        moneyflow_a,
-        "_collect_ths",
-        lambda flows, gaps: ({}, False),
-    )
-    monkeypatch.setattr(
-        moneyflow_a,
-        "_find_replay_cache",
-        lambda hub_root, day: None,
-    )
-    gaps: list[dict[str, str]] = []
-    sources = moneyflow_a._collect_sources(codes, gaps, tmp_path, DAY, {})
-    assert sources.em_cut == 128
-    assert sources.em_trip_at == 100
-    assert sources.replay is None
-    texts = [gap["error"] for gap in gaps]
-    assert any(
-        "连续失败达 100 只，第 100 只起熔断，剩余 172 只未请求（已取 0 只）" in text
-        for text in texts
-    ), texts
-    assert any("未启用回放" in text for text in texts), texts
-    assert any("异常分布 OSError×100" in text for text in texts), texts
+    class _FakeClient:
+        """每次都抛 RuntimeError 的 Wind 客户端替身。"""
+
+        def __init__(self, url: str, token: str) -> None:
+            del url, token
+
+        def call_tool(self, name: str, arguments: dict[str, object]) -> str:
+            del arguments
+            attempts.append(name)
+            raise RuntimeError("MCP error: timeout")
+
+    monkeypatch.setattr(wind_mod, "_load_credentials", lambda: ("http://x", "t"))
+    monkeypatch.setattr(wind_mod, "_McpClient", _FakeClient)
+    got, failures = moneyflow_a.fetch_wind_flow(["000001", "600519"])
+    assert got == {}
+    assert len(attempts) == moneyflow_a.WIND_ATTEMPTS
+    assert len(failures) == 1, failures
+    assert f"异常分布 RuntimeError×{moneyflow_a.WIND_ATTEMPTS}" in failures[0]
+    assert "整源全失败" in failures[0]
+
+
+def test_rank_unavailable_gap_is_single_all_row(
+    case_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """腾讯排行榜整源不可用 → 只写一条 ALL(只数) 缺口，不再逐只重复登记。"""
+    src, hub = _write_wide_moneyflow_fixture(case_dir)
+    _patch_moneyflow_deps(monkeypatch)
+    rows, checks, gaps = moneyflow_a.load_moneyflow(src, DAY, hub)
+    assert checks["tx_rank_got"] == 0
+    assert checks["main_net_nonnull"] == 0
+    assert all(row["main_net"] == "" for row in rows)
+    rank_gaps = [
+        gap for gap in gaps if gap["field"] == "main_net/main_net_5d/d1_tx/d5_tx"
+    ]
+    assert len(rank_gaps) == 1, gaps
+    assert rank_gaps[0]["code"] == "ALL(4)"
+    assert "腾讯排行榜不可用" in rank_gaps[0]["error"]
+    assert not [gap for gap in gaps if gap["field"] == "main_net/main_net_5d"]
 
 
 # ---------------------------------------------------------------------------

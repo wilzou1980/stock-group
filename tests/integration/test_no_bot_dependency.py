@@ -33,7 +33,7 @@ import pytest
 
 from stockgroup import config
 from stockgroup.cli import k1, k1_ingest, report_run
-from stockgroup.data import fetch
+from stockgroup.data import contracts, fetch
 from stockgroup.pipeline import runner
 from stockgroup.pipeline.progress import (
     STAGE_CHECK,
@@ -363,33 +363,33 @@ def test_read_paths_do_not_touch_bot_in_program(sandbox: SimpleNamespace) -> Non
 def test_moneyflow_replay_secondary_dir_only_under_legacy(
     sandbox: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """hub=program 下资金流回放零命中；hub=legacy 才回落到只读镜像（反向对照）。
+    """Wind 缺失期口径（2026-12-31 裁定 #2）：回放已退役，program 与 legacy 都不读只读区。
 
     功能：
-        在假只读镜像里放一份 `moneyflow_20261201.csv`，并把 `config.DATA_HUB_DIR`
-        改到假只读区下——这样「二级候选」只可能来自只读区，一眼能看出有没有被读。
-        一、九键全 `program`：`_replay_dirs(None)` 为空（走「无回放缓存」降级）、
-        `_replay_dirs(built)` 只有本仓一份、`_replay_candidates` 零命中，且探针
-        证明只读区一次都没被 stat；
-        二、`hub=legacy`：同一路径下必须真的把只读区那份列出来，带探针时还必须命中
-        并抛 `PermissionError`——证明前一半的「零命中」不是探针失灵。
+        旧用例验证的是「hub=program 零命中、hub=legacy 回落到只读镜像」。现行口径
+        「不调东财 fflow、不回放 moneyflow 缓存」下模块已删 `_replay_dirs` /
+        `_replay_candidates`，两种 hub 开关下都既不碰只读区、也不存在回放入口。
+        在假只读镜像里放一份 `moneyflow_20261201.csv`、把 `config.DATA_HUB_DIR`
+        指到假只读区下，分别切 program / legacy 跑 `load_moneyflow`，断言探针零
+        命中、六列留空、缺口写明不回放缓存。
 
     参数：
         sandbox: 沙箱夹具。
-        monkeypatch: pytest 补丁器（改 `config.DATA_HUB_DIR`）。
+        monkeypatch: pytest 补丁器（替掉两次网络调用）。
 
     返回：无。
 
     异常：无。
 
-    副作用：写沙箱内两份 CSV、改 `config.DATA_HUB_DIR`、临时替换文件系统函数。
+    副作用：写沙箱内一份 CSV、改 `config.DATA_HUB_DIR`、临时替换网络函数。
     """
-    from stockgroup.data.hubbuild.sources import moneyflow_a
+    from stockgroup.data.hubbuild import sources
 
-    # 假只读镜像里的资金流目录（`DATA_HUB_DIR` 稍后也指到这里）
-    replay_dir = sandbox.bot_group / "data_hub" / moneyflow_a.MONEYFLOW_SUBDIR
+    moneyflow_mod = sources.moneyflow_a
+    # 假只读镜像里的资金流目录（DATA_HUB_DIR 稍后也指到这里）
+    replay_dir = sandbox.bot_group / "data_hub" / moneyflow_mod.MONEYFLOW_SUBDIR
     replay_dir.mkdir(parents=True, exist_ok=True)
-    replay_file = replay_dir / f"{moneyflow_a.MONEYFLOW_PREFIX}_20261201.csv"
+    replay_file = replay_dir / f"{moneyflow_mod.MONEYFLOW_PREFIX}_20261201.csv"
     replay_file.write_text(
         "code,main_net_20d,main_net_60d,days_20d,days_60d,flow_last_date\n"
         "600519,123.45,678.90,12,48,20261201\n",
@@ -397,28 +397,35 @@ def test_moneyflow_replay_secondary_dir_only_under_legacy(
         newline="\n",
     )
     monkeypatch.setattr(config, "DATA_HUB_DIR", sandbox.bot_group / "data_hub")
-    # 本仓输出根的资金流目录（program 下唯一的候选）
-    built_replay = sandbox.built_hub / moneyflow_a.MONEYFLOW_SUBDIR
-    built_replay.mkdir(parents=True, exist_ok=True)
-
-    # 一、hub=program：零命中且不 stat 只读区
-    with BotProbe(sandbox.bot) as probe:
-        assert moneyflow_a._replay_dirs(None) == []
-        assert moneyflow_a._replay_dirs(sandbox.built_hub) == [built_replay]
-        assert moneyflow_a._replay_candidates(sandbox.built_hub, AS_OF) == []
-        assert moneyflow_a._replay_candidates(None, AS_OF) == []
-    assert probe.touched == [], f"hub=program 下仍扫描只读区：{probe.touched}"
-
-    # 二、hub=legacy 反向对照：真的回落到只读镜像，且探针能看见
-    _write_switches(sandbox, hub="legacy")
-    assert moneyflow_a._replay_dirs(None) == [replay_dir]
-    assert moneyflow_a._replay_candidates(None, AS_OF) == [replay_file]
-    with (
-        pytest.raises(PermissionError, match="只读区"),
-        BotProbe(sandbox.bot) as legacy_probe,
-    ):
-        moneyflow_a._replay_candidates(None, AS_OF)
-    assert legacy_probe.touched, "legacy 下探针没命中，反向对照失效"
+    monkeypatch.setattr(moneyflow_mod, "fetch_tx_rank", dict)
+    monkeypatch.setattr(moneyflow_mod, "fetch_wind_flow", lambda codes: ({}, []))
+    # universe + quotes_latest 夹具：load_moneyflow 第一步要读这两份
+    (sandbox.collect / "universe.csv").write_text(
+        "code,name,market,board,st\n600519,贵州茅台,sh,沪主板,0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    (sandbox.collect / "quotes_latest.csv").write_text(
+        ",".join(contracts.QUOTES_LATEST_COLUMNS)
+        + "\n600519,贵州茅台,1600,1600,1600,1600,1600,100,0\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    # 回放入口函数已随缺失期口径删除
+    assert not hasattr(moneyflow_mod, "_replay_dirs")
+    assert not hasattr(moneyflow_mod, "_replay_candidates")
+    for hub in ("program", "legacy"):
+        _write_switches(sandbox, hub=hub)
+        with BotProbe(sandbox.bot) as probe:
+            rows, checks, gaps = moneyflow_mod.load_moneyflow(
+                sandbox.collect, AS_OF, sandbox.built_hub
+            )
+        assert probe.touched == [], f"hub={hub} 下仍扫描只读区：{probe.touched}"
+        assert checks["fallback_used"] is False
+        assert all(
+            row[col] == "" for row in rows for col in moneyflow_mod.REPLAY_SIX_COLUMNS
+        )
+        assert any("不回放 moneyflow 缓存" in gap["error"] for gap in gaps), gaps
 
 
 def test_legacy_control_reads_bot_so_probe_is_not_blind(

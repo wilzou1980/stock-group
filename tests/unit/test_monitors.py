@@ -1,12 +1,13 @@
 """次日条件监控载荷的契约用例（D-7 / D-8，`daily-write-gaps-contracts.md` §二）。
 
 功能：
-    守住 `cli/monitors.py::monitors_payload` 的三条硬约束——
-    ① 每持仓一行 8 键、三线全 0 的不出占位行；
-    ② `side` 恒为卖出、`five_line_cents` 取含费成本 × 0.95；
-    ③ `trigger_rule` 逐字固定，8 键集合与契约一致（D-8）。
-    有效线取价由 `rules.effective_stop_line` 负责，本文件用异源字面量算期望值，
-    不 import 实现内部的常量当期望，避免「拿同一变量与自己比较」。
+    守住 `cli/monitors.py::monitors_payload` 的硬约束（2026-12-31 裁定 #4 起逐线分行）
+    ——① 每持仓 0~4 行、固定顺序 止损价→颈线→吊灯→5%线，三线为 0 时仍出 5% 线一行；
+    ② 每行恰好 9 键（含 `trigger_status`），`side` 恒为卖出、
+    `five_line_cents` 取含费成本 × 0.95；
+    ③ `trigger_rule` 逐字固定；前三线按甲规则（连续 3 日收盘低于线）判触发状态，
+    5% 线按乙规则（当日 low_cents ≤ 5% 线）判。
+    有效线与触发状态均由本文件异源字面量算期望，不 import 实现内部常量当期望。
 
 参数：无（pytest 收集）。
 返回：无。
@@ -19,7 +20,9 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from stockgroup.account.models import Holding
 from stockgroup.cli.monitors import monitors_payload
@@ -44,7 +47,7 @@ EXPECTED_TRIGGER_RULE: str = (
     "甲：连续 3 日收盘低于线→次日开盘卖；乙：盘中触及 5% 线按该价卖（跳空按开盘价）"
 )
 
-# 契约 D-8 逐字规定的 8 键集合——异源字面量
+# 契约 D-8 逐字规定的 9 键集合——异源字面量（sorted 序）
 EXPECTED_KEYS: tuple[str, ...] = (
     "code",
     "five_line_cents",
@@ -54,7 +57,11 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "qty",
     "side",
     "trigger_rule",
+    "trigger_status",
 )
+
+# 契约 §2.1 逐线分行的固定顺序——异源字面量
+EXPECTED_LINE_ORDER: tuple[str, ...] = ("止损价", "颈线", "吊灯", "5%线")
 
 
 def _open_db(rows: list[tuple[str, str, int]]) -> sqlite3.Connection:
@@ -149,8 +156,68 @@ def _five_line(cost_px_cents: int) -> int:
     )
 
 
+def _bars_of_closes(closes: list[int]) -> Callable[[str], list[dict[str, Any]]]:
+    """造一个 `bars_of` 替身：任意代码都返回这组收盘价。
+
+    功能：新契约要求 `monitors_payload` 传 `bars_of`（拿不到 bars 不得当未触发），
+          测试用这组收盘价供甲规则数连续跌破天数。
+    参数：
+        closes: 由旧到新排列的收盘价（整数分）。
+    返回：
+        收代码返回日 K 列表的函数。
+    异常：无。
+    副作用：无。
+    """
+    # 日 K 替身只保留判据用到的 close_cents 列，其余列不参与本判据
+    bars = [{"close_cents": int(close)} for close in closes]
+    return lambda _code: list(bars)
+
+
+def _low_of(low_cents: int | None) -> Callable[[str], int | None]:
+    """造一个 `low_of` 替身：任意代码都返回这当日最低价（分）。
+
+    功能：供乙规则（5% 线）判定 `low_cents <= 五档线`。
+    参数：
+        low_cents: 当日最低价（分），None 模拟取不到。
+    返回：
+        收代码返回最低价的函数。
+    异常：无。
+    副作用：无。
+    """
+    return lambda _code: low_cents
+
+
+def _call(
+    holdings: list[Holding],
+    conn: sqlite3.Connection,
+    *,
+    closes: list[int] | None = None,
+    low_cents: int | None = 99999,
+) -> list[dict[str, Any]]:
+    """带默认替身调一次 `monitors_payload`，省掉每个用例都写两个 lambda。
+
+    功能：默认收盘价 99999（远高于任何测试线，三线均未触发）、当日最低 99999
+          （5% 线未触发）——用例只覆盖自己关心的一条规则。
+    参数：
+        holdings: 在手持仓列表。
+        conn: 内存 ratchet 库连接。
+        closes: 由旧到新的收盘价；None 时用默认高位。
+        low_cents: 当日最低价（分）。
+    返回：
+        `monitors_payload` 的返回（逐线分行载荷）。
+    异常：无。
+    副作用：仅内存库读。
+    """
+    return monitors_payload(
+        holdings,
+        conn,
+        bars_of=_bars_of_closes(closes if closes is not None else [99999] * 3),
+        low_of=_low_of(low_cents),
+    )
+
+
 def test_monitors_payload_eight_keys_exact() -> None:
-    """D-8：每行恰好 8 键，集合与契约逐字一致。
+    """D-8：每行恰好 9 键，集合与契约逐字一致。
 
     功能：多一个字段（如把 `plan` 混进来）或漏一个字段即红。
     参数：无。
@@ -160,9 +227,11 @@ def test_monitors_payload_eight_keys_exact() -> None:
     """
     conn = _open_db([])
     holding = _holding("600036", stop_price_cents=9800)
-    rows = monitors_payload([holding], conn)
-    assert len(rows) == 1
-    assert tuple(sorted(rows[0].keys())) == EXPECTED_KEYS
+    rows = _call([holding], conn)
+    # 止损价 + 5%线 两行（颈线 0、吊灯不 live 不出行）
+    assert len(rows) == 2
+    for row in rows:
+        assert tuple(sorted(row.keys())) == EXPECTED_KEYS
 
 
 def test_monitors_payload_trigger_rule_fixed_text() -> None:
@@ -176,17 +245,20 @@ def test_monitors_payload_trigger_rule_fixed_text() -> None:
     """
     conn = _open_db([])
     holding = _holding("600036", stop_price_cents=9800)
-    rows = monitors_payload([holding], conn)
+    rows = _call([holding], conn)
     assert rows[0]["trigger_rule"] == EXPECTED_TRIGGER_RULE
+    assert all(row["trigger_rule"] == EXPECTED_TRIGGER_RULE for row in rows)
 
 
 def test_monitors_payload_row_fields_from_external_expectation() -> None:
-    """D-7/D-8：8 键取值全部由异源期望核对（吊灯线 live 时胜出）。
+    """D-7/D-8：9 键取值全部由异源期望核对（逐线 4 行，三线触发状态混测）。
 
     功能：
         止损 9800 / 颈线 10000 / 吊灯 10500（> 含费成本 10200，live），
-        有效线应为 10500、线型「吊灯」；5% 线 = 10200×0.95 = 9690；
-        side 恒为卖出、qty 原样透传。期望值全部在测试里独立算出。
+        5% 线 = 10200×0.95 = 9690。收盘价由旧到新 [10200, 10200, 9900]：
+        吊灯 10500 连破 3 日→已触发；颈线 10000 只破 1 日→未触发；
+        止损 9800 未破→未触发；当日最低 9700 > 9690 → 5%线未触发。
+        期望值全部在测试里独立算出。
     参数：无。
     返回：无。
     异常：AssertionError。
@@ -200,33 +272,59 @@ def test_monitors_payload_row_fields_from_external_expectation() -> None:
         stop_price_cents=9800,
         neckline_cents=10000,
     )
-    rows = monitors_payload([holding], conn)
-    assert rows == [
-        {
+    rows = _call([holding], conn, closes=[10200, 10200, 9900], low_cents=9700)
+
+    def want(line_cents: int, line_type: str, trigger_status: str) -> dict[str, Any]:
+        """异源拼一行期望载荷。
+
+        功能：按契约 9 键逐项给定，避免用实现返回值拼期望。
+        参数：
+            line_cents: 本行线价（分）。
+            line_type: 线型。
+            trigger_status: 触发状态。
+        返回：
+            期望的载荷字典。
+        异常：无。
+        副作用：无。
+        """
+        return {
             "code": "600036",
             "name": "测试股",
             "side": "卖出",
-            "line_cents": 10500,
-            "line_type": "吊灯",
+            "line_cents": line_cents,
+            "line_type": line_type,
             "five_line_cents": 9690,
             "qty": 1500,
             "trigger_rule": EXPECTED_TRIGGER_RULE,
+            "trigger_status": trigger_status,
         }
+
+    assert rows == [
+        want(9800, "止损价", "未触发"),
+        want(10000, "颈线", "未触发"),
+        want(10500, "吊灯", "已触发"),
+        want(9690, "5%线", "未触发"),
     ]
+    assert tuple(row["line_type"] for row in rows) == EXPECTED_LINE_ORDER
 
 
 def test_monitors_payload_skips_holding_with_no_line() -> None:
-    """三线全 0 的持仓不出行（不造占位行）。
+    """三线全 0 的持仓仍出 5% 线一行（不造占位行，但 5% 线行恒出）。
 
-    功能：`line_cents <= 0` 时 `monitors_payload` 跳过该持仓。
+    功能：止损/颈线/吊灯为 0 时只跳过这三线，5% 线（含费成本×0.95）始终有值，
+          `line_cents == five_line_cents`；最低价 ≤ 5% 线时该行为已触发。
     参数：无。
     返回：无。
     异常：AssertionError。
     副作用：仅内存库。
     """
     conn = _open_db([])
-    rows = monitors_payload([_holding("600036")], conn)
-    assert rows == []
+    holding = _holding("600036", cost_px_cents=10000)
+    rows = _call([holding], conn, low_cents=9499)
+    five = _five_line(10000)
+    assert [row["line_type"] for row in rows] == ["5%线"]
+    assert rows[0]["line_cents"] == five == rows[0]["five_line_cents"]
+    assert rows[0]["trigger_status"] == "已触发"
 
 
 def test_monitors_payload_no_holdings_returns_empty() -> None:
@@ -238,11 +336,11 @@ def test_monitors_payload_no_holdings_returns_empty() -> None:
     异常：AssertionError。
     副作用：无。
     """
-    assert monitors_payload([], _open_db([])) == []
+    assert _call([], _open_db([])) == []
 
 
 def test_monitors_payload_order_follows_input() -> None:
-    """产出顺序与入参持仓顺序一致。
+    """产出顺序与入参持仓顺序一致（每持仓多行也不重排）。
 
     功能：`load_holdings` 按代码升序，装配层按此顺序展示，本函数不得重排。
     参数：无。
@@ -255,17 +353,24 @@ def test_monitors_payload_order_follows_input() -> None:
         _holding("601398", stop_price_cents=877),
         _holding("600941", stop_price_cents=10220),
     ]
-    rows = monitors_payload(holdings, conn)
-    assert [row["code"] for row in rows] == ["601398", "600941"]
+    rows = _call(holdings, conn)
+    # 两持仓各出止损价 + 5%线 两行，代码序与入参一致
+    assert [row["code"] for row in rows] == ["601398", "601398", "600941", "600941"]
+    assert [row["line_type"] for row in rows] == [
+        "止损价",
+        "5%线",
+        "止损价",
+        "5%线",
+    ]
 
 
 def test_monitors_payload_chandelier_not_live_excluded() -> None:
-    """吊灯线 ≤ 含费成本时不参与有效线（反向对照：live 时参与）。
+    """吊灯线 ≤ 含费成本时该线行不出（反向对照：live 时出行）。
 
     功能：
-        正反两组只在 ratchet 吊灯线上不同——9200（≤ 成本 10000）时被排除，
-        有效线取止损价 9800；10800（> 成本）时参与，有效线取 10800。
-        若实现漏了 live 门槛，第一组会错取 9200 或 10800 而红。
+        正反两组只在 ratchet 吊灯线上不同——9200（≤ 成本 10000）时不出吊灯行，
+        只剩止损价 9800 与 5%线 两行；10800（> 成本）时多出吊灯行 10800。
+        若实现漏了 live 门槛，第一组会错出吊灯行而红。
     参数：无。
     返回：无。
     异常：AssertionError。
@@ -273,27 +378,29 @@ def test_monitors_payload_chandelier_not_live_excluded() -> None:
     """
     holding = _holding("600036", cost_px_cents=10000, stop_price_cents=9800)
     conn_not_live = _open_db([("600036", "rightlong", 9200)])
-    assert monitors_payload([holding], conn_not_live)[0]["line_cents"] == 9800
-    assert monitors_payload([holding], conn_not_live)[0]["line_type"] == "止损价"
+    rows_not_live = _call([holding], conn_not_live)
+    assert [row["line_type"] for row in rows_not_live] == ["止损价", "5%线"]
+    assert all(row["line_cents"] != 9200 for row in rows_not_live)
     conn_live = _open_db([("600036", "rightlong", 10800)])
-    assert monitors_payload([holding], conn_live)[0]["line_cents"] == 10800
-    assert monitors_payload([holding], conn_live)[0]["line_type"] == "吊灯"
+    rows_live = _call([holding], conn_live)
+    assert [row["line_type"] for row in rows_live] == ["止损价", "吊灯", "5%线"]
+    assert rows_live[1]["line_cents"] == 10800
 
 
 def test_monitors_payload_line_type_priority() -> None:
-    """线名按 止损价→颈线→吊灯 取第一条等于有效线者（反向对照）。
+    """止损价与颈线同值时两行各出（逐线分行，不取 max、不去重）。
 
     功能：
-        止损 9800、颈线 10000、无吊灯：有效线 = 10000、线型「颈线」。
-        把止损改成与颈线同值 10000：有效线仍 10000，但线型应取顺序在前的「止损价」。
-        若实现把线名判反（取最后一条）或合并三线，第二组会红。
+        止损 9800、颈线 10000：三线各出一行，线序 止损价→颈线→5%线。
+        把止损改成与颈线同值 10000：两行都在、线价都 10000，        线型各自为「止损价」「颈线」。
+        若实现退回「取有效线一行」或合并同值线，第二组会红。
     参数：无。
     返回：无。
     异常：AssertionError。
     副作用：仅内存库。
     """
     conn = _open_db([])
-    rows = monitors_payload(
+    rows = _call(
         [
             _holding(
                 "600036",
@@ -304,9 +411,9 @@ def test_monitors_payload_line_type_priority() -> None:
         ],
         conn,
     )
-    assert rows[0]["line_cents"] == 10000
-    assert rows[0]["line_type"] == "颈线"
-    rows_tie = monitors_payload(
+    assert [row["line_type"] for row in rows] == ["止损价", "颈线", "5%线"]
+    assert [row["line_cents"] for row in rows[:2]] == [9800, 10000]
+    rows_tie = _call(
         [
             _holding(
                 "600036",
@@ -317,5 +424,6 @@ def test_monitors_payload_line_type_priority() -> None:
         ],
         conn,
     )
+    assert [row["line_type"] for row in rows_tie] == ["止损价", "颈线", "5%线"]
     assert rows_tie[0]["line_cents"] == 10000
-    assert rows_tie[0]["line_type"] == "止损价"
+    assert rows_tie[1]["line_cents"] == 10000

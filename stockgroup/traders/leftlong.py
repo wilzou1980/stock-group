@@ -507,6 +507,73 @@ def recheck_five_gates(
     return True, ""
 
 
+def _passes_gates_2345(bars: list[dict[str, Any]]) -> bool:
+    """只看 ②③④⑤ 四门是否全过（不含 ① 估值分位）。
+
+    功能：
+        Wind 缺失期 ① 不可判，报告要报「② ③ ④ ⑤ 全过 N 只、① 不可判」的 N
+        （契约 §3.2 补-3）。本函数与 scan_candidates 用同一批私有公式
+        （_drop_from_top / _days_since_top / _shrink_ratio_pair /
+        _stabilized），逐门顺序与 scan_candidates 一致，只是跳过 ①。
+
+    参数：
+        bars: 截至当日的日 K 升序列表（须已满足最短根数前置，否则返 False）。
+
+    返回：②③④⑤ 全过为 True；任一不过为 False。
+
+    异常：无。
+
+    副作用：无（纯计算）。
+    """
+    if len(bars) < config.LEFTLONG_SHRINK_BEFORE_TOP * 2:
+        return False
+    drop = _drop_from_top(bars)
+    if drop is None or drop > Decimal(str(config.LEFTLONG_DROP_LIMIT)):
+        return False
+    if _days_since_top(bars) < config.LEFTLONG_MIN_DAYS_FROM_TOP:
+        return False
+    top_index = max(range(len(bars)), key=lambda i: int(bars[i]["close_cents"]))
+    shrink = _shrink_ratio_pair(bars, top_index)
+    if shrink is None:
+        return False
+    s4a, s4b = shrink
+    limit = Decimal(str(config.LEFTLONG_SHRINK_LIMIT))
+    if s4a < limit or s4b < limit:
+        return False
+    return _stabilized(bars)
+
+
+def count_gates_2345_passed(as_of: date, data: DataPort) -> int:
+    """数当日可交易池里「② ③ ④ ⑤ 全过」的只数（Wind 缺失期报告行的 N）。
+
+    功能：
+        契约 §3.2 补-3：Wind 缺失期左长 ① 不可判，报告须打印一行
+        「② ③ ④ ⑤ 全过 N 只、① 不可判」。N 的定义是「当日 b2 and b3 and
+        b4a and b4b and b5 全过的只数」，不掺 ①。池过滤与 scan_candidates
+        一致（_skipped_pool_item 跳 ST/退市）。
+
+    参数：
+        as_of: 交易日。
+        data: 只读数据端口。
+
+    返回：全过只数（非负整数）。
+
+    异常：无（个股数据缺失即不算过）。
+
+    副作用：无（只读）。
+    """
+    as_of_text = as_of.strftime(config.DATE_FORMAT_DASHED)
+    count = 0
+    for item in data.pool(as_of_text):
+        if _skipped_pool_item(item):
+            continue
+        code = str(item.get("code", ""))
+        bars = data.bars(code, as_of_text, config.LEFTLONG_MIN_BARS)
+        if _passes_gates_2345(bars):
+            count += 1
+    return count
+
+
 class LeftLongTrader(TraderBase):
     """左侧长期持有交易员。
 

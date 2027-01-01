@@ -320,7 +320,7 @@ class ScreenResult:
     east: TierCount
     # m1_mode=full 的只数
     m1_mode_full: int
-    # m1_mode=lite 的只数
+    # m1_mode=lite 的只数（2026-12-31 起无 lite 支，字段保留只为旧 JSON 兼容、恒 0）
     m1_mode_lite: int
     # m1_mode=none 的只数（两成因之和）
     m1_mode_none: int
@@ -332,12 +332,15 @@ class ScreenResult:
     board_other: int
     # 逐只明细，长度必须等于 pool
     rows: list[StockJudgement]
+    # 当日是否 Wind 缺失期（口径 B；2026-12-31 起新增，只供自检与落盘说明用）
+    wind_missing: bool = False
 
     @property
     def m1_mode_total(self) -> int:
-        """M1 三支合计，S-3 用它比 pool。
+        """M1 两支合计，S-3 用它比 pool。
 
         功能：`full + lite + none` 必须等于 `pool`，否则取数或计数有 bug。
+        2026-12-31 起 `lite` 恒 0，等价于契约 S-3 的 `full + none == pool`。
         参数：无。
         返回：三支只数之和。
         异常：无。

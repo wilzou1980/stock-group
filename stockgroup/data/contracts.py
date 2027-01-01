@@ -4,8 +4,9 @@
     把 `data-model.md` §3.1 / §3.3 与 `spec.md` FR-119~FR-121 里「写死的规矩」
     变成可 import 的常量与函数，避免各模块各抄一份列名、各算一遍涨跌停价：
 
-    ①`CSV_COLUMNS` —— 15 个数据集的**真实列名与列数**（2026-12-04 实测表头；
-      2026-12-24 补 snapshot_etf / lhb / block 三组，依据 BOT data_hub 12-22 份实测）。
+    ①`CSV_COLUMNS` —— 16 个数据集的**真实列名与列数**（2026-12-04 实测表头；
+      2026-12-24 补 snapshot_etf / lhb / block 三组，依据 BOT data_hub 12-22 份实测；
+      2026-12-31 补 audit 五列，依据 csv-contracts §3.6.2）。
       列数契约「只增不减」（原 `check_daily.py` 的 5.14 条），少一列即 FAIL。
     ②`META_REQUIRED_FIELDS` —— `meta.json` 五个必填字段，缺一即 FAIL。
     ③`limit_prices()` —— 涨跌停价的唯一实现。必须 `Decimal` + `ROUND_HALF_UP`，
@@ -294,6 +295,15 @@ PCT_WATCHLIST_COLUMNS: tuple[str, ...] = (
     "ps_window_days",
 )
 
+# 年报审计意见表，5 列（csv-contracts §3.6.2；report_date 固定 2025-12-31 年报口径）
+AUDIT_COLUMNS: tuple[str, ...] = (
+    "code",
+    "name",
+    "audit_type",
+    "audit_firm",
+    "report_date",
+)
+
 # 财务指标当日份，33 列；七条基本面判据的数据来源
 INDICATORS_COLUMNS: tuple[str, ...] = (
     "code",
@@ -363,6 +373,7 @@ CSV_COLUMNS: dict[str, tuple[str, ...]] = {
     "valuation": VALUATION_COLUMNS,
     "pct_local": PCT_LOCAL_COLUMNS,
     "pct_watchlist": PCT_WATCHLIST_COLUMNS,
+    "audit": AUDIT_COLUMNS,
     "indicators": INDICATORS_COLUMNS,
     "f10": F10_COLUMNS,
     "price_index": PRICE_INDEX_COLUMNS,

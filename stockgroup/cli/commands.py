@@ -870,7 +870,7 @@ def cmd_screen(args: argparse.Namespace) -> int:
             f"sum={result.east.total} {east_tail}"
         ),
         (
-            f"[screen] m1_mode: full={result.m1_mode_full} lite={result.m1_mode_lite} "
+            f"[screen] m1_mode: full={result.m1_mode_full} "
             f"none={result.m1_mode_none}  "
             f"(suspended={result.m1_mode_none_suspended} / "
             f"no_source={result.m1_mode_none_no_source})"

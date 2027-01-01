@@ -138,9 +138,17 @@ day_plan["tax_cents"] = tax_cents
 
 ### 2.1 口径（照 `trader-contracts.md` §2.9 与裁定 §二，不重定义）
 
-每持仓一行、8 键：`{"code": str, "name": str, "side": "卖出", "line_cents": int, "line_type": str, "five_line_cents": int, "qty": int, "trigger_rule": str}`。
+> **2026-12-31 开发经理裁定 #4 起：逐线分行**（覆盖本节原「每持仓一行、8 键、`line_cents` = 三条线的 max」口径，见 `trader-contracts.md` §2.9 口径变更段）。每持仓 **0–4 行**、固定顺序 `止损价 → 颈线 → 吊灯 → 5%线`、**9 键**：
+> `{"code": str, "name": str, "side": "卖出", "line_cents": int, "line_type": str, "five_line_cents": int, "qty": int, "trigger_rule": str, "trigger_status": str}`
+> - `line_cents` = **本行的线价**（止损价 = `holding.stop_price_cents`；颈线 = `holding.neckline_cents`；吊灯 = `rules.chandelier_line_cents(holding, conn)`；5% 线 = `holding.hard_stop_line_cents()`）；**线价 ≤ 0 的行不出**。原「`line_cents` = 三线 max、`line_type` = max 来源、三线全 0 该行不出」的写法**作废**（`rules.effective_stop_line` 仍用于 `apply_stops`，不再供 `monitors` 用）。
+> - `line_type` = 本行线名，四值：`止损价` / `颈线` / `吊灯` / `5%线`（`5%线` 为新增第四值，只用于 monitors 载荷，**不落 `stopcount` 表**——该表检查约束仍只允许三值）。
+> - `trigger_status` = `已触发` / `未触发`：前三线按甲规则（连续 `config.STOP_CONFIRM_DAYS` 日收盘低于该线，与 `base._pending_stop_line` 同一算法）；`5%线` 按乙规则（当日 `low_cents <= five_line_cents`）。**只作展示**，不改 `orders` 的去留。
+> - `five_line_cents` / `qty` / `trigger_rule` 三键每行同值（`trigger_rule` 逐字不变）；`line_type == "5%线"` 的行 `line_cents == five_line_cents`（自检式）。
+
+**以下为 2026-12-17 口径（已被上面覆盖，历史记录，不再作为验收依据）**：每持仓一行、8 键：`{"code": str, "name": str, "side": "卖出", "line_cents": int, "line_type": str, "five_line_cents": int, "qty": int, "trigger_rule": str}`。
 - `line_cents` = `ratchet.effective_stop_cents(holding.stop_price_cents, holding.neckline_cents, rules.chandelier_line_cents(holding, conn), holding.cost_px_cents)`（`ratchet.py:87-115`；`rules.py:55`）。三线全 0 → 该行不出（`effective_stop_cents` 返回 0 = 不设线）。
 - `line_type` = `line_cents` 来自哪条线：**取 `LINE_TYPES` 顺序（止损价 → 颈线 → 吊灯，`models.py:43`）中第一条「有效且值 == line_cents」者**；吊灯有效条件 = `chandelier > 0 且 > holding.cost_px_cents`（`effective_stop_cents` :113-114 的唯一门槛）。`effective_stop_cents` 只返回数值不返回线名 → **必须新增一个返回线名的函数**（见 §2.2），不得在调用方复算一套 max（会出现两套口径）。
+- ↑ 旧口径结束。**实测（2026-12-31）**：`stockgroup/traders/rules.py:103 effective_stop_line` 全仓只有 `stockgroup/cli/monitors.py:60` 一个调用方；`stockgroup/traders/base.py:346-347` 的甲规则判定是**逐线独立**（`rules.neckline_cents(holding)` + `rules.chandelier_line_cents(holding, self.conn)` 传进 `_pending_stop_line`），**不经过** `effective_stop_line`。故 2026-12-31 起 `monitors_payload` 改用逐线取价后，`effective_stop_line` 将**零调用方**；是否保留/删除由后端在改 `monitors.py` 时一并决定（保留亦无害，但不得在 `monitors_payload` 里再调它）。
 - `five_line_cents` = `Holding.hard_stop_line_cents()`（`models.py:153-176`，`ROUND_HALF_UP(cost_px × 0.95)`）。
 - `qty` = `holding.qty`（全仓监控）。
 - `trigger_rule` 字符串**逐字固定**：`"甲：连续 3 日收盘低于线→次日开盘卖；乙：盘中触及 5% 线按该价卖（跳空按开盘价）"`（全角冒号；`trader-contracts.md` §2.9 表）。
@@ -167,11 +175,16 @@ def effective_stop_line(
 放 `stockgroup/cli/monitors.py`（新模块，避免 `trader_view.py` 超 600 行软指标；`trader_view.py` 当前约 320 行，也可放那里——**本契约推荐新模块**，因要 import `rules`/`models`/`ratchet`，`trader_view` 定位是纯序列化）：
 
 ```
-def monitors_payload(holdings: list[Holding], conn: Any | None) -> list[dict[str, Any]]:
-    """每持仓一行 8 键；conn 为 None 时吊灯线取不到按 0（chandelier_line_cents 已兜底）。
-       顺序 = holdings 原顺序（build_payload 的 load_holdings 按 code 排序，保持稳定）。"""
+def monitors_payload(holdings: list[Holding], conn: Any | None, bars_of: Callable[[str], list[dict[str, Any]]] | None = None,
+                     low_of: Callable[[str], int | None] | None = None) -> list[dict[str, Any]]:
+    """2026-12-31 起：每持仓最多 4 行（止损价 → 颈线 → 吊灯 → 5%线），每行 9 键（+trigger_status）。
+       线价 ≤ 0 的行不出；conn 为 None 时吊灯线按 0；bars_of / low_of 供 trigger_status 判定。
+       顺序 = holdings 原顺序。"""
 ```
-`build_payload` 在 `:887 holdings=...` 之后加 `"monitors": monitors_payload(holdings, conn)`。`conn` 参数：`build_payload(conn, port, account, as_of, as_of_text)` 已有 `conn`（第一个参数），`port` 只读端口里有 `db_path` 但**不要走 port**，直接用 `conn`（`build_payload` 头 docstring 说明 conn 是只读连接）。
+
+> **2026-12-31 补注（trigger_status 的数据依赖）**：甲规则判定要日 K（`base._pending_stop_line` 从 bars 现算 streak），乙规则要当日 `low_cents`。故 `monitors_payload` **必须新增取数参数**（或改成接收 `port` 与 `as_of_text`）；实现不得把「拿不到 bars」当「未触发」静默（fail-closed：拿不到 → 抛/记 gap，不许写假状态）。`build_payload` 在 `:1010` 的调用点同步传参（`stockgroup/cli/trader_run.py:874 build_payload` 已有 `port` 与 `as_of` 可传）。
+
+`build_payload` 在 `:887 holdings=...` 之后加 `"monitors": monitors_payload(holdings, conn, ...)`。`conn` 参数：`build_payload(conn, port, account, as_of, as_of_text)` 已有 `conn`（第一个参数），`port` 只读端口里有 `db_path` 但**不要走 port**，直接用 `conn`（`build_payload` 头 docstring 说明 conn 是只读连接）。
 
 ### 2.3 样本期望（12-11，对 `tmp/w265/probe.db` 实测，`tmp/w265/calc_monitors.py` 输出原文）
 
@@ -186,7 +199,7 @@ rightlong 601398 工商银行 qty 7700 line 877  line_type '吊灯'  five 800  r
 
 ### 2.4 报告侧（三处，写死改法）
 
-1. `stockgroup/report/model.py`：新增 `MonitorLine` dataclass（frozen, slots=True，8 字段与 §2.1 同构：`code,name,side,line_cents,line_type,five_line_cents,qty,trigger_rule`）；`AccountSummary`（:178）加字段 `monitors: tuple[MonitorLine, ...]  # 次日条件监控（可为空元组）`。
+1. `stockgroup/report/model.py`：`MonitorLine` dataclass（frozen, slots=True，现有 8 字段 `code,name,side,line_cents,line_type,five_line_cents,qty,trigger_rule`，`stockgroup/report/model.py:146-175`）**新增第 9 字段 `trigger_status: str`**（2026-12-31 裁定 #4）；`AccountSummary`（:231/:253）的 `monitors: tuple[MonitorLine, ...]` 类型不变（仍可为空元组），语义由「每持仓一行」改为「逐线分行」。
 2. `stockgroup/report/model_build.py::build_account`（:48）：从 `payload["monitors"]` 装配 `monitors=tuple(MonitorLine(...) for item in payload["monitors"])`。**缺 `monitors` 键的旧 payload**：`payload.get("monitors", [])`（向后兼容；新 payload 必有该键）。
 3. `stockgroup/report/brief.py::_render_account`（:193-238）：**在第四段 `_orders_table(account)` 之后**追加子段（不是新开第五段，十节标题 `BRIEF_SECTION_TITLES` `model.py:43-53` 写死不许动）：
    ```
@@ -198,7 +211,7 @@ rightlong 601398 工商银行 qty 7700 line 877  line_type '吊灯'  five 800  r
    ""
    _monitors_table(account)     # 空 → 返回 "无"
    ```
-   `_monitors_table(account)`：`if not account.monitors: return "无"`（**只写「无」二字**，不写「无挂单」占位——§2.9「两段都为空必须如实为空」）；有行时表头 `| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发规则 |`，`line_cents`/`five_line_cents` 用 `price_text`（分→元 2 位），`qty` 千分位。**具体列名由实现方定，但「空写无」与「渲染在第四段内」两条为硬判据**。
+   `_monitors_table(account)`：`if not account.monitors: return "无"`（**只写「无」二字**，不写「无挂单」占位——§2.9「两段都为空必须如实为空」）；有行时表头 **新增「触发状态」列**：`| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发状态 | 触发规则 |`（逐线分行后每行是一条线，列名可由实现方按此调整，但「触发状态」列必须渲染；**空写无**与**渲染在第四段内**两条仍为硬判据）。`line_cents`/`five_line_cents` 用 `price_text`（分→元 2 位），`qty` 千分位，`trigger_status` 原样打印（`已触发` / `未触发`）。
 4. **`wechat.py` 是否同步条件监控 → 待开发经理拍板（§八 Q-4）**。本契约推荐**不同步**：用户 12-11 拍板（团队记忆 cdf1）「微信推送只写各交易员总盈亏情况与明日操作计划两块……持仓表一律不写」——条件监控是持仓管理的派生，可归「明日操作计划」也可不归；若裁定同步，则在 `_render_account`（`wechat.py:73`）`_orders_block(account)` 之后加 `_monitors_block(account)`（空 → `"条件监控：无"`，与 `_orders_block` 的 `"次日交易计划：无挂单"` 措辞风格一致）。**本契约默认不改 `wechat.py`**。
 5. **`BRIEF_SECTION_TITLES`（:43-53 十节）不动**：条件监控不是第 11 节（`brief.py:5` 注释「十节顺序固定」；加节等于改十节契约，须开发经理改 `trader-contracts.md`/报告契约）。
 
@@ -206,8 +219,10 @@ rightlong 601398 工商银行 qty 7700 line 877  line_type '吊灯'  five 800  r
 
 | 编号 | 判据 | 命令 / 期望 |
 |---|---|---|
-| D-7 | `build_payload` 返回含 `monitors` 键且 12-11 三账户行数 = 2/3/0 | `$PY -m stockgroup trader rightlong 2026-12-11 --json --db tmp/w265/probe.db \| $PY -c "import json,sys;d=json.load(sys.stdin);print(len(d['monitors']), [(m['code'],m['line_cents'],m['line_type'],m['five_line_cents'],m['qty']) for m in d['monitors']])"` → 右长 `2 [('600941',10220,'吊灯',9692,600), ('601398',877,'吊灯',800,7700)]`；`leftlong` → `3` 行（002155 1610/止损价/1574/3500、600362 2731/止损价/2647/2100、603659 1676/颈线/1681/3300）；`right` → `0` |
-| D-8 | monitors 8 键逐字、trigger_rule 固定文本 | `$PY -c "...print(sorted(d['monitors'][0].keys()))"` → `['code','five_line_cents','line_cents','line_type','name','qty','side','trigger_rule']`；`trigger_rule == "甲：连续 3 日收盘低于线→次日开盘卖；乙：盘中触及 5% 线按该价卖（跳空按开盘价）"` |
+| D-7 | `build_payload` 返回含 `monitors` 键，**2026-12-31 起逐线分行**：每持仓 0–4 行、固定顺序 `止损价 → 颈线 → 吊灯 → 5%线`、线价 ≤ 0 的行不出；`monitors` 按 `(code, line_type)` 去重计行，每持仓不得出现同一 `line_type` 两行 | `$PY -m stockgroup trader rightlong 2026-12-11 --json --db tmp/w265/probe.db \| $PY -c "import json,sys;d=json.load(sys.stdin);print([(m['code'],m['line_type'],m['line_cents'],m['trigger_status']) for m in d['monitors']])"` → 期望（**按新口径复跑后的实测待确认，下列只给应成立的结构**）：① 每行 `line_type in {'止损价','颈线','吊灯','5%线'}`；② 5% 线行必有且 `line_cents == five_line_cents`；③ 右长 12-11 的 600941 三线 `trigger_status` 各自算（§2.3 旧值 9780/10028/10220 是 **seed 12-04 快照**，**MA60 颈线须按 12-11 bars 现算、值不在本契约预判**）；④ `right` 账户 0 行；⑤ 每持仓行按 `LINE_TYPES + ('5%线',)` 顺序排列。**原 2/3/0（每持仓一行）是旧口径，已作废**（见 `trader-contracts.md` §2.9 口径变更）|
+| D-7b | 12-30 实跑复现（需求 A-04）| 600941 四行：止损价 9780 / 颈线 10325（MA60）/ 吊灯 10220 / 5% 线 9692，各自 `trigger_status` 独立；`line_type == "5%线"` 行 `line_cents == five_line_cents` |
+| D-7c | `stopcount` 表 `line_type` 检查约束**未被扩成四值** | `grep -n "ck_stopcount_line_type" specs/001-stockgroup-pipeline/data-model.md` → 仍 `IN ('止损价', '颈线', '吊灯')`（5% 线不落 stopcount）|
+| D-8 | monitors **9 键**逐字、trigger_rule 固定文本、trigger_status 两值 | `$PY -c "...print(sorted(d['monitors'][0].keys()))"` → `['code','five_line_cents','line_cents','line_type','name','qty','side','trigger_rule','trigger_status']`（2026-12-31 加第 9 键）；`trigger_rule == "甲：连续 3 日收盘低于线→次日开盘卖；乙：盘中触及 5% 线按该价卖（跳空按开盘价）"`；`trigger_status in {'已触发','未触发'}` |
 | D-9 | `settle-orders` 不消费 monitors | `grep -rn "monitors" stockgroup/cli/settle_orders*.py` → 0 命中（若实现方在 `_load_prev_orders` 里误把 monitors 当 orders 读即红） |
 | D-10 | brief 第四段内出现「条件监控」且空账户写「无」 | 单测：造 payload 无 monitors / 有 2 行，调 `render_brief(model)` → `"**条件监控（次日）**"` 出现于该账户第四段；空时该段后紧跟 `"无"`；**十节标题 `BRIEF_SECTION_TITLES` 逐字不变**（既有测试 `tests/unit/test_brief.py` 若逐字比对十节，必须仍过） |
 | D-11 | 既有 10 节订单/持仓/微信测试不回归；`BRIEF_SECTION_TITLES` 长度仍 10 | `PYTHONPATH="vendor;." $PY -m pytest tests/unit/test_brief.py tests/unit/test_report_model.py tests/unit/test_wechat.py -q` → 0 failed（基线：全部 passed；实现前先跑一次记基线） |
@@ -315,7 +330,7 @@ def refresh_stopcount(
 | 缺口 | 实现前置依赖 | 归属文件（改动范围） | 阻塞序 6 通过 |
 |---|---|---|---|
 | G-1 | ① D-1 前 grep 基线；② `next_trading_day` 取法拍板（§八 Q-1）；③ A 类费用重算拍板（Q-2）| 新建 `stockgroup/cli/buy_orders.py`；改 `stockgroup/cli/trader_run.py`（`build_payload` `:884-893` 区加 `"orders"` 拼接、新增 `next_trading_day` 函数区 `:702` 旁）；改 `stockgroup/cli/settle_orders_fill.py`（`_plan_for_day` 及调用链，A 类重算）；新增测试 `tests/unit/test_buy_orders.py`；扩 `tests/unit/test_settle_orders.py`（A 类费用重算用例）| **是** |
-| G-2 | ① `effective_stop_line` 返回 `(int, str)`；② 三个样本期望已给（§2.3）；③ wechat 拍板（Q-4）；④ brief 新段落点（子段）| 改 `stockgroup/traders/rules.py`（新增 `effective_stop_line`）；新建 `stockgroup/cli/monitors.py`（`monitors_payload`）；改 `stockgroup/cli/trader_run.py`（`build_payload` 加 `"monitors"`）；改 `stockgroup/report/model.py`（`MonitorLine` + `AccountSummary.monitors`）；改 `stockgroup/report/model_build.py`（`build_account` 装配）；改 `stockgroup/report/brief.py`（`_render_account` 第四段追加 `_monitors_table`）；可选改 `stockgroup/report/wechat.py`（Q-4 拍板后再动）；新增/扩测试 `tests/unit/test_monitors.py`、`test_brief.py`、`test_report_model.py` | **是** |
+| G-2 | ① ~~`effective_stop_line` 返回 `(int, str)`~~ → **2026-12-31 裁定 #4 改为逐线分行 9 键**（`line_type` 四值含 `5%线`、新增 `trigger_status`）；② 样本期望按新口径（D-7/D-7b）；③ wechat 拍板（Q-4）；④ brief 新段落点（子段）+ 触发状态列 | 改 `stockgroup/traders/rules.py`（新增 `effective_stop_line`）；新建 `stockgroup/cli/monitors.py`（`monitors_payload`）；改 `stockgroup/cli/trader_run.py`（`build_payload` 加 `"monitors"`）；改 `stockgroup/report/model.py`（`MonitorLine` + `AccountSummary.monitors`）；改 `stockgroup/report/model_build.py`（`build_account` 装配）；改 `stockgroup/report/brief.py`（`_render_account` 第四段追加 `_monitors_table`）；可选改 `stockgroup/report/wechat.py`（Q-4 拍板后再动）；新增/扩测试 `tests/unit/test_monitors.py`、`test_brief.py`、`test_report_model.py` | **是** |
 | G-3 | ① ATR 根数拍板（Q-5）；② 触发入口拍板（Q-6）；③ `chandelier_cents` 函数复用（不改 `ratchet.py`）| 新建 `stockgroup/account/ratchet_refresh.py`（`refresh_ratchet`）；改 `stockgroup/cli/trader_run.py`（`run_trader` 的 `--commit` 块调用）；改 `stockgroup/pipeline/runner.py`（`_commit_one_trader` 或抽共用函数同步调用）；新增测试 `tests/unit/test_ratchet_refresh.py` | **否**（不改 payload；但影响 §2.3 的吊灯线值，见注） |
 | G-4 | ① 停牌日 `last_date` 拍板（Q-7）；② 是否补跑（Q-8）；③ 入口同 G-3 | 新建 `stockgroup/account/stopcount.py` 或并入 `ratchet_refresh.py`（`refresh_stopcount`）；改 `trader_run.py` / `runner.py`（同 G-3 调用点）；新增测试 `tests/unit/test_stopcount_refresh.py` | **否**（`_pending_stop_line` 现算）|
 
@@ -334,8 +349,8 @@ def refresh_stopcount(
 
 | 建议任务 | 范围 | 验收 | 依赖 |
 |---|---|---|---|
-| T-1（G-2 监控函数 + payload）| `rules.effective_stop_line` + `cli/monitors.py::monitors_payload` + `build_payload` 加 `"monitors"` | D-7、D-8 | 无（纯只读）|
-| T-2（G-2 报告段）| `report/model.py` `MonitorLine` + `AccountSummary.monitors`；`model_build.build_account`；`brief._render_account` 加 `_monitors_table`；wechat 按 Q-4 | D-10、D-11 | T-1（字段来源）|
+| T-1（G-2 监控函数 + payload）| 2026-12-31 起改为：`cli/monitors.py::monitors_payload` **逐线分行 9 键**（止损价/颈线/吊灯/5%线，含 `trigger_status`；`effective_stop_line` 不再调用）+ `build_payload` 加 `"monitors"` 并给 `monitors_payload` 传 bars/low 取数参数 + 报告侧 `MonitorLine` 加 `trigger_status` 字段 | D-7、D-7b、D-7c、D-8 | 无（只读）|
+| T-2（G-2 报告段）| `report/model.py` `MonitorLine` 加 `trigger_status`；`model_build.build_account` 传该字段；`brief._render_account` 的 `_monitors_table` 加「触发状态」列；wechat 按 Q-4 不动 | D-10、D-11 | T-1（字段来源）|
 | T-3（G-1 买入挂单生产者）| `cli/buy_orders.py::build_buy_orders` + `trader_run.build_payload` 拼 `orders` + `next_trading_day`（按 Q-1）| D-1、D-2、D-3、D-4、D-5、D-6 | 无（`trader.buy` 已有）|
 | T-4（G-1 A 类费用重算）| `settle_orders_fill._plan_for_day` 及调用链（按 Q-2 裁定）| 扩 `test_settle_orders.py`：A 类开盘价 4.2450 → fee/cost_total 按 `compute_fees` 重算 | T-3（要程序产出的 A 类样本）|
 | T-5（G-3 棘轮刷新）| `account/ratchet_refresh.py::refresh_ratchet` + `trader_run` / `runner` 调用点（按 Q-5/Q-6）| D-12~D-15 | T-1 不需要；与 T-3/T-4 独立 |

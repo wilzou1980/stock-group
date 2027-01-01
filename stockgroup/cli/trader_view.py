@@ -258,6 +258,9 @@ def render_text(payload: dict[str, Any]) -> list[str]:
             f"清仓原因 {row['close_reason'] or '未定'}）"
         )
     lines.append(f"[选股候选] {payload['candidate_count']} 只")
+    note = str(payload.get("leftlong_gate_note") or "")
+    if note:
+        lines.append(note)
     for row in payload["candidates"]:
         tier = f"[{row['tier']}]" if row["tier"] else ""
         lines.append(f"  {row['code']} {row['name']} {tier} {row['reason']}")

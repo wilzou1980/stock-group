@@ -122,6 +122,11 @@ PCT_LOCAL_PREFIX: str = "pct_local_"
 PCT_WATCHLIST_PREFIX: str = "pct_watchlist_"
 INDICATORS_PREFIX: str = "indicators_"
 
+# 资金流 Wind 六列列名：从列契约现算（Wind 缺失期判定用，不另写一份）
+WIND_FLOW_COLUMNS: tuple[str, ...] = tuple(
+    column for column in MONEYFLOW_COLUMNS if column.startswith("wind_")
+)
+
 # 财务派生表的固定文件名（按报告期分，最新一份由数据整理员刷新到 latest）
 DERIVED_LATEST_FILE: str = "derived_latest.csv"
 
@@ -674,6 +679,37 @@ class HubDataPort:
         industry = str(raw.get("industry", "") or "").strip()
         return industry or None
 
+    def wind_flow_missing(self, as_of: str) -> bool:
+        """判定当日是否属 Wind 缺失期（当日资金流 Wind 六列全空）。
+
+        功能：
+            2026-12-31 裁定 #3 与 `trader-contracts.md` §3.2 补-3 规定：缺失期
+            禁用 `pct_local` 与 `pct_watchlist` 两源，估值分位记「不可判」。
+            判据只认**当日份** `moneyflow_<YYYYMMDD>.csv`：任一 Wind 列有非空
+            值即有值日（返回 False），六列全空或当日无资金流文件时返回 True。
+            **不得按「pct_watchlist 文件在不在」自行切换**（契约明令禁止）。
+
+        参数：
+            as_of: 交易日 `'YYYY-MM-DD'`。
+
+        返回：True 表示 Wind 缺失期；False 表示 Wind 有值日。
+
+        异常：
+            `ContractError`: 当日份存在但列不符 `MONEYFLOW_COLUMNS`（不吞）。
+
+        副作用：读该 CSV（首次访问时建索引并缓存）。
+        """
+        path = self._dated_csv(MONEYFLOW_SUBDIR, MONEYFLOW_PREFIX, as_of)
+        if path is None:
+            return True
+        index = self._load_indexed("moneyflow", path, MONEYFLOW_COLUMNS)
+        for raw in index.values():
+            if any(
+                str(raw.get(column, "") or "").strip() for column in WIND_FLOW_COLUMNS
+            ):
+                return False
+        return True
+
     def valuation(self, code: str, as_of: str) -> dict[str, Any] | None:
         """取某只股票的 5 年估值分位。
 
@@ -687,6 +723,11 @@ class HubDataPort:
               `估值/pct_watchlist_<d>.csv`（不晚于 as_of 的最近一份），直接给出
               `pe_pct_5y` / `pb_pct_5y` / `ps_pct_5y` 三套 5 年分位（Wind 名单表）。
 
+            **2026-12-31 起 Wind 缺失期例外（裁定 #3，trader-contracts §3.2 补-3）**：
+            当日资金流 Wind 六列全空时 A/B 两源**都不读**，直接返回 None ——
+            于是 `pct_src` 为空串、`pe_pct_5y` 为空串，左长 ① 记「不可判」。
+            禁止用 `pct_local` 当日份当 ① 通过，也禁止 `pct_watchlist` 旧日期份兜底。
+
             返回值里 `pct_src` 标记实际采信的是哪一源：`'A'` / `'B'`；两源都
             取不到可用分位时为空串。`source_date` 是实际取到那一份的文件名日期。
             12-11 实测 `601069` 西部黄金在 A 源 `pe_reliable=0`、PE 分位置空，由
@@ -698,13 +739,16 @@ class HubDataPort:
 
         返回：
             估值字典（A 源 9 列原值 + 补空的 PB/PS，或 B 源 15 列原值，再加上
-            `source_date` / `pct_src`）；两源都取不到该股时返回 None。
+            `source_date` / `pct_src`）；两源都取不到该股、或 Wind 缺失期返回 None。
 
         异常：
             `ContractError`: 文件存在但列不符契约。
 
         副作用：读该 CSV（首次访问时）。
         """
+        # Wind 缺失期：两源都不读（裁定 #3），① 估值分位记「不可判」
+        if self.wind_flow_missing(as_of):
+            return None
         payload: dict[str, Any] | None = None
         source_date = ""
         # A 源：本地名次法的 PE 分位，pe_reliable='1' 才采信

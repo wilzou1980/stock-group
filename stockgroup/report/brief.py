@@ -219,6 +219,11 @@ def _render_account(model: ReportModel, account: AccountSummary, index: int) -> 
             f"仓位 {ratio_text(account.position_ratio, with_sign_digit=False)}%｜"
             f"持仓 {len(account.holdings)}/3｜候选 {account.candidate_count} 只。"
         ),
+        *(
+            [f"**选股说明**：{account.leftlong_gate_note}"]
+            if account.leftlong_gate_note
+            else []
+        ),
         "",
         "**第二段 · 今日交易**",
         "",
@@ -363,15 +368,15 @@ def _monitors_table(account: AccountSummary) -> str:
     if not account.monitors:
         return "无"
     head = (
-        "| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发规则 |\n"
-        "|---|---|---:|---|---:|---:|---|"
+        "| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发状态 | 触发规则 |\n"
+        "|---|---|---:|---|---:|---:|---|---|"
     )
     rows = []
     for item in account.monitors:
         rows.append(
             f"| {item.code} | {item.name or DASH} | {price_text(item.line_cents)} | "
             f"{item.line_type} | {price_text(item.five_line_cents)} | {item.qty:,} | "
-            f"{item.trigger_rule} |"
+            f"{item.trigger_status} | {item.trigger_rule} |"
         )
     return head + "\n" + "\n".join(rows)
 

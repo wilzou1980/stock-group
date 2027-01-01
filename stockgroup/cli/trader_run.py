@@ -34,13 +34,18 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from stockgroup import config
 from stockgroup.account import ledger
 from stockgroup.account.models import SIDE_SELL, Account, Holding
-from stockgroup.account.ratchet_refresh import refresh_ratchet, refresh_stopcount
+from stockgroup.account.ratchet_refresh import (
+    refresh_neckline,
+    refresh_ratchet,
+    refresh_stopcount,
+)
 from stockgroup.account.settle import settle_sells
 from stockgroup.account.settle_buys import settle_buys
 from stockgroup.cli import trader_view
@@ -52,9 +57,10 @@ from stockgroup.data.port_impl import HubDataPort
 from stockgroup.errors import DataMissingError, GateFailure, UsageError
 from stockgroup.pipeline.progress import now_utc_text
 from stockgroup.traders import get_trader_class
+from stockgroup.traders.leftlong import count_gates_2345_passed
 
 # ATR14 只有一处实现：与 `traders/leftlong.py:32` 同样的用法，不复制第二份
-from stockgroup.traders.rightlong import _atr14
+from stockgroup.traders.rightlong import _MA60_WINDOW, _atr14, ma60_neckline_cents
 
 # `trader` 要读的四张表；缺任一张都说明库没跑到该跑的阶段
 _REQUIRED_TABLES: tuple[str, ...] = ("bar", "account", "holding", "trade")
@@ -435,8 +441,8 @@ def commit_one(
         一套刷新（契约 `daily-write-gaps-contracts.md` §3.2 第 7 条）：
         ① 调 `_commit_sells` 落卖出决策（判据、事务、幂等不变）；
         ② 从库里现读在手持仓（卖出之后的那份），调
-        `ratchet_refresh.refresh_ratchet` 与 `refresh_stopcount`（Q-5 ATR 15 根、
-        Q-7 停牌日不推进 `last_date`）。
+        `ratchet_refresh.refresh_ratchet`、`refresh_neckline`（右长颈线刷当日 MA60，
+        裁定 #4）与 `refresh_stopcount`（Q-5 ATR 15 根、Q-7 停牌日不推进 `last_date`）。
         刷新与卖出不在同一个事务里：卖出已提交，刷新若失败不回滚卖出（卖出是
         成交事实，刷新只是日终派生表）。
 
@@ -450,7 +456,7 @@ def commit_one(
 
     返回：
         `{"receipts": 卖出落库回执列表, "ratchet": 棘轮刷新回执,
-        "stopcount": stopcount 刷新回执}`。
+        "neckline": 右长颈线刷新回执, "stopcount": stopcount 刷新回执}`。
 
     异常：
         `GateFailure`: 卖出落库的既有校验（持仓行缺失、股数超持仓）。
@@ -470,12 +476,17 @@ def commit_one(
     ratchet_receipts = refresh_ratchet(
         conn, account.account_id, holdings, port, as_of_text, now_utc
     )
+    # 右长颈线刷成当日 MA60，必须在 refresh_stopcount 之前（裁定 #4）
+    neckline_receipts = refresh_neckline(
+        conn, account.account_id, holdings, port, as_of_text, now_utc
+    )
     stopcount_receipts = refresh_stopcount(
         conn, account.account_id, holdings, port, as_of_text, now_utc
     )
     return {
         "receipts": receipts,
         "ratchet": ratchet_receipts,
+        "neckline": neckline_receipts,
         "stopcount": stopcount_receipts,
     }
 
@@ -871,6 +882,109 @@ def _profit_breakdown(
     return realized, unrealized
 
 
+def _today_low_cents(port: HubDataPort, code: str, as_of_text: str) -> int | None:
+    """取某票当日最低价（分）；当日无 K 线（停牌）返回 None。
+
+    功能：
+        供 `monitors_payload` 判定 5% 线的乙规则（当日 low <= 5% 线）。
+        与 `ratchet_refresh._today_close_cents` 同法比对末根
+        `trade_date == as_of_text`，不能拿「非空列表」当「今日有行情」。
+
+    参数：
+        port: 行情端口（只读 `bar`）。
+        code: 6 位股票代码。
+        as_of_text: 当日 `'YYYY-MM-DD'`。
+
+    返回：当日最低价（分）；停牌或无行情返回 None（由调用方 fail-closed）。
+
+    异常：
+        `KeyError` / `TypeError`: 行情行缺字段（数据坏，不吞）。
+
+    副作用：只读行情（SQLite 查询）。
+    """
+    bars = port.bars(code, as_of_text, 1)
+    if not bars:
+        return None
+    last = bars[-1]
+    if str(last["trade_date"]) != as_of_text:
+        return None
+    return int(last["low_cents"])
+
+
+def _monitor_holdings(
+    port: HubDataPort,
+    holdings: list[Holding],
+    account_id: str,
+    as_of_text: str,
+) -> list[Holding]:
+    """为条件监控装配一份当日颈线的持仓副本（右长按今日 MA60）。
+
+    功能：
+        右长颈线每日刷新为当日 MA60（2026-12-31 裁定 #4，`refresh_neckline` 在
+        `--commit` 时落库）。不加 `--commit` 的只读跑批时库里颈线仍是上一次
+        落库的值，展示会不是当日 MA60；故这里对右长持仓按当日 60 根日 K
+        重算一份副本给 `monitors_payload`，**不改原对象、不写库**。
+        当日无行情（停牌）或不足 60 根时沿用原值（不设线时 `ma60` 为 0，
+        该行不出）。其余账户原样返回。
+
+    参数：
+        port: 行情端口（取日 K 收盘）。
+        holdings: 该账户在手持仓列表。
+        account_id: 账户标识（仅 `rightlong` 重算 MA60）。
+        as_of_text: 当日 `'YYYY-MM-DD'`。
+
+    返回：监控用的持仓列表（右长为副本，其余为原对象）。
+
+    异常：无。
+
+    副作用：只读行情；不改入参对象。
+    """
+    if account_id != "rightlong":
+        return holdings
+    rows: list[Holding] = []
+    for holding in holdings:
+        bars = port.bars(holding.code, as_of_text, _MA60_WINDOW)
+        if not bars or str(bars[-1]["trade_date"]) != as_of_text:
+            # 停牌：当日无行情，沿用库里的颈线（不抹成 0）
+            rows.append(holding)
+            continue
+        rows.append(replace(holding, neckline_cents=ma60_neckline_cents(bars)))
+    return rows
+
+
+def _leftlong_gate_note(
+    account_id: str, port: HubDataPort, as_of: Any, as_of_text: str
+) -> str:
+    """拼 Wind 缺失期左长①不可判的那一行报告说明。
+
+    功能：
+        `trader-contracts.md` §3.2 补-3 规定：Wind 缺失期（当日资金流 Wind 六列全空）
+        左长 ① 估值分位记「不可判」，报告/回执必须打印一行
+        「② ③ ④ ⑤ 全过 N 只、① 不可判」（N 为当日 b2 and b3 and b4a and b4b and b5
+        全过的只数），不得改写成「候选 N 只」或跳过 ① 判过。本函数只在
+        缺失期、且只对 `leftlong` 账户算出这一行；其余情形（Wind 有值日、
+        右长/右交）返回空串，不打印该行。
+
+    参数：
+        account_id: 账户标识。
+        port: 行情端口（取当日资金流 Wind 列是否有值、全池日 K）。
+        as_of: 交易日（`date`）。
+        as_of_text: 交易日 `'YYYY-MM-DD'`。
+
+    返回：该行文本；不适用时为空串。
+
+    异常：无（个股数据缺失即不算过，由 `count_gates_2345_passed` 内部处理）。
+
+    副作用：只读（缺失期会扫全池日 K，仅在左长缺失期发生）。
+    """
+    if account_id != "leftlong":
+        return ""
+    if not port.wind_flow_missing(as_of_text):
+        return ""
+    count = count_gates_2345_passed(as_of, port)
+    return f"② ③ ④ ⑤ 全过 {count} 只、① 不可判"
+
+
 def build_payload(
     conn: Any,
     port: HubDataPort,
@@ -971,6 +1085,10 @@ def build_payload(
 
     decisions = trader.apply_stops(holdings, as_of, port)
     candidates = trader.scan_candidates(as_of, port)
+    # Wind 缺失期左长 ① 估值分位不可判：报告必须打印一行「② ③ ④ ⑤ 全过 N 只、① 不可判」
+    leftlong_gate_note = _leftlong_gate_note(
+        account.account_id, port, as_of, as_of_text
+    )
     # G-1：候选 → 买入挂单（与卖出决策同放 orders，卖出在前、买入在后）
     next_day = next_trading_day(conn, as_of_text)
     buy_orders = build_buy_orders(
@@ -989,6 +1107,13 @@ def build_payload(
         holding.code: last_close_cents(port, holding.code, as_of_text)
         for holding in holdings
     }
+    # 条件监控逐线 9 键（2026-12-31 裁定 #4）：bars/low 取数回调供 trigger_status
+    monitors = monitors_payload(
+        _monitor_holdings(port, holdings, account.account_id, as_of_text),
+        conn,
+        bars_of=lambda code: port.bars(code, as_of_text, config.STOP_CONFIRM_DAYS),
+        low_of=lambda code: _today_low_cents(port, code, as_of_text),
+    )
     return {
         "trader_id": account.account_id,
         "trader": account.trader,
@@ -1007,7 +1132,8 @@ def build_payload(
         "holdings": trader_view.holdings_payload(prices, holdings),
         "trades": trader_view.trades_payload(trade_rows, as_of_text),
         "orders": trader_view.orders_payload(decisions) + buy_orders,
-        "monitors": monitors_payload(holdings, conn),
+        "monitors": monitors,
+        "leftlong_gate_note": leftlong_gate_note,
         "candidates": trader_view.candidates_payload(candidates),
         "candidate_count": len(candidates),
     }

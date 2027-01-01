@@ -3,8 +3,10 @@
 功能：
     `build_payload` 把「候选 → 能否买、买多少」收口在一个入口：逐只候选调
     `trader.buy(...)`（`traders/buy.py::plan_buy`），返回的成交计划原样放进
-    order 的 `plan` 子对象（不另算 qty/费、不重算、不改一个键），再补上挂单层
-    的字段（方向、来源、执行日、价格语义）。`trader.buy` 返回 None 的候选不挂单。
+    order 的 `plan` 子对象（不另算 qty/费、不重算成交键；2026-12-31 裁定 #4 起
+    另把候选的 `structure_cents` / `neckline_cents` 就地补进同一份 plan，供建仓
+    落库两列），再补上挂单层的字段（方向、来源、执行日、价格语义）。
+    `trader.buy` 返回 None 的候选不挂单。
 
     A/B 类的区分不是独立字段，就是 `order["price_cents"]` 空不空（`settle.py:55`
     的 `is_settleable` 唯一判据）：`right`（右交）A 类 → `price_cents=None`、
@@ -74,6 +76,36 @@ def _source_for(trader_id: str, plan: dict[str, Any]) -> str:
     return _SOURCE_LEFTLONG_FIRST
 
 
+def _attach_structure_lines(plan: dict[str, Any], candidate: Any) -> None:
+    """把候选的两条结构线价透传进买入计划（2026-12-31 裁定 #4 补缺口）。
+
+    功能：
+        `plan_buy` 产出的计划不含结构线价，但建仓落库
+        （`account/settle_buys.py::stop_and_neckline`）按
+        `plan["structure_cents"]` 与 `plan["neckline_cents"]` 写
+        `holding.stop_price_cents` / `holding.neckline_cents`。候选这两个值
+        非 None 时补进同一份 plan 对象（就地补键，保持
+        `order["plan"] is plan` 的对象身份）；候选该值为 None（右交的颈线）
+        时不补键，计划不为空键改形。
+
+    参数：
+        plan: `trader.buy` 返回的成交计划（就地修改）。
+        candidate: 候选（读 `structure_cents` / `neckline_cents`）。
+
+    返回：无。
+
+    异常：无。
+
+    副作用：就地改 `plan` 字典（补两个可选键）。
+    """
+    structure_cents = getattr(candidate, "structure_cents", None)
+    neckline_cents = getattr(candidate, "neckline_cents", None)
+    if structure_cents is not None:
+        plan.setdefault("structure_cents", int(structure_cents))
+    if neckline_cents is not None:
+        plan.setdefault("neckline_cents", int(neckline_cents))
+
+
 def build_buy_orders(
     trader: Any,
     candidates: list[Any],
@@ -99,7 +131,8 @@ def build_buy_orders(
         ③ 挂单字典：`price_cents` 在 `right` 账户为 None（A 类开盘市价），
            其余账户为参考价（B 类触及成交）；`exec_date = next_date_text`
            （次日未入库时为 `""`，不编日期）；`qty = plan["qty"]`；
-           `plan` 原样放入（不重算任何字段）。
+           `plan` 原样放入（不重算成交键），候选的 `structure_cents` /
+           `neckline_cents` 非 None 时就地补进该 plan（`_attach_structure_lines`）。
         ④ 禁买期命中 → 不挂单（W269 §三，三账户统一）。
         ⑤ `rightlong` 同板块占用量已达 2 → 不挂单（W269 §二，先到先得；
            持仓行业不可判则本批直接返回空列表）。
@@ -175,6 +208,8 @@ def build_buy_orders(
         )
         if plan is None:
             continue
+        # 结构线价透传（2026-12-31 裁定 #4）：候选 → plan，供建仓落库两列
+        _attach_structure_lines(plan, candidate)
         # 先到先得：只有真正挂出之后才占用本板块额度（trader.buy 返回 None 的不占）
         if candidate_industry is not None:
             sector_counts[candidate_industry] = (

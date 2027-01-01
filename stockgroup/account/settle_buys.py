@@ -189,8 +189,8 @@ def stop_and_neckline(account_id: str, plan: dict[str, Any]) -> tuple[int, int]:
         因此落库时不能一律写进同一列：
 
         · `right`（右交）：`structure_cents` 是颈线 → `stop_price_cents` 落 `0`；
-        · `rightlong`（右长）：`structure_cents` 是 `close − 2×ATR14` 止损价
-          → `neckline_cents` 落 `0`；
+        · `rightlong`（右长）：`structure_cents` 是 `close − 2×ATR14` 止损价，
+          颈线落 `plan["neckline_cents"]`（买入信号日 MA60，2026-12-31 裁定 #4）；
         · `leftlong`（左长）：`structure_cents` 是初始止损价，颈线另取
           `plan["neckline_cents"]`。
 
@@ -213,7 +213,8 @@ def stop_and_neckline(account_id: str, plan: dict[str, Any]) -> tuple[int, int]:
     if account_id == _ACCOUNT_RIGHT:
         return 0, structure
     if account_id == _ACCOUNT_RIGHTLONG:
-        return structure, 0
+        # 2026-12-31 裁定 #4：右长颈线落当日 MA60（经 plan 透传），不再恒为 0
+        return structure, neckline
     if account_id == _ACCOUNT_LEFTLONG:
         return structure, neckline
     raise GateFailure(f"未知账户 {account_id}，无法决定两条结构线落哪一列")

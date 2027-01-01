@@ -9,7 +9,7 @@
     | 1 | 团队四式 | 三份交易员载荷逐份过 `account/ledger.check_equations`，再校三账户总资产之和等于团队合计 |
     | 2 | 分档合计 | `screen_<d>.json` 的 `main.sum` 与 `east.sum` 都等于 `pool` |
     | 3 | 漏斗闭合 | 重跑 `traders/right.scan_shape_pool`，按 `qual − no_data − too_short − pool_out − no_shape == graded` 判 |
-    | 4 | 十判据计数 | 读当日全量明细 CSV，逐档反查计数、按列统计十项判据的成立只数，并校 `m1_known` 只数等于 `full+lite` |
+    | 4 | 十判据计数 | 读当日全量明细 CSV，逐档反查计数、按列统计十项判据的成立只数，并校 `m1_known` 只数等于 `full`（2026-12-31 起无 `lite`，Wind 缺失期 full=0 且 m1_known 全 0） |
     | 5 | 附件指纹 | 重算简报第八节清单里每个文件的字节数与 md5，与正文写的值逐项比对 |
     | 6 | 两处副本 | 微信版两份、简报两份各自 md5 相等 |
     | 7 | 止损计数 | 三份载荷里 `op_type=止损` 的挂单数等于清仓原因非空者之和 |
@@ -493,8 +493,10 @@ def _gate_ten_criteria(screen_payload: dict[str, Any], detail_csv: Path) -> Gate
         ① 四档只数与 `screen_<d>.json` 声明的计数逐项相等；
         ② 十项判据（`f1`~`f4`、`m1` 可判、`m2`、`m3`、`p1`~`p3`）各自成立的只数
            写进明细，供人工与报告对照；
-        ③ `m1_known` 为真的只数等于 `m1_mode` 里 `full + lite` 之和——
-           这两处是同一事实的两种写法，不等说明有一处口径漂了。
+        ③ `m1_known` 为真的只数等于 `m1_mode` 里 `full` 之和——
+           这两处是同一事实的两种写法，不等说明有一处口径漂了（2026-12-31
+           起 `m1_mode` 无 `lite`；Wind 缺失期 `full=0` 且 `m1_known` 全 0，
+           等式仍成立）。
 
     参数：
         screen_payload: `screen_<d>.json` 内容。
@@ -550,14 +552,15 @@ def _gate_ten_criteria(screen_payload: dict[str, Any], detail_csv: Path) -> Gate
     }
     known = sum(1 for row in rows if row.get("m1_known") == "1")
     mode_block = screen_payload.get("m1_mode") or {}
-    declared_known = int(mode_block.get("full") or 0) + int(mode_block.get("lite") or 0)
+    # 2026-12-31 起 m1_mode 只剩 full/none 两支，lite 恒 0 不再计入
+    declared_known = int(mode_block.get("full") or 0)
     if known != declared_known:
-        problems.append(f"m1_known 反查 {known} ≠ full+lite {declared_known}")
+        problems.append(f"m1_known 反查 {known} ≠ full {declared_known}")
 
     if problems:
         return _item(GATE_TEN_CRITERIA, ITEM_FAIL, "；".join(problems))
     detail = "，".join(f"{key}={value}" for key, value in criteria.items())
-    return _item(GATE_TEN_CRITERIA, ITEM_OK, f"{detail}；m1 可判 {known} 只==full+lite")
+    return _item(GATE_TEN_CRITERIA, ITEM_OK, f"{detail}；m1 可判 {known} 只==full")
 
 
 def _gate_attachment_md5(

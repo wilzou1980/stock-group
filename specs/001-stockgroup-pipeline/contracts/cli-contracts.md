@@ -293,7 +293,9 @@ python -m stockgroup screen <YYYY-MM-DD> [--json] [--detail-csv PATH]
 
 **验收**：`A+B+C+D == 可交易池`（`sum` 必须等于 4,423，**不是 4,424**）；两套口径都闭合。
 
-**口径说明（必须打印，不许省）**：主口径 = Wind20 为主 + 东财 20 日兜底 + `none`（停牌 ∪ 两源20日皆空）；对照 = 全东财 20 日（东财 20 空则整只落 D）。**两套结果不许混用**，跨口径比较必须标「不可比」。**判据与分档的完整口径见 `screen-contracts.md` §四~§七，本节不重复。**
+> ⚠️ **上块示例是 2026-12-04 旧三支口径的历史记录**（`lite=25`、`main=A8/B39/C40/D4336`、`east=A1/B2/C3/D4417`），**不得再作为验收样本**。2026-12-31 起 `m1_mode` 只 `full`/`none`（无 `lite`），且 Wind 缺失期：`main` 口径 = Wind 缺失期口径（M1 记不通过、M2/M3 照算、不判 A、B/C 照常分档，见 `screen-contracts.md` §五 补-2），对照口径 `east` = 全东财 20 日。**期望输出三行格式不变**，只 `m1_mode` 行改为 `full=<n> none=<n>`（两值，且 `full+none==pool`），`east` 行在 Wind 缺失期按口径 B 退化（M1 对 `east` 口径同为不可判，见 `screen-contracts.md` §六 末）。现行验收数按 12-30 实测：`A=0 B=47 C=46 D=4328 sum=4421`（需求单 A-02）。
+
+**口径说明（必须打印，不许省）**：主口径 = Wind20 为主 + 东财 20 日兜底 + `none`（停牌 ∪ 两源20日皆空）；对照 = 全东财 20 日（东财 20 空则整只落 D）。**两套结果不许混用**，跨口径比较必须标「不可比」。**判据与分档的完整口径见 `screen-contracts.md` §四~§七，本节不重复。**（**2026-12-31 补注**：本句的「东财 20 日兜底」只在 **Wind 有值的常规期** 适用；Wind 缺失期按 `csv-contracts.md` §3.5 与 `screen-contracts.md` §4.2 现行两支口径——不取东财、不回放，六列留空；恢复日另行裁定，本次不预埋开关。）
 
 ### 7.1 `screen` 落地方案摘要（W64，2026-12-10 改为引用独立契约）
 
@@ -424,7 +426,7 @@ lock → 采集行情(collect) → 派生层生产(build-hub) → 派生层灌�
 |---|---|---|---|---|
 | 0 | （不是阶段）取锁 | `data/outputs/<d>/.lock`，`O_CREAT\|O_EXCL` | 取到锁 | 取不到 → `2`（见下「取锁失败」） |
 | 1 | **采集行情** | 等价命令 12 `collect`（`fetch.collect_all` + `store.ingest_since`） | `fail == 0` 且落盘只数 = 池内只数；`bar` 有该日行 | `1` 参数错 / `2` 抓取有失败 / `3` 源不可用 |
-| 2 | **派生层生产** | 等价命令 18 `build-hub <目标日> --only <全 12 键> --out data/hub --src data/collect`（`hubbuild/build.py`） | 命令返回 0；`--json` 的 `datasets` 键集 == 12 键（`universe,tradable_pool,price_index,snapshot,snapshot_etf,indicators,valuation,pct_local,moneyflow,f10,lhb,block`）且 `as_of` == 目标日；12 份当日 `<subdir>/<prefix>_<compact>.meta.json` 的 `as_of` == 目标日 | `1` 用法 / `2` 门禁与契约（含产出校验不过）/ `3` 输入缺失（`data_missing`） |
+| 2 | **派生层生产** | 等价命令 18 `build-hub <目标日> --only <全 N 键> --out data/hub --src data/collect`（`hubbuild/build.py`；N = `len(DATASETS)` **现算**，2026-12-31 起 14 键 = `universe,tradable_pool,price_index,snapshot,snapshot_etf,indicators,valuation,pct_local,moneyflow,f10,lhb,block,pct_watchlist,audit`） | 命令返回 0；`--json` 的 `datasets` 键集 == `DATASETS`（**现算比较，不得在 runner 写死 12**）且 `as_of` == 目标日；每份当日 `<subdir>/<prefix>_<compact>.meta.json` 的 `as_of` == 目标日 | `1` 用法 / `2` 门禁与契约（含产出校验不过）/ `3` 输入缺失（`data_missing`） |
 | 3 | **派生层灌库** | 等价命令 4 `ingest-hub --from <目标日> --to <目标日> --hub-db data/stockgroup_hub.db` | 命令返回 0；stdout 两行 `[ingest-hub]` 摘要可被捕获；目标库为 `config.HUB_DB_PATH`（不是 `--db`） | `1`/`2`/`3` 同上 |
 | 4 | **数据门禁** | 等价命令 5 `check`（program 下校验 `config.hub_root()`＝阶段 2 刚产出的 `data/hub`；legacy 下仍校验外部只读根，见下「数据根」） | `FAIL == 0` 且 `mismatch == 0` | `2` 门禁失败 / `3` 数据集缺当日份 |
 | 5 | **选股** | 等价命令 7 `screen`（主口径 + `tier_east` 两套） | 两套口径 `A+B+C+D == 可交易池` | `2` 分档不闭合 |
@@ -458,7 +460,7 @@ lock → 采集行情(collect) → 派生层生产(build-hub) → 派生层灌�
 
 **结论（2026-12-29 按用户需求改写；原「不含派生层」结论见下 Q-43 表其推翻注）**：`run` 的 **`bar` 由阶段 1「采集行情」产出**；`run` 的 **`check`（阶段 4）在 `hub=program` 下校验的是阶段 2 刚产出的 `data/hub`（`config.hub_root()`），在 `hub=legacy` 下仍校验外部只读派生层（`data_hub/`）**。因此：
 
-- 「启动复盘」按钮覆盖的是**行情层采集 + 派生层生产（build-hub，12 数据集）+ 派生层灌库（ingest-hub）+ 全部计算与产出**。派生层写的是本仓库自产目录 `data/hub`（`config.DATA_HUB_BUILT_DIR`）与自有库 `data/stockgroup_hub.db`（`config.HUB_DB_PATH`），**本程序对 `D:\AI文档\BOT` 一个字节都不写**（宪章与 P-01）。
+- 「启动复盘」按钮覆盖的是**行情层采集 + 派生层生产（build-hub，数据集数 = `len(DATASETS)` 现算，2026-12-31 起 14）+ 派生层灌库（ingest-hub）+ 全部计算与产出**。派生层写的是本仓库自产目录 `data/hub`（`config.DATA_HUB_BUILT_DIR`）与自有库 `data/stockgroup_hub.db`（`config.HUB_DB_PATH`），**本程序对 `D:\AI文档\BOT` 一个字节都不写**（宪章与 P-01）。
 - `hub=legacy` 时，阶段 2「派生层生产」与阶段 3「派生层灌库」记 `SKIP`（2026-12-29 开发经理拍板 Q-2：`config.source_of("hub") != "program"` 时不调 build-hub/ingest-hub、不写 `data/hub`，legacy 以外部只读 `data_hub` 为准），阶段 4 的 `check` 仍校验外部只读根。
 - 若 `hub=program` 且采集落盘的 `data/collect/meta.json` 的 `as_of` ≠ 目标日（非交易日或源尚未出当日数据），阶段 2 的 `build-hub` 会在 `_validate_src` 以 `3` 退出，`run_progress.json` 的 `error.code` 记 `data_missing`、`stage="派生层生产"`，下游保持 `PENDING`、不回落 legacy。UI 此时显示「派生层未就绪…」，**不得**把它显示成程序故障。
 
@@ -1296,7 +1298,7 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 | 05 | 选股结果·口径选择 | `tradable_pool` + `snapshot` + `valuation*` | **无数据源（表不存在）** |
 | 06 | 筛选取舍漏斗 | 同上 + `screen` 产物 | **无数据源（分档未实现）** |
 | 07 | A 档清单 | `screen` 产物 | **无数据源** |
-| 08 | pct_watchlist 观察名单 | `valuation_watchlist` | **无数据源（表不存在）**，上限 40 为硬阈值 |
+| 08 | pct_watchlist 观察名单 | **派生层库** `data/stockgroup_hub.db`（`config.HUB_DB_PATH`）的 `valuation_watchlist` 表（2026-12-31 W308 改；原写「`stockgroup.db` 表不存在」作废）：`COUNT(*)` 与 `MAX(as_of)` | **有源**（2026-12-31 实测：`stockgroup_hub.db` 1101 行、as_of 2026-11-10~2026-12-24；`stockgroup.db` 该表 0 行）。**按库现数渲染、三态分支**见 §13.14；上限 40 为硬阈值 |
 | 09 | 当前持仓·离场线分组 | **`holding` + `ratchet`** | 两表均 **0 行** |
 | 10 | 禁买期（丙） | `trade`（离场记录）+ `stopcount` | 两表均 **0 行** |
 | 11 | 交易流水·清仓原因 | **`trade`** 的 `op_type` / `close_reason` | **0 行** |
@@ -1335,6 +1337,34 @@ PYTHONPATH=./vendor python -m pytest tests/unit/test_ui_server.py -q   # 期望 
 **1800 秒阈值**在代码里是常量 `ui/sources.py:29 PROGRESS_STALL_SECONDS: int = 1800`，**不许从配置或请求参数覆盖**——改阈值等于改判定口径，须走宪章流程。
 
 **八阶段名逐字固定**（`ui/sources.py:37-48`；2026-12-29 21:33 用户拍板从 run 移除「邮件」阶段，由 9 阶段改 8 阶段；2026-12-29 起增「派生层生产」「派生层灌库」，改前七名为 `:38-46`，后端改后以实测行号为准；照抄 §9.1）：`采集行情` / `派生层生产` / `派生层灌库` / `数据门禁` / `选股` / `交易员决策` / `全轮校验` / `报告`。UI 只显示这八个名字，**不许自行改名或增删阶段**（进度条总步数 = 1 步「准备快照」+ 8 阶段 = **9 步**）。
+
+### 13.14 第 08 段「pct_watchlist 观察名单」按库现数渲染（2026-12-31 W308；需求 `docs/需求/需求_20261231_pct_watchlist与审计意见.md` A-08）
+
+**现状（实测，2026-12-31）**：`stockgroup/ui/render.py:1841-1853 _trading_sections_book` 第 08 段**无条件**调 `_empty_state("观察名单暂无来源", '<span class="num">pct_watchlist</span> 依赖估值三套表与分位数据，当前库里未建对应表。', "pct_watchlist → 表不存在")` —— 这句「当前库里未建对应表」**不实**（`stockgroup_hub.db` 的 `valuation_watchlist` 现 1101 行，见 §13.13 第 08 行），契约改为按库现数渲染。
+
+**数据源（只读）**：派生层库 `config.HUB_DB_PATH`（`data/stockgroup_hub.db`）的 `valuation_watchlist` 表，一条 SQL：
+`SELECT COUNT(*), MAX(as_of) FROM valuation_watchlist`（**不得**读 `config.DB_PATH`——实测 12-31 该库该表 0 行；**不得**用 `trade_data/` 或 `data_hub/` 的 CSV 冒充）。
+新增只读读取器（名字实现方定，落在 `stockgroup/ui/sources.py`，仿 `:630-684 read_pool_counts` 的 `_open_readonly(config.HUB_DB_PATH)` + `sqlite3.Error` 内部消化、`ok/error` 形态），并在 `collect_snapshot()` 的返回 dict 加一个键（如 `watchlist`），由 `_ui_data(snap)` 透传给 render。**不改 §13.10 读路径直连原则**，不新增 WAL/写。
+
+**三态分支（状态函数返回 `(state, rows, as_of, error)`，render 只按状态渲染，不得自己再查库）**：
+
+| 状态 | 判定 | 页面渲染 | 必含/必不含 |
+|---|---|---|---|
+| `ok` | 库可开 + 表存在 + `COUNT(*) > 0` | 标题下给摘要：观察名单 `<rows>` 只 · 最新 `as_of` `<as_of>`（`as_of` 空写 `⏤`）；受「按库现数、不画示例行」约束，**不**渲染逐只行情行（列表明细不在本段数据源内） | 必含行数、最新 as_of 两个数；**不得**出现「未建对应表」「表不存在」 |
+| `empty` | 库可开 + 表存在 + `COUNT(*) == 0` | `_empty_state("观察名单暂无数据", "valuation_watchlist 表存在但 0 行（灌库尚未写入）。", "valuation_watchlist → 0 行")` | footer 写明「0 行」；**不得**写「未建对应表」（表是存在的） |
+| `missing` | 库文件不存在 / 表不存在 / `sqlite3.Error` | `_empty_state("观察名单暂无来源", <原因取自 state.error>, "valuation_watchlist → 表不存在" 或 "库不存在")` | 既有文案只在此态保留；原因必须来自真实 error 串，不得硬编码 |
+
+**必须自证的验收（A-08）**：
+```bash
+PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+# 1) 空态与非空态各一例单测：用 tmp 库造 valuation_watchlist 0 行 / 1101 行，断言渲染串
+PYTHONPATH="vendor;." "$PY" -m pytest -q tests/ -k "watchlist and (08 or watchlist)" ; echo $?
+# 2) 真库现数：读 HUB_DB_PATH 打印（应为 1101/2026-12-24 附近的 MAX(as_of)）
+PYTHONPATH="vendor;." "$PY" -c "import sqlite3; from stockgroup import config; c=sqlite3.connect(config.HUB_DB_PATH); print(c.execute('SELECT COUNT(*), MAX(as_of) FROM valuation_watchlist').fetchone())"
+# 3) 旧无条件文案不得再出现在 render.py 的 08 段（只能出现在 missing 分支）
+grep -n "当前库里未建对应表" stockgroup/ui/render.py   # 期望：仅 1 处，且位于 missing 分支
+```
+**不做**：本段不渲染名单逐只明细（无对应数据源字段）；不读 `data/hub/估值/pct_watchlist_*.csv`（§13.10 只走 SQLite）；不改 `stockgroup.db`；不引入新依赖；**不改 12-31 裁定（左长①缺失期不可判、禁用 pct_watchlist 旧表兜底）**——本段只是把「观察名单有没有数」如实显示出来，不参与选股判定。
 
 ---
 
@@ -2036,7 +2066,7 @@ cp data/stockgroup.db $E/copy.db
 
 > **当前实现状态（2026-12-25 W224 订正；原注记为 2026-12-24 开发经理实测 HEAD `dff14cc`）**：
 > - 已注册 `build-hub`（`python -m stockgroup -h | grep -c "^    [a-z]"` 实测 **18**），命令文本 `自产派生层数据（build-hub 自产）`。
-> - ~~一期目前只实现了 **W1 的三类**~~ → **W1~W4 已全部落地**（HEAD `f4acff3`）：`DATASETS` 十二键齐（`stockgroup/data/hubbuild/build.py:60-81`，W1 三键 + W2 五键 + W3 四键），`--only` 可取全部十二键；不带 `--only` 时缺省集合仍是 W1 三键（`build.py:86 DEFAULT_DATASETS`，W2/W3 全部依赖外网，默认跑会变成长网络任务）。2026-12-25 实跑 `--only snapshot` 退 0、4606 行。
+> - ~~一期目前只实现了 **W1 的三类**~~ → **W1~W4 已全部落地**（HEAD `f4acff3`）：`DATASETS` 十二键齐（`stockgroup/data/hubbuild/build.py:60-81`，W1 三键 + W2 五键 + W3 四键）。**2026-12-31 W308 起（需求 `docs/需求/需求_20261231_pct_watchlist与审计意见.md` A-01）扩为十四键**：在 W3 之后追加 `pct_watchlist`、`audit`（见 §18.9），`--only` 合法键集合 = `DATASETS` 全部十四键，取数一律 `len(DATASETS)`/`','.join(DATASETS)` 现算，**不得写死十二**；不带 `--only` 时缺省集合仍是 W1 三键（`build.py:86 DEFAULT_DATASETS`，W2/W3 全部依赖外网，默认跑会变成长网络任务）。2026-12-25 实跑 `--only snapshot` 退 0、4606 行。
 > - 本节按 `docs/架构/派生层生产设计_20261223.md` §1.2 逐字落地；与设计冲突时以设计为准并回头改本节。`--workers` 只收下并校验为正，W1 三类串行，不并发。
 > - 实现：`stockgroup/data/hubbuild/{build,writer,meta,derived,reports}.py` 与 `sources/{universe_a,price_index_a}.py`（W1，后端开发工程师）。
 
@@ -2051,8 +2081,8 @@ python -m stockgroup build-hub <YYYYMMDD> [--out DIR] [--src DIR] [--only a,b] [
 | `<YYYYMMDD>` | 是 | 目标交易日；也接受 `YYYY-MM-DD`（附录 A）；非法 → 退 1 |
 | `--out DIR` | 否 | 输出根；缺省 `config.DATA_HUB_BUILT_DIR`（`data/hub`）；命中 `D:\AI文档\BOT` 或其子目录 / 落在 `--src` 之内 → 退 1，消息含被拒路径 |
 | `--src DIR` | 否 | 行情层输入根（`universe.csv`、`daily/`、`etf/`、`index/`、`quotes_latest.csv`、`meta.json` 所在目录）；缺省 `config.COLLECT_OUT_DIR`（`data/collect`）；必须是 `<src>/meta.json` 的 `as_of` == 目标日，不符 → 退 3，消息含两份日期；命中 BOT 只读区 → 退 1；**只读不写** |
-| `--only a,b` / `--skip a,b` | 否 | 逗号分隔数据集键；键必须在 `contracts.CSV_COLUMNS` 内且在本期实现范围（当前 W1 三键）；未知键、范围外键、同键同时出现 → 退 1 |
-| `--workers N` | 否 | 并发数，缺省 16；≤0 → 退 1；W1 串行，不并发 |
+| `--only a,b` / `--skip a,b` | 否 | 逗号分隔数据集键；键必须在 `DATASETS` 内（**2026-12-31 起 14 键**，含 `pct_watchlist`、`audit`，见 §18.9）；未知键、范围外键、同键同时出现 → 退 1；不传时缺省仍是 `DEFAULT_DATASETS`（W1 三键），不变 |
+| `--workers N` | 否 | 并发数，缺省 16；≤0 → 退 1；数据集串行，不并发 |
 | `--json` | 否 | stdout 单行 JSON；见 §18.4 |
 
 ### 18.2 输出（文本模式）
@@ -2125,6 +2155,71 @@ PYTHONPATH="vendor;." "$PY" -m stockgroup build-hub 20261222 --src "D:/AI文档/
 W1 实跑结果（2026-12-24 开发经理复核，回执 `docs/开发/_回执_20261224_W2_后端开发工程师.md` 不提交）：条 1 退 0、rows 4606/4422/4606、`gaps=0`；条 2 退 0；条 3 退 3；条 4 退 1。`tests/unit/test_hubbuild_w1.py` 13 passed；`tests/unit/test_check.py` 25 passed；`tests/unit/test_field_comments.py` + `test_contract_surface.py` + `test_hubbuild_w1.py` + `test_check.py` 76 passed（2026-12-24 复跑）。
 
 > 命令 18 的 W2~W4 验收（snapshot/snapshot_etf/valuation/pct_local/moneyflow、f10/indicators/lhb/block 行数 4606/5/4606/4606/4606 与 4606/4606/77/123、compare 12 类、hub 开关接线）按设计 §5.2 与 §6 执行，待各段落地后在本节补实测数字。
+
+### 18.8 gaps（数据缺口）口径 — 2026-12-31 Wind 缺失期（需求单 `docs/需求/需求_20261231_Wind缺失期口径对齐.md` A-06；裁定 #1/#5）
+
+根文件形状**不变**：`data/hub/gaps_<YYYYMMDD>.json` = `{"as_of":"YYYY-MM-DD","count":<int>,"gaps":[{code,field,error}]}`，`count == len(gaps)` 现算（设计 §四.3）。**条数不设阈值、不参与判定**（`check` 只判 `FAIL=0` 与 `mismatch=0`，见 §18 开头「gaps 是当日事实」）；**不与股票投资组的 gaps 条数硬比**（裁定 #5：`pct_watchlist`、审计意见不在我方 12 个数据集内，不扩 ingest）。
+
+**Wind 缺失期（`wind_` 六列全空）必须存在的条，逐条点名**：
+
+| # | `code` | `field` | `error` 必须写明 | 判据 |
+|---|---|---|---|---|
+| 1 | `ALL(<全池只数>)` | `main_net_20d/main_net_20d_pct/days_20d/main_net_60d/main_net_60d_pct/days_60d`（= `moneyflow_a.py:186-193` 的 `REPLAY_SIX_COLUMNS` 用 `"/"` 拼接，逐字同现 `_collect_replay` 的 `field`） | 20/60 日固定只走 Wind；**不调东财 fflow、不回放 moneyflow 缓存**，六列整列留空（不填 0、不用前一日值、不跨源填充） | **不得**再出现「改回放 <日期> 的 moneyflow 缓存…非实时值」话术（A-06 第二条） |
+| 2 | `ALL(<全池只数>)` | `wind_main_net_20d/wind_main_net_20d_pct/wind_days_20d/wind_main_net_60d/wind_main_net_60d_pct/wind_days_60d`（= `moneyflow_a.py:122-128` 的 `WIND_COLUMNS` 拼接） | Wind 六列失败批数与首例原文（现 `_append_wind_gaps` :1190-1199 已有，照旧） | A-01 两条一起看：Wind 空 → 全池 `m1_mode=none` |
+| 3 | `002717` / `002731` / `301139` **各 1 条** | `main_net/main_net_5d` | 腾讯排行榜 `getBoardRankList` 未返回该代码（长期停牌/退市整理不在排行榜），`moneyflow_<d>.csv` 该行 `main_net`、`main_net_5d` 为空、`*_status=missing`，当日 `is_suspended=1`；不估算、不用旧值顶 | **A-06 第一条**：gaps 中出现这 3 只的 main_net 缺失条。**老实现没有这条**（实测 `gaps_20261230.json` 7 条里没有 `main_net`，`zljlr/d5_net` 那种逐只条是 12-04 旧仓号的，`field` 不是它） |
+
+**测得事实（2026-12-31，供实现方对表）**：`data/hub/资金流/moneyflow_20261230.csv` 4606 行中 `main_net`/`main_net_5d` 为空恰好 **3 行** = 002717（`*ST岭南`，`flow_last_date=2026-10-12`）/ 002731（`萃华退`，`2026-11-12`）/ 301139（`元道退`，`2026-10-27`），三行 `*_status=missing`；`data/hub/收盘快照/snapshot_20261230.csv` 三只 `is_suspended=1`；`moneyflow_20261230.meta.json` 的 `fallback_used=true`、`fallback_source_date=20261229`（**这是旧口径留下的**，2026-12-31 起不再写回放标记，`fallback_used` 恒 false / 或其契约位由后端随分支删除一并收口，不得再为 true）。**2026-12-30 现存 `gaps_20261230.json` 的 7 条**含第 1 条的旧话术（「改回放 2026-12-29 的 moneyflow 缓存…六列至少一列非空 3042 只」）与第 2 条，**不是** 12-31 后的产出，不得当验收样本。
+
+**实现落点（后端）**：
+- `stockgroup/data/hubbuild/sources/moneyflow_a.py:1044-1099 _collect_replay`（:1088-1098 写「改回放…缓存」条）→ 在缺失期分支**不再调用**（或整函加缺失期守卫），第 1 条的文案改由缺失期分支直接 append；
+- `:1360-1462 _collect_sources` 的 `:1417-1443` 三个分支（`not em_ok` / `tripped` / `degraded`）是仅有的两处**写回放条**的入口，**改这三支**即可，别处不动；
+- `:188-193` `REPLAY_SIX_COLUMNS` 与 `:122-128` `WIND_COLUMNS` 是唯一列名来源，**不得在别处手写列名串**（自检：grep `改回放` 在 `moneyflow_a.py` 全仓 0 命中，且输出 `gaps_<d>.json` 无该字样）；
+- 第 3 条：`load_moneyflow`（`:1511-1558`）在 `_assemble_rows`（`:1553`）之后按行扫 `main_net == ""` 或 `main_net_5d == ""` **逐只 append**（`code=row["code"]`、`field="main_net/main_net_5d"`），与 `_append_wind_gaps`（`:1556`）同一批；**不得**写成一条 `ALL(n)` 汇总（A-06 要逐只点名）；
+- Wind 停/缺失期的 `_collect_sources` 三个分支：`em_ok` 为 false 时（东财不可达）不得再试回放，直接六列留空 + 第 1 条；`em_ok` 为 true 且东财实时值可用时，**也只有 Wind 有值才填**（`m1_mode` 只 `full`/`none`，见 `csv-contracts.md` §3.5 与 `screen-contracts.md` §4.2）。
+
+**验收（A-06，命令 + 期望）**：
+```bash
+PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+PYTHONPATH="vendor;." "$PY" -c "import json;d=json.load(open('data/hub/gaps_20261230.json',encoding='utf-8'));print(d['count'],[(g['code'],g['field']) for g in d['gaps']])"
+```
+期望：`count == len(gaps)`；含 3 条 `code` 分别为 `002717/002731/301139` 且 `field == 'main_net/main_net_5d'` 的记录；全文无 `改回放` 字样；`ALL` 条 `field` 为 `REPLAY_SIX_COLUMNS` 拼接的六列**或** `WIND_COLUMNS` 拼接的六列**二选一各自合法**（两者 `field` 不同列名，不得混写）。
+```bash
+PYTHONPATH="vendor;." "$PY" -m pytest -q -k "moneyflow and gap"
+```
+期望：上述两条断言有对应单测（至少 1 条覆盖「东财不可达 → 六列留空 + 第 1 条」、1 条覆盖「三只 main_net 空 → 逐只 gap」），`passed` 全绿，基线失败数照 AGENTS.md E-02 并列。
+
+**不做（边界，需求 §四）**：不扩 ingest 到 `pct_watchlist` / `policy` / `audit`；不改 `check.py` 的 gaps 自洽断言；不把 gaps 条数做阈值；**Wind 恢复日是否恢复东财兜底与旧三支口径由用户在恢复日另行裁定，本次不预埋开关**。
+> **注（2026-12-31 W308 追加）**：上行「不扩 ingest 到 pct_watchlist / audit」只指 W297 的 `moneyflow` 缺失期单。W308 需求 `docs/需求/需求_20261231_pct_watchlist与审计意见.md` A-07 明确这两数据集已有 `ingest_hub.py` 的 `HubDatasetSpec`（`pct_watchlist`→`valuation_watchlist`、`audit`→`event_audit`，两者 12-31 实测分别 1101/880 行），**入库照旧、不改表、不扩别的**；生产侧新增见 §18.9 与 `csv-contracts.md` §3.6。
+
+### 18.9 `DATASETS` 12 → 14 键（`pct_watchlist`、`audit`）与 runner 现算（2026-12-31 W308；需求 A-01 / A-07）
+
+**集合**：`stockgroup/data/hubbuild/build.py:60-101 DATASETS` 由 12 键扩为 **14 键**，固定规范序在原 12 键之后追加：
+`pct_watchlist`（落 `估值/pct_watchlist_<d>.csv`，subdir `估值`，15 列，BOM）、`audit`（落 `事件/audit_<d>.csv`，subdir `事件`，5 列，BOM）。
+- `DEFAULT_DATASETS` **不变**（仍 `W1_DATASETS` 三键）；不传 `--only` 时默认集合不变（A-01 第三句）。
+- `--only` / `--skip` 合法键集合 **== DATASETS 全部 14 键**（实现上取 `','.join(DATASETS)`，不许写死）；未知键仍退 1（A-01）；`build-hub 20261231 --only pct_watchlist,audit` 退 0，stdout 有这两行 + SUMMARY。
+
+**文本 / JSON 形态不变**（§18.2 / §18.4）：每数据集一行 `[build-hub] <key> rows=<n> elapsed=<ms>ms`、`--json` 的 `datasets` 每项 `{key, rows, elapsed_ms, gaps}`；SUMMARY 的 `datasets=<k>` 是本次选中个数（现算）。
+
+**微分语义（必须写进实现，不得靠 day 判断）**：
+- `pct_watchlist` 与 `audit` 的输入是**名单请求文件**（`<out>/名单请求/pct_watchlist_<YYYYMMDD>.txt`，只读），**不读 `--src` 的行情文件**（与 W1/W2 不同）；名单缺失不触发 `--src` 的 `data_missing` 退 3——**按 0 行落盘 + gaps 退 0**（`csv-contracts.md` §3.6.4）。
+- 两键与 `--src` 守卫的关系：**不豁免**——`--src` 的 `meta.json` `as_of != 目标日` 仍是命令级退 3（§18.3；`build.py:393-422 _validate_src`），`--only pct_watchlist,audit` 也照走该守卫，实现方不得为两键另开后门；若确要豁免须开发经理另批。
+  ⚠️ 实测（2026-12-31）：`data/collect/meta.json` 的 `as_of="2026-12-30"`，所以 A-01 命令 `build-hub 20261231 --only pct_watchlist,audit` 若不给 `--src` 指向 as_of=12-31 的源，会先撞 `--src` 守卫退 3——这不是两数据集失败；验收须给 `--src` 指向当日源（或采到 12-31 数据后再跑），实现方不得为此改守卫。
+- 两数据集**写 `bom_manifest.json`**：首次出现自动登记（`pct_watchlist`→`"BOM"`、`audit`→`"BOM"`，实测历史份都带 BOM）；此后改动即 FAIL。
+
+**runner（阶段 2「派生层生产」`stockgroup/pipeline/runner.py`）**：
+- 成功判据（§9 阶段表已改）：`--json` 的 `datasets` 键集 == `DATASETS` **现算**（`sorted(keys) != sorted(DATASETS) or len(keys) != len(DATASETS)` 即失败），**不得写死 12**；`runner.py:806` 注释、`:837` 报错文案「派生层生产的数据集不是全 12 个（实际 {len(keys)} 个）」、`:861` 摘要「派生层生产完成，12 个数据集」、`:876` 文档串「--only 全 12 数据集键」、`pipeline/progress.py:44` 注释「12 数据集」**五处一律改为 f-string 取 `len(DATASETS)`**（报错文案形如 `派生层生产的数据集不是全部 {len(DATASETS)} 个（实际 {len(keys)} 个）`、摘要 `派生层生产完成，{len(DATASETS)} 个数据集`）；自检：`grep -rn "12 个数据集\|全 12\|十二" stockgroup/` 零命中（`build.py:335/369/566` 三处文档串同步改）。
+- `_stage_hubbuild` 的 `only=",".join(DATASETS)`（`runner.py:897` 附近，现状已是现算，保持）；`hub=legacy` 两阶段仍记 `SKIP`（不改）。
+- 新增两键进入 `run` 的 `hub=program` 路径后，阶段 2 的 meta 存在性循环（`:846` 起）按 `DATASET_SPECS` 逐键查 `<subdir>/<prefix>_<compact>.meta.json`，两键须在 `DATASET_SPECS` 内有 spec 条目（prefix `pct_watchlist` / `audit`，subdir `估值` / `事件`），否则该循环 `spec is None` 会记「meta 缺失」失败。
+- `_hubbuild_summary` 的 `summary` 前缀与 `gaps_total` 拼法不变。
+
+**验收（A-01 / A-07）**：
+```bash
+PY="D:/deepseek/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe"
+PYTHONPATH="vendor;." "$PY" -m stockgroup build-hub 20261231 --only pct_watchlist,audit; echo $?        # 期望 0 + 两行 + SUMMARY
+PYTHONPATH="vendor;." "$PY" -m stockgroup build-hub 20261231 --only nope; echo $?                        # 期望 1（未知键）
+PYTHONPATH="vendor;." "$PY" -c "from stockgroup.data.hubbuild.build import DATASETS; print(len(DATASETS), DATASETS[-2:])"  # 期望 14 ('pct_watchlist','audit')
+grep -rn "12 个数据集\|全 12\|十二" stockgroup/ --include=*.py   # 期望无输出
+```
 
 ---
 
@@ -2389,7 +2484,7 @@ W1 实跑结果（2026-12-24 开发经理复核，回执 `docs/开发/_回执_20
 | `pnl_cents` | int | 累计盈亏，整数分（负数带符号） |
 | `pnl_ratio` | float | 收益率（小数，非百分数） |
 | `holdings` / `orders` | array | 持仓、次日挂单（元素结构**待实现时定稿**） |
-| `monitors` | array | 条件监控（W265 契约 `daily-write-gaps-contracts.md` §2 定接口：8 键 `code/name/side/line_cents/line_type/five_line_cents/qty/trigger_rule`，只进 `trader --json`，不进 `wechat.py`） |
+| `monitors` | array | 条件监控（W265 契约 `daily-write-gaps-contracts.md` §2 定接口；**2026-12-31 裁定 #4 起逐线分行**：每持仓 0–4 行、固定序 止损价→颈线→吊灯→5%线，9 键 `code/name/side/line_cents/line_type/five_line_cents/qty/trigger_rule/trigger_status`；旧 8 键每持仓一行口径作废，只进 `trader --json`，不进 `wechat.py`） |
 
 **命令 7 `screen`**（未实现）
 
@@ -2398,7 +2493,7 @@ W1 实跑结果（2026-12-24 开发经理复核，回执 `docs/开发/_回执_20
 | `as_of` | string | 筛选日 |
 | `pool` | int | 可交易池只数（实测基准 4423） |
 | `main` / `east` | object | 两套口径各自 `{"A","B","C","D","sum"}`，均为 int |
-| `m1_mode` | object | `{"full","lite","none"}`，均为 int |
+| `m1_mode` | object | 2026-12-31 起 `{"full","none"}`，均为 int（`lite` 不再产生；`full + none == pool`。旧 `{"full","lite","none"}` 为 12-11 三支口径的历史记录，见 `csv-contracts.md` §3.5） |
 | `detail_csv` | string\|null | `--detail-csv` 产物路径 |
 
 > 两套口径**不许合并成一个字段**（合并即重演跨口径混用）。`sum` 必须等于 `pool`（4423，不是 4424）。

@@ -126,6 +126,7 @@ def build_account(
             five_line_cents=as_int(item["five_line_cents"], "monitors.five_line_cents"),
             qty=as_int(item["qty"], "monitors.qty"),
             trigger_rule=str(item["trigger_rule"]),
+            trigger_status=str(item["trigger_status"]),
         )
         for item in payload.get("monitors", [])
     )
@@ -160,6 +161,7 @@ def build_account(
         monitors=monitors,
         trades=trades,
         candidate_count=as_int(payload["candidate_count"], "candidate_count"),
+        leftlong_gate_note=str(payload.get("leftlong_gate_note") or ""),
     )
 
 

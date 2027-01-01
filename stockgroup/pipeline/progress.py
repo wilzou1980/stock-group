@@ -41,7 +41,7 @@ from stockgroup import config
 
 # 八个阶段名：逐字取 cli-contracts.md §9.1，顺序即执行顺序，不许改写或增删
 STAGE_COLLECT: str = "采集行情"
-# 阶段 2：等价命令 18 build-hub，生产当日派生层数据（12 数据集）
+# 阶段 2：等价命令 18 build-hub，生产当日派生层数据（全部数据集）
 STAGE_HUBBUILD: str = "派生层生产"
 # 阶段 3：等价命令 19 ingest-hub，把当日派生层灌进 hub 库
 STAGE_INGEST_HUB: str = "派生层灌库"

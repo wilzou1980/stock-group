@@ -21,6 +21,7 @@ from datetime import date
 from typing import Any
 
 from stockgroup import config
+from stockgroup.data import contracts
 from stockgroup.errors import GateFailure
 from stockgroup.screener.fundamental import judge_fundamental
 from stockgroup.screener.money_tech import (
@@ -44,6 +45,42 @@ from stockgroup.screener.types import (
     TierCount,
 )
 from stockgroup.traders.ports import DataPort
+
+# Wind 六列列名：从列契约现算，不在本模块重写一份
+WIND_FLOW_COLUMNS: tuple[str, ...] = tuple(
+    column for column in contracts.MONEYFLOW_COLUMNS if column.startswith("wind_")
+)
+
+
+def _wind_all_missing(
+    data: DataPort, pool_rows: list[dict[str, Any]], as_of_text: str
+) -> bool:
+    """判定当日是否属 Wind 缺失期（当日池内 Wind 六列全空）。
+
+    功能：
+        契约 §五 口径 B 的判别开关「只看当日池内 Wind 六列是否全空，整日统一」。
+        任一票任一 Wind 列有非空值即为有值日（返回 False）；池内全部为空或
+        无资金流行时返回 True。逐票判定与整日统一判定不得混用，故只在
+        `screen()` 开头调一次。
+
+    参数：
+        data: 数据端口。
+        pool_rows: 当日可交易池行。
+        as_of_text: 截止日 `'YYYY-MM-DD'`。
+
+    返回：
+        True 表示 Wind 缺失期（口径 B），False 表示 Wind 有值日（口径 A）。
+
+    异常：无。
+    副作用：无（只读端口，第二次读命中端口自身缓存）。
+    """
+    for row in pool_rows:
+        flow = data.moneyflow(str(row["code"]), as_of_text)
+        if flow is None:
+            continue
+        if any(str(flow.get(column) or "").strip() for column in WIND_FLOW_COLUMNS):
+            return False
+    return True
 
 
 def _tradable_rows(data: DataPort, as_of_text: str) -> list[dict[str, Any]]:
@@ -74,17 +111,29 @@ def _tradable_rows(data: DataPort, as_of_text: str) -> list[dict[str, Any]]:
 
 
 def grade(
-    *, f_all: bool, m_pass: int, p_short: bool, p_any: bool, m1_known: bool
+    *,
+    f_all: bool,
+    m_pass: int,
+    p_short: bool,
+    p_any: bool,
+    m1_known: bool,
+    wind_missing: bool = False,
 ) -> str:
-    """按契约 §五 四条 + 补-1 给一只票分档。
+    """按契约 §五 四条 + 补-1/补-2 给一只票分档。
 
     功能：
         顺序即语义：A → B → C → 其余 D，先命中先走，一只票只落一档。
         四个独立 `return`，不写嵌套 `if/elif`（契约 §五 明令）。
 
-        `m1_known = (M1 判据 is not None)`，为 False 时整只直接 D——不是「M1 判
-        False、其余照算」，而是连 C 都进不去。`m_pass` 在 M1 为 None 时只数 M2/M3
-        两项，仍可达 2，所以必须在算式之外单独设这道闸门。
+        `m1_known = (M1 判据 is not None)`，**口径 A（Wind 有值日，默认）**下为
+        False 时整只直接 D——不是「M1 判 False、其余照算」，而是连 C 都进不去。
+        `m_pass` 在 M1 为 None 时只数 M2/M3 两项，仍可达 2，所以必须在算式之外
+        单独设这道闸门。
+
+        **口径 B（Wind 缺失期，`wind_missing=True`，契约 §五 补-2）**：去掉这道
+        前置闸门，四条字面照算——M1 记不通过（`m1 is None` 时 `m_pass` 已按 0
+        计入），A 档因此恒 0，B/C 由 M2/M3（+pAny）决定。两种口径同一套四条，
+        不得另写缺失期公式。
 
         **不得用 `m1_mode != 'none'` 代替**：12-07~12-11 的 lite 票 M1 全为 None
         （366/295/426/6/455 只），mode 判法会把它们错升 B/C（12-11 一天差 7 只）。
@@ -98,6 +147,7 @@ def grade(
         p_short: P1 或 P2。
         p_any: P1 或 P2 或 P3。
         m1_known: 本口径 M1 是否有可判值。
+        wind_missing: 当日是否 Wind 缺失期（整日统一，口径 B）。
 
     返回：
         `'A'` / `'B'` / `'C'` / `'D'` 之一。
@@ -105,8 +155,8 @@ def grade(
     异常：无。
     副作用：无（纯函数）。
     """
-    # 闸门：M1 不可判一律 D，四档全不进
-    if not m1_known:
+    # 闸门（口径 A 仅）：M1 不可判一律 D，四档全不进
+    if not m1_known and not wind_missing:
         return TIER_D
     # A：F 全过 + M 全过 3 项 + (P1 or P2)
     if f_all and m_pass == 3 and p_short:
@@ -148,10 +198,13 @@ def screen(as_of: date, data: DataPort) -> ScreenResult:
 
     pool_rows = _tradable_rows(data, as_of_text)
 
+    # Wind 缺失期判定：整日统一（当日池内 Wind 六列全空 → 口径 B）
+    wind_missing = _wind_all_missing(data, pool_rows, as_of_text)
+
     # 四档计数：按 TIERS 顺序建数组，下标即档位
     main_counts: dict[str, int] = {tier: 0 for tier in TIERS}
     east_counts: dict[str, int] = {tier: 0 for tier in TIERS}
-    # m1_mode 三支计数与 none 两成因计数
+    # m1_mode 计数：lite 键保留恒 0（2026-12-31 起无 lite 支）
     mode_counts: dict[str, int] = {M1_FULL: 0, M1_LITE: 0, M1_NONE: 0}
     none_cause_counts: dict[str, int] = {"suspended": 0, "no_source": 0}
     board_other = 0
@@ -203,13 +256,15 @@ def screen(as_of: date, data: DataPort) -> ScreenResult:
             is_limit_down=is_down,
             missing=missing,
         )
-        # 两套口径共用同一个 grade()，只换 m_pass 与 m1_known 两个入参
+        # 两套口径共用同一个 grade()，只换 m_pass 与 m1_known 两个入参；
+        # 缺失期开关 wind_missing 整日统一（契约 §五 补-2）
         judgement.tier_main = grade(
             f_all=judgement.f_all,
             m_pass=judgement.m_pass,
             p_short=judgement.p_short,
             p_any=judgement.p_any,
             m1_known=judgement.m1_known,
+            wind_missing=wind_missing,
         )
         judgement.tier_east = grade(
             f_all=judgement.f_all,
@@ -217,6 +272,7 @@ def screen(as_of: date, data: DataPort) -> ScreenResult:
             p_short=judgement.p_short,
             p_any=judgement.p_any,
             m1_known=judgement.m1_east_known,
+            wind_missing=wind_missing,
         )
 
         main_counts[judgement.tier_main] += 1
@@ -257,6 +313,7 @@ def screen(as_of: date, data: DataPort) -> ScreenResult:
         m1_mode_none_no_source=none_cause_counts["no_source"],
         board_other=board_other,
         rows=rows,
+        wind_missing=wind_missing,
     )
 
 
@@ -271,6 +328,10 @@ def self_check(result: ScreenResult) -> tuple[bool, list[str]]:
         S-6 与 S-5b 的判据都是 `m1_known`（即 `m1 is not None`），**不是**
         `m1_mode != 'none'`：12-07~12-11 有 `m1_mode='lite'` 却 `m1 is None` 的票
         （366/295/426/6/455 只），按 mode 判会漏检。
+
+        Wind 缺失期（`result.wind_missing`，口径 B，2026-12-31 裁定 #2）：
+        S-5b/S-6 改查「A 档恒 0、明细 m1_known/m1_east_known 全 0」，不再要求
+        M1 不可判落 D——缺失期 B/C 照常由 M2/M3(+P) 决定（契约 §五 补-2、§七）。
 
     参数：
         result: `screen()` 的返回值。
@@ -293,11 +354,14 @@ def self_check(result: ScreenResult) -> tuple[bool, list[str]]:
     if len(result.rows) != result.pool:
         problems.append(f"S-2 rows 只数 {len(result.rows)} != pool {result.pool}")
 
-    # S-3：m1_mode 三段合计等于 pool
+    # S-3：m1_mode 两支合计等于 pool（lite 恒 0，字段保留只为旧 JSON 兼容）
     if result.m1_mode_total != result.pool:
         problems.append(
-            f"S-3 m1_mode 三支合计 {result.m1_mode_total} != pool {result.pool}"
+            f"S-3 m1_mode 两支合计 {result.m1_mode_total} != pool {result.pool}"
         )
+    # 2026-12-31 起无 lite 支：lite 计数非 0 即为旧口径残留
+    if result.m1_mode_lite != 0:
+        problems.append(f"S-3 m1_mode lite {result.m1_mode_lite} != 0（已无 lite 支）")
 
     # S-4：四档计数与 rows 反查逐项相等
     for tier, expected in (
@@ -338,17 +402,27 @@ def self_check(result: ScreenResult) -> tuple[bool, list[str]]:
         elif judgement.tier_main == TIER_C and judgement.m_pass < 2:
             problems.append(f"S-5 {judgement.code} 落 C 但 m_pass={judgement.m_pass}")
 
-    # S-5b / S-6：M1 不可判的票必落 D（两套口径各查一次）
-    for judgement in result.rows:
-        if not judgement.m1_known and judgement.tier_main != TIER_D:
-            problems.append(
-                f"S-5b {judgement.code} M1 不可判却落 {judgement.tier_main}"
-                f"（m1_mode={judgement.m1_mode}）"
-            )
-        if not judgement.m1_east_known and judgement.tier_east != TIER_D:
-            problems.append(
-                f"S-6 {judgement.code} east M1 不可判却落 {judgement.tier_east}"
-            )
+    # S-5b / S-6：M1 不可判的票必落 D（两套口径各查一次）；
+    # Wind 缺失期（口径 B，契约 §五 补-2 / §七）例外：M1 不可判照常分 B/C，
+    # 只查 A 档恒 0、明细 m1_known 列全 0，east 与 main 同档
+    if result.wind_missing:
+        if result.main.tier_a != 0:
+            problems.append(f"S-5b Wind 缺失期 main A 档 {result.main.tier_a} != 0")
+        if any(judgement.m1_known for judgement in result.rows):
+            problems.append("S-5b Wind 缺失期明细存在 m1_known 为真的票")
+        if any(judgement.m1_east_known for judgement in result.rows):
+            problems.append("S-5b Wind 缺失期明细存在 m1_east_known 为真的票")
+    else:
+        for judgement in result.rows:
+            if not judgement.m1_known and judgement.tier_main != TIER_D:
+                problems.append(
+                    f"S-5b {judgement.code} M1 不可判却落 {judgement.tier_main}"
+                    f"（m1_mode={judgement.m1_mode}）"
+                )
+            if not judgement.m1_east_known and judgement.tier_east != TIER_D:
+                problems.append(
+                    f"S-6 {judgement.code} east M1 不可判却落 {judgement.tier_east}"
+                )
 
     # S-7：两套口径的 pool 相等（结构上只有一个 pool，仍显式检查作文档）
     if result.main.total != result.east.total:

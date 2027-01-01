@@ -1826,6 +1826,77 @@ def _trading_sections_screen(
     ]
 
 
+def _watchlist_parts(
+    ui: dict[str, Any],
+) -> tuple[str, int, str | None, str | None]:
+    """取 08 段观察名单的三态信息（render 只读 ui_data，不再查库）。
+
+    功能：`server._attach_ui_data` 把 sources.read_watchlist_summary() 的结果放在
+          ui["watchlist"]（state/rows/as_of/error/footer）；本函数只做取键与兜底，
+          未注入时按 missing 处理并给出真实原因串。
+    参数：
+        ui: server 注入的真实数据块。
+    返回：
+        (state, rows, as_of, error)：state 为 "ok" | "empty" | "missing"。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    entry = ui.get("watchlist")
+    if not isinstance(entry, dict):
+        return "missing", 0, None, "server 未注入 watchlist 读取结果"
+    state = str(entry.get("state") or "missing")
+    rows = int(entry.get("rows") or 0)
+    as_of = entry.get("as_of")
+    error = entry.get("error")
+    return (
+        state,
+        rows,
+        str(as_of) if as_of else None,
+        str(error) if error else None,
+    )
+
+
+def _watchlist_block(ui: dict[str, Any]) -> str:
+    """渲染 08 段观察名单的三态（§13.14）：ok 摘要 / empty / missing。
+
+    功能：ok 只给「观察名单 N 只 · 最新 as_of 日期」一行摘要，不列逐只明细；
+          empty 与 missing 走 `_empty_state`，缺态原因串取自读取器的真实 error。
+    参数：
+        ui: server 注入的真实数据块。
+    返回：
+        本段区块内部 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    state, rows, as_of, error = _watchlist_parts(ui)
+    if state == "ok":
+        # 只给行数与最新 as_of 摘要，逐只明细不在本段数据源内（§13.14）
+
+        as_of_text = as_of or "⏤"
+        return (
+            '<p>观察名单 <span class="num">'
+            f"{rows}</span> 只 · 最新 as_of "
+            f'<span class="num">{esc(as_of_text)}</span></p>'
+        )
+    if state == "empty":
+        return _empty_state(
+            "观察名单暂无数据",
+            "valuation_watchlist 表存在但 0 行（灌库尚未写入）。",
+            "valuation_watchlist → 0 行",
+        )
+    footer = (
+        "库不存在"
+        if (error or "").startswith("库不存在")
+        else "pct_watchlist → 表不存在"
+    )
+    return _empty_state(
+        "观察名单暂无来源",
+        '<span class="num">pct_watchlist</span> 依赖估值三套表与分位数据，'
+        f"当前库里未建对应表。<br>原因：{esc(error or '读取失败')}",
+        footer,
+    )
+
+
 def _trading_sections_book(
     ui: dict[str, Any],
     blank_sql: str,
@@ -1843,11 +1914,7 @@ def _trading_sections_book(
     """
     return [
         f'<section class="section" aria-labelledby="s8">{_section_head("08", "pct_watchlist 观察名单", "上限 40 为硬阈值")}'
-        + _empty_state(
-            "观察名单暂无来源",
-            '<span class="num">pct_watchlist</span> 依赖估值三套表与分位数据，当前库里未建对应表。',
-            "pct_watchlist → 表不存在",
-        )
+        + _watchlist_block(ui)
         + "</section>",
         f'<section class="section" aria-labelledby="s9">{_section_head("09", "当前持仓 · 离场线分组", "左长可计划内分批")}'
         + (

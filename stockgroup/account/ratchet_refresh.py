@@ -14,6 +14,10 @@
        `below_days = 0` 且 `last_date = 当日`；线价为 0（不设该线）该行不动；停牌跳过、
        **不推进 `last_date`**（裁定 Q-7）；`stopcount` 行缺失跳过并记 `"missing"`，不抛、不新建。
 
+    3. `refresh_neckline`：右长（rightlong）每日把在手持仓的 `neckline_cents` 刷成当日
+       MA60（`rightlong.ma60_neckline_cents`，不棘轮、不足 60 根按 0），必须在
+       `refresh_stopcount` 之前调用（2026-12-31 裁定 #4）。
+
     判定侧 `traders/base.py::_pending_stop_line` 仍从 3 根 bars 现算，本模块**只维护表**，
     不动判定路径；两条路径在同一日对同一持仓必须给出同一结果（契约 §4.2 第 4 条）。
 
@@ -50,12 +54,18 @@ from stockgroup.account.ratchet import (
     is_new_peak,
 )
 from stockgroup.traders import rules
-from stockgroup.traders.rightlong import _atr14
+from stockgroup.traders.rightlong import _MA60_WINDOW, _atr14, ma60_neckline_cents
 
 # 刷新 stopcount 用的 UPDATE：唯一主键是 (code, account_id, line_type)
 STOPCOUNT_UPDATE_SQL: str = (
     "UPDATE stopcount SET below_days = ?, last_date = ?, updated_at = ?"
     " WHERE code = ? AND account_id = ? AND line_type = ?"
+)
+
+# 每日刷新右长颈线价（MA60）用的 UPDATE：按 (code, account_id) 定位持仓行
+NECKLINE_UPDATE_SQL: str = (
+    "UPDATE holding SET neckline_cents = ?, updated_at = ?"
+    " WHERE code = ? AND account_id = ?"
 )
 
 
@@ -164,6 +174,82 @@ def refresh_ratchet(
                     "new_peak_cents": close_cents,
                     "chandelier_cents": new_chandelier,
                     "peak_date": as_of_text,
+                }
+            )
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+    return receipts
+
+
+def refresh_neckline(
+    conn: Any,
+    account_id: str,
+    holdings: list[Holding],
+    port: Any,
+    as_of_text: str,
+    now_utc: str,
+) -> list[dict[str, Any]]:
+    """把右长在手持仓的颈线价刷成当日 MA60（2026-12-31 裁定 #4，不棘轮）。
+
+    功能：
+        只对 rightlong 账户生效（左长颈线是买入日定下的区间最低收盘×0.98，
+        右交不设颈线，均不动）。逐持仓取截至当日的 60 根日 K，用
+        rightlong.ma60_neckline_cents（与候选层同一函数）算出当日颈线价；
+        当日无 K 线（停牌）跳过、不推进（与 Q-7 同口径）；不足 60 根按契约
+        neckline_cents = 0（不设线）。不取历史最大、不棘轮。
+        **同步回写内存里的 holding.neckline_cents**，因为调用方紧接着的
+        refresh_stopcount 用的是同一批 Holding 对象，不改内存会仍按旧颈线计数。
+
+    参数：
+        conn: 已打开的连接。
+        account_id: 账户标识（仅 rightlong 生效，其余直接返回空列表）。
+        holdings: 该账户在手持仓（load_holdings 的返回）。
+        port: 行情端口（取日 K 收盘）。
+        as_of_text: 当日 'YYYY-MM-DD'。
+        now_utc: 写库时刻 'YYYY-MM-DD HH:MM:SS'（UTC）。
+
+    返回：
+        回执列表：每个颈线值有变化的持仓一条 {"code", "account_id",
+        "old_neckline_cents", "new_neckline_cents", "neckline_n"}；
+        停牌或值未变的持仓不出回执。
+
+    异常：
+        sqlite3.IntegrityError / sqlite3.OperationalError: 由 SQLite 抛出，本模块不吞。
+
+    副作用：
+        写 holding.neckline_cents（一个 BEGIN IMMEDIATE 事务）并改内存中的
+        holding.neckline_cents；只读行情。
+    """
+    receipts: list[dict[str, Any]] = []
+    if account_id != "rightlong":
+        return receipts
+    # 事务边界：与 refresh_ratchet / refresh_stopcount 同款，BEGIN IMMEDIATE
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for holding in holdings:
+            bars = port.bars(holding.code, as_of_text, _MA60_WINDOW)
+            if not bars or str(bars[-1]["trade_date"]) != as_of_text:
+                # 停牌或当日无行情：不刷新、不把颈线抹成 0（Q-7）
+                continue
+            old_neckline = holding.neckline_cents
+            new_neckline = ma60_neckline_cents(bars)
+            # 内存对象同步：后续 refresh_stopcount 读的是同一批 Holding
+            holding.neckline_cents = new_neckline
+            if new_neckline == old_neckline:
+                continue
+            conn.execute(
+                NECKLINE_UPDATE_SQL,
+                (new_neckline, now_utc, holding.code, account_id),
+            )
+            receipts.append(
+                {
+                    "code": holding.code,
+                    "account_id": account_id,
+                    "old_neckline_cents": old_neckline,
+                    "new_neckline_cents": new_neckline,
+                    "neckline_n": len(bars),
                 }
             )
     except Exception:

@@ -49,6 +49,9 @@ _PRICE_STEP: Decimal = Decimal("0.01")
 # 距离刻度：右长距离判据保留 6 位小数，与契约的 −0.03 阈值比较
 _DIST_STEP: Decimal = Decimal("0.000001")
 
+# MA60 颈线的窗口根数（2026-12-31 裁定 #4）
+_MA60_WINDOW: int = 60
+
 
 def _is_excluded(code: str) -> bool:
     """判断代码是否落在需要剔除的板块前缀里。
@@ -241,6 +244,36 @@ def _ma(bars: list[dict[str, Any]], window: int) -> Decimal:
     )
 
 
+def ma60_neckline_cents(bars: list[dict[str, Any]]) -> int:
+    """算右长 MA60 颈线价（分）；不足 60 根返回 0（不设线）。
+
+    功能：
+        2026-12-31 裁定 #4：右长颈线 = 近 60 根日 K 收盘均值（含当日），
+        四舍五入到 0.01 元刻度。候选层与持仓层共用本函数，同一算法。
+        不棘轮（每日按当日 bars 重算，不取历史更大值）。
+
+    参数：
+        bars: 日 K 升序列表（已按 as_of 截断）。
+
+    返回：
+        颈线价（分）；len(bars) < 60 返回 0（不设线，不得用不足 60 根
+        的均值）。
+
+    异常：无。
+
+    副作用：无（纯计算）。
+    """
+    if len(bars) < _MA60_WINDOW:
+        return 0
+    total = sum(int(bar["close_cents"]) for bar in bars[-_MA60_WINDOW:])
+    # close_cents 已是分，均值再用 0.01 元（=1 分）刻度四舍五入即得整数分，
+    # 不可再乘 100：600941 的 60 根均值 10325.2 分取整就是 10325 分（需求 A-04）
+    mean = (Decimal(total) / Decimal(_MA60_WINDOW)).quantize(
+        _PRICE_STEP, rounding=ROUND_HALF_UP
+    )
+    return int(mean)
+
+
 def _five_gates_hits(
     last_cents: int,
     hi_cents: int,
@@ -408,6 +441,8 @@ class RightLongTrader(TraderBase):
                         name=name,
                         reason=reason,
                         structure_cents=stop_cents,
+                        # 2026-12-31 裁定 #4：颈线取当日 MA60（不足 60 根为 0，不设线）
+                        neckline_cents=ma60_neckline_cents(bars),
                     ),
                 )
             )

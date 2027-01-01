@@ -93,6 +93,7 @@ class TraderBase(ABC):
 > | `holding: Holding \| None = None` | 条件②「预算内」与条件⑤「合计上限」——需要读 `holding.cost_total_cents` 算「本轮已累计投入」 | 无 `holding` 就算不出累计投入，只能瞎猜 |
 > | `bars: list[dict[str, Any]] \| None = None` | 条件③「批间距≥5 交易日」要取交易日历、禁止项「距 MA60 正乖离>30%」要算 MA60 | 两者都得用日 K；`_trading_days_between()` 走 `bar` 表、`_ma60_deviation()` 走 `bars` 入参 |
 > | `valuation: dict[str, Any] \| None = None` | 条件①「4/4 门槛」中的门①估值分位（`pct_low <= 15`）需复检 | 加仓当时要重新确认估值仍便宜，不能沿用建仓时的旧分位 |
+> | 　 | ↑ **2026-12-31 起 Wind 缺失期**：`valuation()` 的 `pct_src` 为空、`pe_pct_5y` 空 → 门① **不可判**，加仓条件 1 恒不满足（§3.2 补-3），不得把 `pct_local` 当日份当 ① 通过 |
 > | `indicators: dict[str, Any] \| None = None` | 条件①「4/4 门槛」中的四道基本面门槛（F1~F4）需复检 | 同上，基本面每季变化，加仓当时必须重判 |
 >
 > **兼容性（必须写清，否则既有调用方会以为签名被破坏）**：**首仓调用方可以只传前六个参数**，四个新参数全为 `None` 时按原行为走——即不判定加仓、按首仓三条硬约束走完就返回。实现侧 `stockgroup/traders/base.py:415-427`（工作区版，含未提交的 `close_reason` 改动；HEAD `f8ca823` 版为 `:406-419`）签名的十个形参与本契约逐字一致，四个新参数都已带 `= None` 默认值，**无一个既有调用点需要改**。
@@ -112,7 +113,7 @@ class TraderBase(ABC):
 | `reason` | `str` | 必填 | 触发买入的判据说明，进报告 | 同 | 同 | 同 |
 | `tier` | `str` | `""` | 分档 A/B/C/D，**非右交策略留空** | `"A"`（只返回 A 级） | `""` | `""` |
 | `structure_cents` | `int \| None` | `None` | **结构位价格（分/股）**，供止损参考；`None` 表示该票无结构位 | **颈线价**（历史遗留命名，语义即颈线） | **止损价**（`close − 2×ATR14`） | **初始止损价**（结构止损与 2×ATR 取高者，算法见 `ledger-write-contracts.md` §2.3.3(2a-左长)） |
-| `neckline_cents` | `int \| None` | `None` | **颈线价（分/股）**，P-5 拍板后新增；**只有需要「第二条线」的账户才填** | `None`（颈线已由 `structure_cents` 承载，**不得重复填**） | `None`（右长不设颈线，见下） | **颈线价**（建仓区最低收盘价 −2%） |
+| `neckline_cents` | `int \| None` | `None` | **颈线价（分/股）**，P-5 拍板后新增；**只有需要「第二条线」的账户才填** | `None`（颈线已由 `structure_cents` 承载，**不得重复填**） | **MA60 颈线价**（2026-12-31 裁定 #4 起：近 60 根收盘均值、含当日、每日刷新、不棘轮、独立计数，见 §3.1 补-4） | **颈线价**（建仓区最低收盘价 −2%） |
 
 **为什么必须分两列、不许合并成一个值**：基类 `_pending_stop_line`（`traders/base.py:371`）对「止损价」「颈线」「吊灯线」三条线**各自独立计数**，`base.py:400-403` 的 `limits` 字典分别取 `holding.stop_price_cents` / `neckline_cents` / 吊灯线。若把同一个价格同时填进两列，等于把两个独立计数器指向同一个值，`base.py:395-399` 的注释逐字写明后果：**会让「止损价破 2 日 + 颈线破 1 日」被误判成已满 3 日**（甲规则要求连续 3 个交易日收盘低于线才离场）。这不是风格偏好，是判定正确性问题。
 
@@ -120,7 +121,7 @@ class TraderBase(ABC):
 
 1. **不许让两列同值**。右交人工把 `structure_cents` 之外的 `neckline_cents` 也填成颈线价、或左长把 `structure_cents` 复制到 `neckline_cents`，都会触发上述误判。
 2. **左长不许取 `structure_cents` 当颈线**。左长的 `structure_cents` 是初始止损价（`max(结构止损, 2×ATR止损)`），与颈线是两个不同算法、两个不同数值，取错会让左长按止损价当颈线计数。
-3. **右长的 `neckline_cents` 必须留 `None`**。手册 `右侧A级交易策略手册（重建）.md:136` 提到颈线可用「有效前低下方 1%–2% 或 MA60」，但**代码里没有实现这条线**（实测 `grep -rn "MA60\|ma60" stockgroup/traders/*.py` 只命中 `right.py:354` 与 `addposition.py:343`，`rightlong.py` 零命中）。留 `None`/落 `0` 表示「不设」，**不许为了对齐手册临时补一条实现**——那是新口径，须先走口径表拍板。
+3. **右长的 `neckline_cents` 必须填 MA60 值（2026-12-31 裁定 #4 起）**。原句「必须留 `None`、不许临时补一条实现」**作废**——2026-12-31 开发经理裁定 #4 已按需求文档 §4.3「颈线（右长用 MA60）」拍板：右长每日算 `MA60 = 近 60 根收盘均值（含当日，ROUND_HALF_UP 到分）` 填入 `Candidate.neckline_cents`，并每日刷新 `holding.neckline_cents`（§3.1 补-4）。**只改右长，右交与左长两行不动**；右交仍是 `None`（颈线由 `structure_cents` 承载）。
 4. **`None` 与 `0` 不是同一个意思**。`None` = 该账户/该票没有这条线；`0` = 落库后表示「该线不设」，基类对 `limit <= 0` 直接跳过（`base.py:405-407`）。两者在 `Candidate` 层可用 `None`，落库层必须显式写 `0`（列是 `INTEGER NOT NULL`），**不许把 `None` 直接写库**。
 5. **不许在落库段从 `bar` 重算这两列**。红线 5（`ledger-write-contracts.md` §2.3.8 第 5 条）：决策阶段算什么，落库就写什么，重算等于两套口径。
 
@@ -651,20 +652,31 @@ trigger   = activate and (当日 close <= peak_high × 0.97)  → 次日开盘�
 
 **条件监控卖单不进 `orders`**：`orders` 里一旦混入 `price_cents=None/deferred=True` 的监控行，`settle-orders` 的 A 类分支会把 `price_cents is None` 当「次日开盘市价卖」成交——样本 md 明确「若按卖单最高价 ≥ 挂单价即成交会误判为成交，实际按甲/乙条件判定 → 均未触发、不记成交」。故监控行不得混入 `orders`。
 
-**`monitors` 元素形态**（8 键，金额/价格整数分）：
+**`monitors` 元素形态（2026-12-31 裁定 #4 起：逐线分行）**
+
+> **口径变更（2026-12-31 开发经理裁定 #4，推翻 12-17 的「每持仓一行」）**：原 8 键「每持仓一行、`line_cents` = 三条线的 max（有效防线）、`line_type` = 该 max 来自哪条线」**作废**。自 2026-12-31 起 `monitors` **逐线分行**：每一持仓按线各出一行（止损价 / 颈线 / 吊灯 / 5% 线），每行带**线名**与**触发状态**。冲突时以 12-31 裁定为准；只改形态与行数，`monitors` 仍「不进 `orders`、不参与 `settle-orders` 成交判定、不写 carry、不进结算」那组硬约束**不变**（§2.9 上文）。
+
+**每持仓最多 4 行，固定顺序**：`止损价 → 颈线 → 吊灯 → 5%线`（前三者 = `models.LINE_TYPES` 顺序，5% 线居末）。**逐线元素形态（9 键，金额/价格整数分）**：
 
 ```
 {"code": str, "name": str, "side": "卖出", "line_cents": int, "line_type": str,
- "five_line_cents": int, "qty": int, "trigger_rule": str}
+ "five_line_cents": int, "qty": int, "trigger_rule": str, "trigger_status": str}
 ```
+
+9 键（定稿，逐字）：`code` / `name` / `side` / `line_cents` / `line_type` / `five_line_cents` / `qty` / `trigger_rule` / `trigger_status`（旧 8 键 + 新增 `trigger_status`；`line_type` 由三值扩为四值加 `5%线`）。
 
 | 键 | 取法（不许另算） |
 |---|---|
-| `line_cents` | 该仓有效防线 = `ratchet.effective_stop_cents(stop_price_cents, neckline_cents, chandelier_line_cents(holding, conn), cost_px_cents)`（`stockgroup/traders/rules.py:55`、`account/ratchet.py:107`）；三种线全 0 时该行不出 |
-| `line_type` | `line_cents` 来自哪条线：`止损价` / `颈线` / `吊灯`（取 max 来源；并列取先出现者，顺序止损价→颈线→吊灯） |
-| `five_line_cents` | `Holding.hard_stop_line_cents()`（含费成本 × 0.95，ROUND_HALF_UP） |
+| `line_cents` | **本行的线价**（不再是三条线的 max）：`止损价` = `holding.stop_price_cents`；`颈线` = `holding.neckline_cents`（右长 = 当日 MA60，见 §3.1 补-4）；`吊灯` = `rules.chandelier_line_cents(holding, conn)`；`5%线` = `holding.hard_stop_line_cents()`。**线价 ≤ 0 的行不出**（该线不设：右交的止损价 0、吊灯未 live 为 0、右长不足 60 根的颈线 0） |
+| `line_type` | **本行的线名**（原定义「`line_cents` 来自哪条线」作废）：`止损价` / `颈线` / `吊灯` / `5%线` 四值。`5%线` 是 2026-12-31 新增的第四值（原只有三值）；**只在 monitors 载荷里用，`stopcount` 表的 `line_type` 检查约束仍只有三值、5% 线不落 `stopcount`** |
+| `trigger_status` | **触发状态（2026-12-31 新增，需求 §一.4「每行带线名与触发状态」）**：`"已触发"` / `"未触发"` 两值。判定：`止损价`/`颈线`/`吊灯` 三行 = 该线当日已满足甲规则（连续 `config.STOP_CONFIRM_DAYS` 日收盘低于该线，**与 `base._pending_stop_line` 同一算法**，不得另写一套计数）；`5%线` 行 = 当日**盘中** `low_cents <= five_line_cents`（乙规则）。**只作展示**：本字段不改 `orders` 的去留（已触发的离场仍走 §2.9 上文的卖出执行单），`monitors` 仍对每个在手持仓逐线产出（不论是否触发） |
+| `five_line_cents` | `Holding.hard_stop_line_cents()`（含费成本 × 0.95，ROUND_HALF_UP）；**每行同值**（保留兼容：既有 `model_build`/`brief` 读它）；`line_type == "5%线"` 的那行 `line_cents == five_line_cents` 是自检式 |
 | `qty` | 持仓股数（全仓监控） |
-| `trigger_rule` | 固定文本：「甲：连续 3 日收盘低于线→次日开盘卖；乙：盘中触及 5% 线按该价卖（跳空按开盘价）」 |
+| `trigger_rule` | 固定文本：「甲：连续 3 日收盘低于线→次日开盘卖；乙：盘中触及 5% 线按该价卖（跳空按开盘价）」；**每行逐字相同**，不按行改写 |
+
+**有效防线不再单独出行**：`有效防线 = max(止损价, 颈线, 吊灯)` 的既有取价（`rules.effective_stop_line`）**仍用于 `apply_stops` / 甲规则判定**，但 `monitors` 里不再有「effective」这一行——四行各自把线价摆出来，报告读的人自己看（12-30 实测 600941 四行：止损价 9780 / 颈线 10325 / 吊灯 10220 / 5% 线 9692，有效防线是 10325 由颈线接管）。
+
+**行数**：每持仓 0–4 行（线价 ≤ 0 的线不出）；`monitors` 为空（无持仓）如实为 `[]`。
 
 **两段都为空时必须如实为空**：不许用 0 价、占位行、「无挂单」占位行充数（那是 legacy md 的写法，不是 program JSON 的形态）。
 
@@ -711,6 +723,17 @@ class RightLongTrader(TraderBase):
 - `stop = round(last - 2*atr, 2)`、`risk = (last-stop)/last`、`room = (hi52-last)/last`、`meas = room/risk`
 - `above5 > 5.0` 标「④追高区」
 
+> **补-4（2026-12-31 加，裁定 #4 + 需求 §一.4 / A-04）：右长 MA60 颈线**
+>
+> - **算法（逐字）**：`MA60_cents = int(ROUND_HALF_UP(mean(close[-60:]) * 100))` —— 近 **60 根**日 K 收盘均值、**含当日**，四舍五入到分。前置条件：`len(bars) >= 60`（`bars` 已按 `as_of` 截断，见 §3.3.1）。**待确认（架构保守取法，需求未明说）**：不足 60 根时**不算这条线**，`neckline_cents = 0`（「不设」）、明细行记 `neckline_n=len(bars)` 与一条 gap；不得用不足 60 根的均值充数。
+> - **不棘轮**：与吊灯线不同，MA60 **只取当日算出来的值**，不保留历史最高值（颈线可上可下）；`ratchet` 表里的峰值逻辑**不得**套到颈线上。
+> - **独立计数**：`stopcount` 里右长的 `颈线` 行照旧独立累计（`stockgroup/account/ratchet_refresh.py:228 LINE_NECKLINE: holding.neckline_cents`、`:253 close < limit → below_days + 1`），**不许**与止损价或吊灯合并成一个计数（§2.0 两列不同值那条约束仍适用）。
+> - **每日刷新 `holding.neckline_cents`**：`trader_run` 每日在 `refresh_stopcount` **之前**把右长每只在手持仓的 `holding.neckline_cents` 刷成当日 MA60（候选层写 `Candidate.neckline_cents`，持仓层写 `holding.neckline_cents`；两者同一算法同一函数）。买入建仓由 `stockgroup/account/settle_buys.py:184 stop_and_neckline` 落值：现 `:215-216` 右长分支返回 `(structure, 0)` → 改为 `(structure, neckline)`（`neckline` 已在 `:212` 从 `plan["neckline_cents"]` 取出；`:217-218` 是左长分支，不动）（plan 的 `neckline_cents` = 买入信号日的 MA60，由 `build_buy_orders` 从 `Candidate` 透传）。
+> - **有效防线**：`rules.effective_stop_line`（`:100`）取 `max(止损价, 颈线, 吊灯)` 的既有逻辑**不改**；改完之后右长的有效防线自然可被颈线接管（12-30 实测：止损价 9780 / MA60 颈线 10325 / 吊灯 10220 / 5% 线 9692 → 有效防线 = 颈线 103.25）。
+> - **精度不改**：颈线按分存；md 里的 `102.20` 对 `102.2054` 是分到分的口径差，**不是 bug**，不得为对齐 md 改精度（需求 §四第一条）。
+> - **验收（需求 A-04）**：600941 在 12-30 数据上 `MA60_cents == 10325`（60 根均值 10325.2）；该持仓 `monitors` 出 4 行（止损价 9780 / 颈线 10325 / 吊灯 10220 / 5% 线 9692），各自有独立计数。
+> - **实现落点（后端照此改）**：`stockgroup/traders/rightlong.py`（MA60 零命中，须新增算法函数 + 填 `Candidate.neckline_cents`）、`stockgroup/account/settle_buys.py:184-218 stop_and_neckline` 右长分支、`stockgroup/account/ratchet_refresh.py`（新增「刷新右长 neckline」函数，在 `refresh_stopcount` 前调用）、`stockgroup/cli/trader_run.py:1010 build_payload 调用链`。
+
 **验收（二期）**：`scan_candidates` 在 2026-12-03 数据上返回 **8** 只，代码集合必须与当期候选清单逐只相等。
 
 ### 3.2 `leftlong`（L_S，左侧长期持有）
@@ -736,6 +759,15 @@ class LeftLongTrader(TraderBase):
 | ⑤ | `b5 = close > min_c and low > min_l` | 前 **10 交易日**（不含当日） |
 
 **⚠️ ④ 双条件必须都过**：`b4a and b4b`，不是「或」。这是历史口径争议点，代码现为 `and`。
+
+> **补-3（2026-12-31 加，裁定 #3 + 需求 A-03 / A-05）：Wind 缺失期左长 ① 估值分位记「不可判」，不得用 `pct_local` 或 `pct_watchlist` 旧表兜底**
+>
+> - **适用条件**：Wind 缺失期（派生层 `wind_` 六列全空；12-30 实测 `pct_watchlist` 无当日份）。Wind 恢复有值（当日 `pct_watchlist_<YYYYMMDD>.csv` 存在且 Wind 有值）时恢复原口径（`valuation()` A 源 `pct_local` → B 源 `pct_watchlist`；`pct_low <= 15` 判门①），**是否恢复由用户在恢复日另行裁定（需求 §四「本次不预埋开关」）**，实现不得按「文件在不在」自行切换。
+> - **缺失期禁用两源**：东财名次法 `pct_local_<当日>.csv` **不得**用于 ① 判过，也**不得**用于凑候选；`pct_watchlist` 的旧日期份（`_latest_csv_at_or_before` 回退取到的更早份）**不得**兜底。`valuation()` 在缺失期返回的 `pct_src` 必须为**空串**、`pe_pct_5y` 必须为空串，不得写 `'A'`/`'B'`。
+> - **① 记「不可判」**：五门 `ok = b2 and b3 and b4a and b4b and b5 and ①` 在缺失期恒不成立 → `candidates` **不含任何凭估值分位通过的票**（实际为空列表）。`leftlong` 报告/回执必须打印一行「**② ③ ④ ⑤ 全过 N 只、① 不可判**」（N 为当日 `b2 and b3 and b4a and b4b and b5` 全过的只数，12-30 股票组实测 N=694，我方需复算）；不得把它改写成「候选 N 只」或直接跳过 ① 判过。
+> - **加仓条件 1**（§2.7② 第 2 行「当日重新通过 L_S 五门」）在缺失期**恒不满足**（① 不可判 → 该条 fail-closed 不成立），本批不执行；不得把「不可判」当「通过」。
+> - **单测（需求 A-05）**：造 `pct_local` 当日份存在、`pct_watchlist` 仅旧日期份的 `data_hub` 夹具 → `leftlong.scan_candidates` 返回 0 只、`valuation()` 的 `pct_src == ""`；`pct_watchlist` 补上当日份后同夹具恢复原判（`pct_src == "B"`）。
+> - **实现落点（后端照此改）**：`stockgroup/traders/leftlong.py:94 _min_valuation_pct` 与调用点 `:473`、`:550`（`① 不可判` 时返回 `None` 且判 `不可判` 而非 `False`）；`stockgroup/data/port_impl.py:680-753 valuation()`（缺失期 A/B 两源都不读，`pct_src=""`）；`stockgroup/data/port_impl.py:121-122 PCT_LOCAL_PREFIX / PCT_WATCHLIST_PREFIX`。
 
 **换手率公式（易错）**：`float_sh = float_mv / last`；`turn[i] = vol*100/(float_sh*1e4)*100` —— 两层单位换算。
 
@@ -789,7 +821,7 @@ MIN_BARS = SHAPE_WIN + 5 = 135                                 # scan_core.py:18
 | ST / 退市 | 同上 `st` 列、`delist_phase` 列 | 同上；`delist_phase` 的 `'0'` 是字符串，不能直接判真值 | `port_impl.py` `pool()` |
 | 财务指标 | `data_hub/财务/indicators/indicators_<YYYYMMDD>.csv`（33 列） | **取不晚于 `as_of` 的最近一份**（回退），见下方规则 | `port_impl.py:_latest_csv_at_or_before()` |
 | 派生财务 | `data_hub/财务/derived/derived_<期>.csv` | 同一套回退规则 | 同上 |
-| 估值分位 | `data_hub/估值/*_<YYYYMMDD>.csv` | 同一套回退规则（`valuation()` 既有行为） | `port_impl.py` `valuation()` |
+| 估值分位 | `data_hub/估值/*_<YYYYMMDD>.csv` | 同一套回退规则（`valuation()` 既有行为）。**Wind 缺失期例外（2026-12-31 裁定 #3）**：`pct_local` 与 `pct_watchlist` 旧日期份**都不采信**，`pct_src` 为空、`pe_pct_5y` 为空，① 记不可判（§3.2 补-3）。**Wind 恢复日后的口径由用户另行裁定，不预埋开关** | `port_impl.py` `valuation()` |
 | 日 K | `trade_data/daily/<code>.csv`，只取 `trade_date <= as_of` 的行 | **必须截断到 as_of**，不许用全序列 | `port_impl.py` `bars()` |
 
 **回退规则（唯一一条，全套 DataPort 共用）**：

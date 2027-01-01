@@ -244,13 +244,17 @@ def test_ten_criteria_from_detail_csv(tmp_path: Path) -> None:
 
 
 def test_ten_criteria_m1_mode_mismatch_and_missing_file(tmp_path: Path) -> None:
-    """C-1/十判据计数：m1_known≠full+lite 或明细缺失都记 FAIL。"""
+    """C-1/十判据计数：m1_known≠full 或明细缺失都记 FAIL。
+
+    2026-12-31 起 m1_mode 只剩 full/none 两支（无 lite），第三式校的
+    是「m1_known 只数 == full」，lite 恒 0 不再计入。
+    """
     path = _detail_csv(tmp_path / "detail.csv")
     screen = _screen()
     screen["m1_mode"]["full"] = 9
     result = gates._gate_ten_criteria(screen, path)
     assert result.status == gates.ITEM_FAIL
-    assert "m1_known 反查 1 ≠ full+lite 9" in result.detail
+    assert "m1_known 反查 1 ≠ full 9" in result.detail
 
     missing = gates._gate_ten_criteria(_screen(), tmp_path / "nope.csv")
     assert missing.status == gates.ITEM_FAIL

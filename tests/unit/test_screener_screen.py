@@ -493,9 +493,9 @@ def test_screen_sandbox_day_a_matches_expectation() -> None:
 def test_screen_sandbox_day_b_matches_expectation() -> None:
     """12-04：同一套池与日 K 只换资金流，档位必须按「当日份」变化。
 
-    判别锚点：`000001` 去掉 Wind 后由 full 降 lite（仍 A），`000002` 当日无
-    资金流行则由 B 落 D（none/no_source）。若实现改读「最近一份」而不是当日份，
-    这两条会同时红。
+    判别锚点：`000001` 去掉 Wind 后由 full 变 none/no_source（主口径落 D，
+    对照口径仍 A——lite 口径 2026-12-31 已取消），`000002` 当日无资金流行则由
+    B 落 D（none/no_source）。若实现改读「最近一份」而不是当日份，这两条会同时红。
     """
     result, summary = _run_sandbox_screen(_hub_sandbox.DAY_B)
     _assert_rows_match_expectation(_hub_sandbox.DAY_B, result)
@@ -503,7 +503,7 @@ def test_screen_sandbox_day_b_matches_expectation() -> None:
     ok, problems = self_check(result)
     assert ok is True, problems
     by_code = {row.code: row for row in result.rows}
-    assert by_code["000001"].m1_mode == M1_LITE
+    assert by_code["000001"].m1_mode == M1_NONE
     assert by_code["000002"].tier_main == "D"
     assert by_code["000002"].m1_mode == M1_NONE
 

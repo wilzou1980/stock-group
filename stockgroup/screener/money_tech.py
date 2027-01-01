@@ -26,7 +26,7 @@ from typing import Any
 
 from stockgroup import config
 from stockgroup.data.contracts import board_price_limit_pct, limit_prices
-from stockgroup.screener.types import M1_FULL, M1_LITE, M1_NONE, to_decimal
+from stockgroup.screener.types import M1_FULL, M1_NONE, to_decimal
 
 # M2 的量比阈值：契约 §4.2 直接写 1，`config.py` 没有对应常量，故在此定义。
 # 若日后上收 config，这里要同步改成引用，否则会出现两个阈值来源
@@ -99,18 +99,18 @@ def resolve_m1_mode(
     """解出主口径 M1 的 20 日取源结果与 none 成因。
 
     功能：
-        按契约 §4.2 的四支顺序判定（顺序即语义）：
+        按契约 §4.2 现行两支顺序判定（顺序即语义；2026-12-31 裁定 #1 起无 `lite`、
+        无东财兜底）：
             ① 停牌                      → none
             ② `wind_main_net_20d` 有值   → full
-            ③ `main_net_20d` 有值        → lite
-            ④ 其余（两源 20 日皆空）      → none
+            ③ 其余（Wind 20 日为空）      → none
 
         **`m1_mode` 只由 20 日取源决定，与当日/5 日是否缺列无关**：契约 §4.2 的
         M1 行写「任一缺 → `None`（不可判）」是判据值的三态，不是 mode 的分支。
-        当日或 5 日缺、但 20 日有值时，mode 仍是 `full`/`lite`，而 `_m1_main()`
-        返回 `None`——两件事分开记，才不会把「数据缺口」伪装成「两源皆空」。
+        当日或 5 日缺、但 20 日有值时，mode 仍是 `full`，而 `_m1_main()`
+        返回 `None`——两件事分开记，才不会把「数据缺口」伪装成「无源」。
 
-        成因只有两种（停牌 / 两源皆空），与契约 §二的两个计数字段一一对应；
+        成因只有两种（停牌 / 无源），与契约 §二的两个计数字段一一对应；
         契约 §4.2 已明文驳回第三个成因字段（2026-12-11 裁决），故不设。
 
     参数：
@@ -118,7 +118,7 @@ def resolve_m1_mode(
         flow: 当日资金流，可能为 `None`。
 
     返回：
-        `(mode, cause)`：`mode` 为 `full`/`lite`/`none`；`cause` 在 `mode != none`
+        `(mode, cause)`：`mode` 为 `full`/`none`；`cause` 在 `mode != none`
         时为空串，否则为 `suspended`/`no_source`。
 
     异常：无。
@@ -132,10 +132,7 @@ def resolve_m1_mode(
     # 20 日源的选择是一个三元式，只在这一处出现：Wind 优先，`is not None` 不用 `or`
     if flow is not None and to_decimal(flow.get("wind_main_net_20d")) is not None:
         return M1_FULL, NO_CAUSE
-    if flow is not None and to_decimal(flow.get("main_net_20d")) is not None:
-        return M1_LITE, NO_CAUSE
-
-    # 两源 20 日皆空：兜底无源（成因②）
+    # Wind 20 日为空：不取东财 20 日兜底（2026-12-31 裁定 #1），兜底无源（成因②）
     return M1_NONE, NONE_CAUSE_NO_SOURCE
 
 
@@ -143,8 +140,8 @@ def _m1_main(flow: dict[str, Any], mode: str) -> bool | None:
     """按已定的 mode 算主口径 M1。
 
     功能：
-        三列（当日、5 日、20 日）同时为正才算通过。20 日按 mode 取源：
-        `full` 取 `wind_main_net_20d`、`lite` 取 `main_net_20d`。
+        三列（当日、5 日、20 日）同时为正才算通过。20 日固定取 Wind
+        `wind_main_net_20d`（2026-12-31 裁定 #1 起无 `lite`、无东财兜底）。
         先判可判性再判正负——缺列返回 `None` 而不是 False。
 
     参数：
@@ -161,8 +158,8 @@ def _m1_main(flow: dict[str, Any], mode: str) -> bool | None:
         return None
     main_net = to_decimal(flow.get("main_net"))
     main_net_5d = to_decimal(flow.get("main_net_5d"))
-    key = "wind_main_net_20d" if mode == M1_FULL else "main_net_20d"
-    main_net_20d = to_decimal(flow.get(key))
+    # 20 日只走 Wind 一列（mode 已去掉 lite 支）
+    main_net_20d = to_decimal(flow.get("wind_main_net_20d"))
     if main_net is None or main_net_5d is None or main_net_20d is None:
         return None
     return main_net > 0 and main_net_5d > 0 and main_net_20d > 0
@@ -234,7 +231,7 @@ def judge_money(
         elif cause == NONE_CAUSE_NO_SOURCE:
             missing.append("main_net_20d")
         else:
-            # mode 已定为 full/lite，缺的是当日或 5 日那两列，逐列判出哪一个
+            # mode 已定为 full，缺的是当日或 5 日那两列，逐列判出哪一个
             if flow is None or to_decimal(flow.get("main_net")) is None:
                 missing.append("main_net")
             if flow is None or to_decimal(flow.get("main_net_5d")) is None:

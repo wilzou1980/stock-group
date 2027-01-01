@@ -803,7 +803,7 @@ def _hubbuild_summary(stdout_text: str, as_of: date) -> tuple[str, str]:
     """解析 build-hub 的 `--json` 结果并复核 12 份当日 meta。
 
     功能：
-        契约 §9.1 阶段 2 的成功判据：`--json` 的 `datasets` 键集 == 全 12 数据集键、
+        契约 §9.1 阶段 2 的成功判据：`--json` 的 `datasets` 键集 == 全部已实现数据集键、
         `as_of` == 目标日，且落盘的每份当日 meta 的 `as_of` 也等于目标日。任一条
         不满足即判不通过——命令返回 0 不等于产物齐，不补数、不兜底。
 
@@ -834,7 +834,7 @@ def _hubbuild_summary(stdout_text: str, as_of: date) -> tuple[str, str]:
     )
     expected_day = as_of.isoformat()
     if sorted(keys) != sorted(DATASETS) or len(keys) != len(DATASETS):
-        return "", f"派生层生产的数据集不是全 12 个（实际 {len(keys)} 个）"
+        return "", f"派生层生产的数据集不是全 {len(DATASETS)} 个（实际 {len(keys)} 个）"
     if payload.get("as_of") != expected_day:
         return "", f"派生层生产的 as_of 不是目标日 {expected_day}"
     compact = as_of.strftime(config.DATE_FORMAT_COMPACT)
@@ -858,7 +858,7 @@ def _hubbuild_summary(stdout_text: str, as_of: date) -> tuple[str, str]:
         if not isinstance(meta, dict) or meta.get("as_of") != expected_day:
             return "", f"派生层生产的 {key} 当日份 meta 的 as_of 不是目标日"
     gaps_total = payload.get("gaps_total")
-    summary = "派生层生产完成，12 个数据集"
+    summary = f"派生层生产完成，{len(DATASETS)} 个数据集"
     if isinstance(gaps_total, int):
         summary = f"{summary}，gaps={gaps_total}"
     return summary, ""
@@ -873,7 +873,7 @@ def _stage_hubbuild(
     """阶段 2：派生层生产（等价命令 18 `build-hub`）。
 
     功能：
-        转调 `cmd_build_hub`，显式给齐 `--only` 全 12 数据集键（缺省只有 W1 三键）、
+        转调 `cmd_build_hub`，显式给齐 `--only` 全部数据集键（缺省只有 W1 三键）、
          `--out` 取 `config.DATA_HUB_BUILT_DIR`、`--src` 取 `config.COLLECT_OUT_DIR`。
         `hub=legacy` 时记 `SKIP`（不调命令、不写自产目录），与 `gate=legacy` 同向。
 

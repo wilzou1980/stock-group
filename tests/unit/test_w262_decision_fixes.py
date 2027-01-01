@@ -41,7 +41,11 @@ import pytest
 
 from stockgroup import config
 from stockgroup.data import port_impl
-from stockgroup.data.contracts import PCT_LOCAL_COLUMNS, PCT_WATCHLIST_COLUMNS
+from stockgroup.data.contracts import (
+    MONEYFLOW_COLUMNS,
+    PCT_LOCAL_COLUMNS,
+    PCT_WATCHLIST_COLUMNS,
+)
 from stockgroup.traders.leftlong import LeftLongTrader, _snapshot_amount
 from stockgroup.traders.rightlong import RightLongTrader, _pe_positive, _volume_ratio
 
@@ -464,6 +468,9 @@ def hub_dir() -> Iterator[Path]:
 
     功能：不用 pytest 的 `tmp_path`（本机系统临时区被沙箱 ACL 拒），
         在仓库内 `data/_w262_verify_*` 自建并在用例结束后删除。
+        2026-12-31 裁定 #3 起 `valuation()` 先判当日是否 Wind 缺失期（当日份
+        moneyflow 六列全空或缺失即视为缺失期），故这里同时造一份「Wind 有值日」
+        的当日资金流，否则所有估值用例都会因缺失期直接返回 None。
     参数：无。
     返回：data_hub 根目录路径。
     异常：无。
@@ -474,6 +481,19 @@ def hub_dir() -> Iterator[Path]:
     root = base / "data_hub"
     try:
         (root / port_impl.VALUATION_SUBDIR).mkdir(parents=True)
+        (root / port_impl.MONEYFLOW_SUBDIR).mkdir(parents=True)
+        _write_csv(
+            root / port_impl.MONEYFLOW_SUBDIR / "moneyflow_20261211.csv",
+            MONEYFLOW_COLUMNS,
+            [
+                {
+                    "code": "600999",
+                    "name": "测试股",
+                    "flow_last_date": "2026-12-11",
+                    "wind_main_net_20d": "400.00",
+                }
+            ],
+        )
         conn = sqlite3.connect(str(db_path))
         try:
             conn.execute("CREATE TABLE bar (kind TEXT, code TEXT, trade_date TEXT)")

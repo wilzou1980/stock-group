@@ -151,7 +151,12 @@ def _model(accounts: tuple[AccountSummary, ...]) -> ReportModel:
     )
 
 
-def _monitor(code: str, line_cents: int, line_type: str) -> MonitorLine:
+def _monitor(
+    code: str,
+    line_cents: int,
+    line_type: str,
+    trigger_status: str = "未触发",
+) -> MonitorLine:
     """构造一行条件监控。
 
     功能：给渲染用例提供有内容的监控行。
@@ -159,6 +164,7 @@ def _monitor(code: str, line_cents: int, line_type: str) -> MonitorLine:
         code: 代码。
         line_cents: 监控线（分）。
         line_type: 线型。
+        trigger_status: 触发状态（2026-12-31 裁定 #4 起逐线分行，必填列）。
     返回：
         MonitorLine 实例。
     异常：无。
@@ -173,6 +179,7 @@ def _monitor(code: str, line_cents: int, line_type: str) -> MonitorLine:
         five_line_cents=line_cents - 300,
         qty=1000,
         trigger_rule="甲：连续 3 日收盘低于线→次日开盘卖；乙：盘中触及 5% 线按该价卖（跳空按开盘价）",
+        trigger_status=trigger_status,
     )
 
 
@@ -207,7 +214,10 @@ def test_monitor_section_present_with_rows() -> None:
     )
     text = render_brief(_model(accounts))
     assert EXPECTED_MONITOR_TITLE in text
-    assert "| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发规则 |" in text
+    assert (
+        "| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发状态 | 触发规则 |" in text
+    )
+    assert "| 未触发 |" in text
     assert "| 600941 | 测试股 |" in text
     assert "吊灯" in text
 
@@ -229,7 +239,10 @@ def test_monitor_section_empty_account_writes_wu() -> None:
     )
     text = render_brief(_model(accounts))
     assert text.count(EXPECTED_MONITOR_TITLE) == 3
-    assert "| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发规则 |" not in text
+    assert (
+        "| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发状态 | 触发规则 |"
+        not in text
+    )
     # 每个子段标题后紧跟「无」（中间只隔一个空行）
     for i in range(3):
         pos = text.find(EXPECTED_MONITOR_TITLE)
@@ -250,7 +263,9 @@ def test_monitors_table_direct_empty_returns_wu() -> None:
     assert brief_mod._monitors_table(empty) == "无"
     with_row = _account("right", "右侧交易员", (_monitor("600930", 424, "止损价"),))
     table = brief_mod._monitors_table(with_row)
-    assert table.startswith("| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发规则 |")
+    assert table.startswith(
+        "| 代码 | 名称 | 监控线 | 线型 | 5% 线 | 数量 | 触发状态 | 触发规则 |"
+    )
     assert "| 600930 | 测试股 |" in table
 
 

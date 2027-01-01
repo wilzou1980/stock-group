@@ -160,8 +160,12 @@ def _flow_a_positive() -> dict[str, str]:
     }
 
 
-def _flow_a_lite_only() -> dict[str, str]:
-    """只够主口径 lite 模式：wind 空，靠东财 20 日净额。"""
+def _flow_no_wind() -> dict[str, str]:
+    """没有 Wind 20 日净额的资金流：wind 列空 → 按新口径为 none/no_source。
+
+    功能：lite 口径已于 2026-12-31 取消，此夹具留作「Wind 缺失且无停牌」样本，
+        其余四列填成正数，验证 M1 不可判时整只落 D（Wind 有值日不设阈值）。
+    """
     return {
         "main_net": "100.00",
         "main_net_5d": "200.00",
@@ -173,7 +177,7 @@ def _flow_a_lite_only() -> dict[str, str]:
 # 12 只票：10 只可交易（进可交易池）+ 1 只 ST + 1 只退市整理（不进池）。
 # 期望表与它们是同一份来源，改了输入必须同步改 EXPECTED，否则用例会红。
 STOCKS: tuple[Stock, ...] = (
-    # 12-03 full / 12-04 lite：两日都靠 Wind 或东财 20 日净额判正 → A
+    # 12-03 full；12-04 无 Wind 20 日净额 → none/no_source（M1 不可判）→ D
     Stock(
         code="000001",
         name="沙箱甲",
@@ -185,7 +189,7 @@ STOCKS: tuple[Stock, ...] = (
         high="11.64",
         low="11.54",
         flow_a=_flow_a_positive(),
-        flow_b=_flow_a_lite_only(),
+        flow_b=_flow_no_wind(),
     ),
     # 12-03 有资金流且 P 只过 P3 → B；12-04 整行没有 → none/no_source 且 D
     Stock(
@@ -380,23 +384,27 @@ EXPECTED: dict[str, dict[str, Expectation]] = {
     DAY_A: {
         "000001": Expectation("A", "A", M1_FULL),
         "000002": Expectation("B", "B", M1_FULL),
-        "000003": Expectation("C", "C", M1_LITE),
+        # Wind 20 日净额列为空 → none/no_source：主口径 M1 不可判 → D；
+        # 对照口径（东财 20 日正）仍为 C
+        "000003": Expectation("D", "C", M1_NONE, none_cause="no_source"),
         # 000004 的 mode 仍是 full（资金流齐全），只是 F 不全 → D
         "000004": Expectation("D", "D", M1_FULL),
         "300001": Expectation("A", "B", M1_FULL),
-        "000006": Expectation("D", "D", M1_LITE),
+        "000006": Expectation("D", "D", M1_NONE, none_cause="no_source"),
         "000007": Expectation("D", "D", M1_NONE, none_cause="suspended"),
         "000008": Expectation("D", "D", M1_NONE, none_cause="no_source"),
         "600001": Expectation("C", "C", M1_FULL, limit="up"),
         "300002": Expectation("D", "D", M1_FULL, limit="down"),
     },
     DAY_B: {
-        "000001": Expectation("A", "A", M1_LITE),
+        # 当日 Wind 20 日净额空 → none/no_source：主口径落 D（对照口径仍 A）
+        "000001": Expectation("D", "A", M1_NONE, none_cause="no_source"),
         "000002": Expectation("D", "D", M1_NONE, none_cause="no_source"),
-        "000003": Expectation("C", "C", M1_LITE),
+        # 对照口径东财 20 日正 → C；主口径 M1 不可判 → D
+        "000003": Expectation("D", "C", M1_NONE, none_cause="no_source"),
         "000004": Expectation("D", "D", M1_FULL),
         "300001": Expectation("A", "B", M1_FULL),
-        "000006": Expectation("D", "D", M1_LITE),
+        "000006": Expectation("D", "D", M1_NONE, none_cause="no_source"),
         "000007": Expectation("D", "D", M1_NONE, none_cause="suspended"),
         "000008": Expectation("D", "D", M1_NONE, none_cause="no_source"),
         "600001": Expectation("C", "C", M1_FULL, limit="up"),
@@ -432,13 +440,17 @@ def expected_summary(day: str) -> dict[str, int]:
         if exp.mode == M1_FULL:
             summary["mode_full"] += 1
         elif exp.mode == M1_LITE:
-            summary["mode_lite"] += 1
-        else:
+            raise AssertionError(
+                f"{M1_LITE} 口径 2026-12-31 已取消，期望表不得再写该模式"
+            )
+        elif exp.mode == M1_NONE:
             summary["mode_none"] += 1
             if exp.none_cause == "suspended":
                 summary["none_suspended"] += 1
             elif exp.none_cause == "no_source":
                 summary["none_no_source"] += 1
+        else:
+            raise AssertionError(f"未知 m1_mode={exp.mode!r}")
         if exp.limit == "up":
             summary["limit_up"] += 1
         elif exp.limit == "down":

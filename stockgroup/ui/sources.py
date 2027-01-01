@@ -681,6 +681,66 @@ def read_pool_counts() -> dict[str, Any]:
     }
 
 
+def watchlist_state(
+    db_path: Path | None = None,
+) -> tuple[str, int, str | None, str | None]:
+    """读派生层库 valuation_watchlist 表的现数，给出三态判定。
+
+    功能：只一条 SQL `SELECT COUNT(*), MAX(as_of) FROM valuation_watchlist`，
+          库文件不存在 / 表不存在 / sqlite3.Error 都归 missing，库可开且表可读
+          再按行数 0 与非 0 分 empty 与 ok。
+    参数：
+        db_path: 派生层库路径；缺省取 config.HUB_DB_PATH（data/stockgroup_hub.db）。
+    返回：
+        (state, rows, as_of, error)：state 为 "ok" | "empty" | "missing"；
+        rows 为行数（missing 时 0）；as_of 为 MAX(as_of)（无则 None）；
+        error 为 missing 的真实原因串（其余态 None）。
+    异常：无（sqlite3.Error 内部消化）。
+    副作用：只读打开库一次，不建表、不写入。
+    """
+    path = config.HUB_DB_PATH if db_path is None else db_path
+    if not path.is_file():
+        return "missing", 0, None, f"库不存在：{path} 文件不存在"
+    try:
+        conn = _open_readonly(path)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*), MAX(as_of) FROM valuation_watchlist"
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return "missing", 0, None, f"读取 valuation_watchlist 失败：{exc}"
+    count = int(row[0] or 0) if row is not None else 0
+    as_of = row[1] if row is not None else None
+    if count == 0:
+        return "empty", 0, as_of, None
+    return "ok", count, as_of, None
+
+
+def read_watchlist_summary() -> dict[str, Any]:
+    """读「观察名单」现数，供交易情况页第 08 段三态渲染。
+
+    功能：路径固定取 config.HUB_DB_PATH 的 valuation_watchlist 表（§13.14），
+          不读 config.DB_PATH、不拿 data/hub 的 CSV 冒充；结果带 state 与真实错误。
+    参数：无（库路径见 watchlist_state）。
+    返回：
+        {"ok": bool, "state": "ok"|"empty"|"missing", "rows": int,
+         "as_of": str|None, "error": str|None}；
+        ok 仅表示状态非 missing（empty 也算读到了库）。
+    异常：无（sqlite3.Error 内部消化）。
+    副作用：只读打开派生层库一次。
+    """
+    state, rows, as_of, error = watchlist_state()
+    return {
+        "ok": state != "missing",
+        "state": state,
+        "rows": rows,
+        "as_of": as_of,
+        "error": error,
+    }
+
+
 def read_table_row_counts() -> dict[str, Any]:
     """读交易类四表与 account 的真实行数，用于如实呈现「有没有数据」。
 
@@ -912,6 +972,7 @@ def collect_snapshot() -> dict[str, Any]:
           "trade_meta": read_trade_data_meta 结果,
           "progress": read_run_progress 结果,
           "gaps": read_gaps_files 结果,
+          "watchlist": read_watchlist_summary 结果（派生层库 valuation_watchlist 三态）,
           "stages": 八阶段名元组,
         }
         两个日期必须分开：as_of 回答「数据到哪天」，run_date 回答「哪一天跑批」。
@@ -939,6 +1000,7 @@ def collect_snapshot() -> dict[str, Any]:
         "trade_meta": read_trade_data_meta(),
         "progress": read_run_progress(run_compact),
         "gaps": read_gaps_files(),
+        "watchlist": read_watchlist_summary(),
         "stages": STAGE_NAMES,
     }
 

@@ -53,6 +53,7 @@ from stockgroup.ui.sources import (
     read_screen,
     read_trader_plans,
     read_trades,
+    read_watchlist_summary,
 )
 
 # ---------- 静态白名单：只有这里列出的路径可被取到，其余一律 404 ----------
@@ -238,6 +239,8 @@ def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
         "equity": read_equity_series(),
         # 首页「最新行情层交付」要的全池 / 可交易池只数（两表当前可能为空）
         "pools": read_pool_counts(),
+        # 交易情况页 08 段观察名单：派生层库 valuation_watchlist 三态现数（§13.14）
+        "watchlist": read_watchlist_summary(),
     }
     return snap
 
