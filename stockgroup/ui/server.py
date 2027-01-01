@@ -79,7 +79,7 @@ _STATIC_CONTENT_TYPES: dict[str, str] = {
 }
 
 # 页面路由 → 渲染函数所用的路由键（渲染层内部再分派）
-PAGE_ROUTES: frozenset[str] = frozenset({"/", "/trading", "/issues"})
+PAGE_ROUTES: frozenset[str] = frozenset({"/", "/index", "/trading", "/issues"})
 
 # /api 只读端点
 API_STATUS_PATH: str = "/api/run-status"

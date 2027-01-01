@@ -2356,6 +2356,7 @@ def _page_issues(snap: dict[str, Any]) -> str:
 
 _PAGE_BUILDERS = {
     "/": _page_index,
+    "/index": _page_index,
     "/trading": _page_trading,
     "/issues": _page_issues,
 }
@@ -2367,7 +2368,7 @@ def render_page(snapshot: dict[str, Any], route: str) -> str:
     功能：三页共用一套快照，分派到各自的构建函数。
     参数：
         snapshot: collect_snapshot() 的返回。
-        route: "/" 或 "/trading" 或 "/issues"。
+        route: "/"、"/index"、"/trading" 或 "/issues"。
     返回：
         整页 HTML 字符串。
     异常：

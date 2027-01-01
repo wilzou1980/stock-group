@@ -11,7 +11,10 @@
 from __future__ import annotations
 
 import sys
+import webbrowser
 from pathlib import Path
+
+from stockgroup.ui import DEFAULT_HOST, DEFAULT_PORT
 
 # 允许从任意工作目录执行本脚本：把仓库根放进模块搜索路径首位
 _ROOT = Path(__file__).resolve().parent
@@ -19,6 +22,41 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from stockgroup.ui.__main__ import cli
+
+
+def _open_browser(argv: list[str]) -> None:
+    """启动前试探默认浏览器，找不到也不影响服务启动。
+
+    功能：遇到 `--port` 时取对应端口，否则用默认端口 8765，
+          尝试打开浏览器到看板首页；本机无图形浏览器时静默跳过。
+    参数：
+        argv: 命令行参数列表（含程序名）。
+    返回：无。
+    异常：无（只捕获 webbrowser 打开失败，不吞用户参数错误）。
+    副作用：可能唤起本机默认浏览器。
+    """
+    port = DEFAULT_PORT
+    for idx, arg in enumerate(argv[1:], start=1):
+        if arg == "--port" and idx + 1 < len(argv):
+            try:
+                port = int(argv[idx + 1])
+            except ValueError:
+                port = DEFAULT_PORT
+            break
+        if arg.startswith("--port="):
+            try:
+                port = int(arg.split("=", 1)[1])
+            except ValueError:
+                port = DEFAULT_PORT
+            break
+    if port <= 0:
+        return
+    url = f"http://{DEFAULT_HOST}:{port}/"
+    try:
+        webbrowser.open(url)
+    except (OSError, RuntimeError) as exc:
+        # 无图形浏览器时只提示，不阻断服务启动，也不静默吞异常
+        print(f"未打开浏览器（{exc}），请手动访问 {url}", flush=True)
 
 
 def main() -> int:
@@ -34,4 +72,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _open_browser(sys.argv)
     raise SystemExit(main())
