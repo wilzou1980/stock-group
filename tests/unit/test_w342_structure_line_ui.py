@@ -180,7 +180,10 @@ def test_read_trader_plans_non_int_structure_line_is_none(tmp_outputs: Path) -> 
 
 
 def test_screen_candidates_header_and_price_formatting() -> None:
-    """A-04：表头含「结构线价（元）」，18812→188.12，None/0→「—」。"""
+    """A-04（W346 改口径后）：三列表头含「结构线价（元）」，18812→188.12，None/0→「—」。
+
+    清单行改取全量明细 A 行，价格仍按 code 匹配交易员候选的 structure_line_cents。
+    """
     rows = [
         {
             "trader_id": "leftlong",
@@ -212,8 +215,21 @@ def test_screen_candidates_header_and_price_formatting() -> None:
             ],
         }
     ]
-    html = render._screen_candidates({"plans": {"traders": rows}})
+    ui = {
+        "plans": {"traders": rows},
+        "screen_a": {
+            "ok": True,
+            "rows": [
+                {"code": "603986", "name": "兆易创新"},
+                {"code": "600000", "name": "浦发银行"},
+                {"code": "600001", "name": "邯郸钢铁"},
+            ],
+        },
+    }
+    html = render._screen_candidates(ui)
     assert "结构线价（元）" in html
+    assert "<th>标的</th><th>档位</th>" in html
+    assert "<th>交易员</th>" not in html
     assert "188.12" in html
     assert "0.00" not in html, "None/0 必须是「—」，不得写 0.00"
     assert html.count("—") >= 2
@@ -222,7 +238,7 @@ def test_screen_candidates_header_and_price_formatting() -> None:
 
 
 def test_screen_candidates_no_tier_a_empty_state_keeps_counts() -> None:
-    """A-05：无 tier=A 时仍写空态与三账户候选数，不升级 tier=''。"""
+    """A-05（W346 改口径后）：明细无 A 行时仍写空态与三账户候选数，不退回候选。"""
     rows = [
         {
             "trader_id": "leftlong",
@@ -242,8 +258,9 @@ def test_screen_candidates_no_tier_a_empty_state_keeps_counts() -> None:
             ],
         }
     ]
-    html = render._screen_candidates({"plans": {"traders": rows}})
-    assert "产物中没有 tier=A 的候选" in html
+    ui = {"plans": {"traders": rows}, "screen_a": {"ok": True, "rows": []}}
+    html = render._screen_candidates(ui)
+    assert "当日没有 A 档标的" in html
     assert "左侧长期持有交易员 1 只" in html
     assert "188.12" not in html, "空态不得出现价格行"
     assert "603986" not in html, "tier='' 不得升级成 A 档"

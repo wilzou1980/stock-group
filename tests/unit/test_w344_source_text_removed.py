@@ -220,6 +220,8 @@ def _ui_data() -> dict[str, Any]:
     """
     return {
         "portfolio": _portfolio(),
+        # W346：A 档清单行改取全量明细 A 行；这里用同一只 600941 作替身
+        "screen_a": {"ok": True, "rows": [{"code": "600941", "name": "中国移动"}]},
         "accounts": {"rows": []},
         "holdings": {"ok": True, "rows": []},
         "trades": {
@@ -419,6 +421,7 @@ def test_empty_states_keep_fact_title_and_counts_without_source_reason() -> None
     snap = _snap()
     ui = snap["ui_data"]
     ui["screen"]["ok"] = False
+    ui["screen_a"] = {"ok": True, "rows": []}
     ui["watchlist"] = {
         "state": "missing",
         "error": "no such table: valuation_watchlist",
@@ -433,7 +436,7 @@ def test_empty_states_keep_fact_title_and_counts_without_source_reason() -> None
     assert "原因：trader_rightlong_产物未落盘" in trading
     assert "。。" not in trading
     screen = render.render_page(snap, "/screen")
-    assert "产物中没有 tier=A 的候选" in screen
+    assert "当日没有 A 档标的" in screen
     for line in (
         "右侧长期持有交易员 0 只",
         "左侧长期持有交易员 0 只",
@@ -446,7 +449,7 @@ def test_empty_states_keep_fact_title_and_counts_without_source_reason() -> None
 
 
 def test_screen_candidates_structure_line_and_empty_counts() -> None:
-    """A-03/A-04：A 档清单保留结构线价列与三账户计数，不升级 tier=''。"""
+    """A-03/A-04（W346 改口径后）：行取全量明细 A 行、价格按 code 匹配；空明细行给计数空态。"""
     snap = _snap()
     screen = render.render_page(snap, "/screen")
     assert "188.12" in screen
@@ -467,9 +470,10 @@ def test_screen_candidates_structure_line_and_empty_counts() -> None:
     assert "300658" not in page
     assert "0.00" not in page
     assert "—" in page
+    ui["screen_a"] = {"ok": True, "rows": []}
     ui["plans"]["traders"][0]["candidates"] = []
     empty_page = render.render_page(snap, "/screen")
-    assert "产物中没有 tier=A 的候选" in empty_page
+    assert "当日没有 A 档标的" in empty_page
     assert "右侧长期持有交易员 0 只" in empty_page
 
 

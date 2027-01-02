@@ -1567,11 +1567,12 @@ def _structure_line_cell(item: dict[str, Any]) -> str:
 
 
 def _screen_candidates(ui: dict[str, Any]) -> str:
-    """渲染 07 A 档清单：三位交易员候选里 tier=A 的标的。
+    """渲染 07 A 档清单：当日全量明细里 tier_main 为 A 的标的。
 
-    功能：逐交易员列出候选总数，再列 tier=A 的代码/名称/档位/结构线价；
-          结构线价取 structure_line_cents 转成两位小数元，None 或 0 显示「—」；
-          无 A 档时如实写无。页面不写「建议买入价」字样。
+    功能：标的行取 ui["screen_a"]["rows"]（全量明细按 CSV 原序筛出的 A 档，
+          只含 code/name）；结构线价按 code 匹配交易员候选的 structure_line_cents
+          转成两位小数元，未匹配、None 或 0 显示「—」；无 A 行时如实写无，
+          并在空态里保留三账户候选计数。页面不写「建议买入价」字样。
     参数：
         ui: ui_data 字典。
     返回：
@@ -1579,34 +1580,43 @@ def _screen_candidates(ui: dict[str, Any]) -> str:
     异常：无。
     副作用：无（纯函数）。
     """
-    rows = []
+    screen_a = ui.get("screen_a") or {}
+    a_rows = screen_a.get("rows") or []
+    # code → 结构线价（整数分）：只取交易员候选自带的值，首个命中为准
+    prices: dict[str, Any] = {}
     counts = []
     for trader in (ui.get("plans") or {}).get("traders") or []:
         candidates = trader.get("candidates") or []
         name = trader.get("trader") or trader.get("trader_id")
         counts.append(f"{name} {len(candidates)} 只")
         for item in candidates:
-            if str(item.get("tier")) != "A":
+            code = item.get("code")
+            if code is None:
                 continue
-            rows.append(
-                "<tr>"
-                f'<td class="cell-strong">{esc(name)}</td>'
-                + _symbol_cell(item.get("code"), item.get("name"))
-                + '<td><span class="badge badge--a">A 档</span></td>'
-                + f'<td class="is-num">{_structure_line_cell(item)}</td>'
-                "</tr>"
-            )
+            prices.setdefault(str(code), item.get("structure_line_cents"))
+    rows = []
+    for item in a_rows:
+        code = item.get("code")
+        rows.append(
+            "<tr>"
+            + _symbol_cell(code, item.get("name"))
+            + '<td><span class="badge badge--a">A 档</span></td>'
+            + f'<td class="is-num">{_structure_line_cell({"structure_line_cents": prices.get(str(code))})}</td>'
+            "</tr>"
+        )
     if not rows:
+        title = "当日没有 A 档标的" if screen_a.get("ok") else "A 档清单暂无数据"
+        body = "；".join(esc(text) for text in counts) + "。" if counts else ""
         return _empty_state(
-            "产物中没有 tier=A 的候选",
-            "；".join(esc(text) for text in counts) + "。",
+            title,
+            body,
             "",
         )
     return _data_table(
         "",
-        ("交易员", "标的", "档位", "结构线价（元）"),
+        ("标的", "档位", "结构线价（元）"),
         rows,
-        numeric_cols=(3,),
+        numeric_cols=(2,),
     )
 
 

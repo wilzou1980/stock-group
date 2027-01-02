@@ -313,9 +313,9 @@ def test_plans_conclusion_sign_color() -> None:
 
 
 def test_candidates_only_tier_a() -> None:
-    """A 档清单只列 tier=A；一个都没有时如实写无，不升级其它候选。
+    """A 档清单行取自全量明细的 A 行；一个都没有时如实写无，不退回候选列表。
 
-    功能：钉住过滤条件与空态措辞。
+    功能：钉住行来源（screen_a.rows）与空态措辞，候选里的 tier 不再决定清单行。
     参数：无。
     返回：无。
     异常：不符即 AssertionError。
@@ -343,10 +343,17 @@ def test_candidates_only_tier_a() -> None:
             "candidates": [{"code": "300658", "name": "延江股份", "tier": ""}],
         },
     ]
-    html = _screen_candidates({"plans": {"traders": rows}})
+    ui = {
+        "plans": {"traders": rows},
+        "screen_a": {"ok": True, "rows": [{"code": "600930", "name": "国投电力"}]},
+    }
+    html = _screen_candidates(ui)
     assert "600930" in html and "300658" not in html
-    empty = _screen_candidates({"plans": {"traders": rows[1:]}})
-    assert "产物中没有 tier=A 的候选" in empty
+    empty = _screen_candidates(
+        {"plans": {"traders": rows}, "screen_a": {"ok": True, "rows": []}}
+    )
+    assert "当日没有 A 档标的" in empty
+    assert "300658" not in empty
 
 
 def test_ban_block_uses_last_five_trade_dates() -> None:

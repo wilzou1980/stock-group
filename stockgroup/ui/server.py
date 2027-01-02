@@ -51,6 +51,7 @@ from stockgroup.ui.sources import (
     read_portfolio_on,
     read_run_progress,
     read_screen,
+    read_screen_a,
     read_trader_plans,
     read_trades,
     read_watchlist_summary,
@@ -236,6 +237,8 @@ def _attach_ui_data(snap: dict[str, Any]) -> dict[str, Any]:
         "portfolio": _latest_portfolio(),
         "trades": read_trades(as_of),
         "screen": read_screen(as_of),
+        # 选股页 07 A 档清单：按当日全量明细 tier_main='A' 展示（W346）
+        "screen_a": read_screen_a(as_of),
         "plans": read_trader_plans(as_of),
         "gates": read_gates(as_of),
         "equity": read_equity_series(),

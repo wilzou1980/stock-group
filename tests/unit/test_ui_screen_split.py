@@ -208,6 +208,8 @@ def _ui_data() -> dict[str, Any]:
     """
     return {
         "portfolio": _portfolio(),
+        # W346：A 档清单行取全量明细 A 行，替身与候选 600941 同码
+        "screen_a": {"ok": True, "rows": [{"code": "600941", "name": "中国移动"}]},
         "holdings": {"ok": True, "rows": []},
         "trades": {
             "ok": True,

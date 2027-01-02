@@ -25,6 +25,8 @@ from typing import Any
 
 from stockgroup import config
 from stockgroup.account.ledger import sell_cost_deduction
+from stockgroup.data import csvio
+from stockgroup.errors import ContractError
 
 # ---------- 常量：全部取自 config，不在本模块重复写死 ----------
 
@@ -1252,6 +1254,39 @@ def read_screen(as_of: str) -> dict[str, Any]:
         "funnel": funnel,
         "error": None,
     }
+
+
+def read_screen_a(as_of: str) -> dict[str, Any]:
+    """读当日全量明细里 tier_main 为 A 的标的，按 CSV 原序返回 code/name。
+
+    功能：只读 data/outputs/<compact>/全量明细_<compact>.csv，取 code/name/tier_main
+          三列，tier_main 去首尾空白后等于 "A" 的行按文件原序收进 rows；
+          缺文件、缺列或解析失败时 ok=False，error 写原因，不猜数、不回退别的来源。
+    参数：
+        as_of: 形如 "2026-12-31" 的带横线交易日。
+    返回：
+        {"ok": bool, "as_of": str, "rows": [{"code": str, "name": str}, ...],
+         "error": str|None}；rows 只含 code/name 两键，顺序与 CSV 一致。
+    异常：无（文件读取与列契约异常内部消化为 ok=False）。
+    副作用：只读一个 CSV 文件，不写盘。
+    """
+    compact = _compact_of(as_of)
+    path = config.OUTPUTS_DIR / compact / f"全量明细_{compact}.csv"
+    if not path.is_file():
+        return {"ok": False, "as_of": as_of, "rows": [], "error": f"文件不存在：{path}"}
+    try:
+        header = list(csvio.read_header(path))
+        for required in ("code", "name", "tier_main"):
+            if required not in header:
+                raise ContractError(f"全量明细缺列 {required}")
+        rows = [
+            {"code": row["code"], "name": row["name"]}
+            for row in csvio.read_csv(path, header)
+            if row["tier_main"].strip() == "A"
+        ]
+    except (ContractError, OSError, UnicodeDecodeError) as exc:
+        return {"ok": False, "as_of": as_of, "rows": [], "error": str(exc)}
+    return {"ok": True, "as_of": as_of, "rows": rows, "error": None}
 
 
 def _normalize_funnel(raw: list[Any]) -> list[dict[str, Any]]:
