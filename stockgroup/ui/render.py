@@ -26,12 +26,12 @@ from typing import Any
 
 from stockgroup import config
 
-# 导航四项：顺序按用户 2027-01-02 拍板（首页 / 交易情况 / 选股 / 异常与待办）
+# 导航四项：顺序与文案按用户 2027-01-02 19:26 下令（持仓情况 / 交易计划 / 候选股票 / 异常情况）
 NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
-    ("01", "/", "首页"),
-    ("02", "/trading", "交易情况"),
-    ("03", "/screen", "选股"),
-    ("04", "/issues", "异常与待办"),
+    ("01", "/", "持仓情况"),
+    ("02", "/trading", "交易计划"),
+    ("03", "/screen", "候选股票"),
+    ("04", "/issues", "异常情况"),
 )
 
 
@@ -459,15 +459,17 @@ _GRID_COLS: tuple[str, ...] = (
 )
 
 
-def _kpis(total: str, market: str, cash: str) -> str:
-    """渲染两段式 KPI：资产总额独占一行，持仓总额与现金并排。
+def _kpis(total: str, market: str, cash: str, profit: str) -> str:
+    """渲染两段式 KPI：资产总额独占一行，持仓总额/现金/浮盈亏三列并排。
 
-    功能：设计规范 §5.2 —— 三列等分时 28px 的金额会被裁，故用两段式：
-          主数字（资产总额）满宽、次数字两列 16px；只写中文标签，不出字段名。
+    功能：用户 2027-01-02 19:26 下令——资产总额（元）独立一行，下面一行
+          持仓总额（元）/ 现金（元）/ 浮盈亏（元）；主数字 28px、次数字 16px，
+          标签只写中文加单位，不出字段名。
     参数：
         total: 已渲染的资产总额（`_money_cell` 的输出）。
         market: 已渲染的持仓总额。
         cash: 已渲染的现金。
+        profit: 已渲染的持仓浮盈亏（`_profit_cell` 的输出，带符号与涨跌色）。
     返回：
         `div.kpis` 的 HTML。
     异常：无。
@@ -476,13 +478,15 @@ def _kpis(total: str, market: str, cash: str) -> str:
     return (
         '<div class="kpis">'
         '<p class="kpi kpi--lead">'
-        '<span class="kpi-label">资产总额</span>'
+        '<span class="kpi-label">资产总额（元）</span>'
         f'<span class="kpi-lead">{total}</span></p>'
-        '<div class="kpi-pair">'
-        '<p class="kpi"><span class="kpi-label">持仓总额</span>'
+        '<div class="kpi-row">'
+        '<p class="kpi"><span class="kpi-label">持仓总额（元）</span>'
         f'<span class="kpi-small">{market}</span></p>'
-        '<p class="kpi"><span class="kpi-label">现金</span>'
+        '<p class="kpi"><span class="kpi-label">现金（元）</span>'
         f'<span class="kpi-small">{cash}</span></p>'
+        '<p class="kpi"><span class="kpi-label">浮盈亏（元）</span>'
+        f'<span class="kpi-small">{profit}</span></p>'
         "</div></div>"
     )
 
@@ -542,29 +546,40 @@ def _grid_row(row: dict[str, Any]) -> str:
 
 
 def _card_meta(rows: Sequence[dict[str, Any]]) -> str:
-    """生成卡头右侧小字：只数与浮盈亏合计。
+    """生成卡头右侧小字：只数。
 
-    功能：正数带「+」并走 `.up`（红），负数带「−」并走 `.down`（绿），
-          0 用正文色——颜色不单独承载信息，符号先说话。
+    功能：用户 2027-01-02 19:26 下令后浮盈亏挪进 KPI 区「浮盈亏（元）」，
+          卡头只留「N 只」；不再显示金额，避免同一数字出现两遍。
     参数：
         rows: 该账户的明细行。
     返回：
-        `span.card__meta-text` 的 HTML（无明细时为「0 只 · 浮盈亏 0.00」）。
+        `span.card__meta-text` 的 HTML（无明细时为「0 只」）。
     异常：无。
     副作用：无（纯函数）。
     """
-    count = len(rows)
-    profit = sum(int(row.get("profit_cents") or 0) for row in rows)
-    if profit > 0:
-        text, cls = f"+{money(profit)}", " up"
-    elif profit < 0:
-        text, cls = f"−{money(-profit)}", " down"
-    else:
-        text, cls = money(0), ""
-    return (
-        f'<span class="card__meta-text">{count} 只 · 浮盈亏 '
-        f'<span class="num{cls}">{text}</span></span>'
-    )
+    return f'<span class="card__meta-text">{len(rows)} 只</span>'
+
+
+def _profit_cell(rows: Sequence[dict[str, Any]]) -> str:
+    """把该账户的持仓浮盈亏合计渲染成 KPI 值。
+
+    功能：任一行缺浮盈亏（`profit_cents` 为 None，如当日无收盘价）时整项
+          显示「—」，绝不拿「部分行的和」或 0 顶替；否则合计后按正负走
+          `_signed_money`（正 + 红、负 − 绿、0 正文色，符号先说话）。
+    参数：
+        rows: 该账户的明细行。
+    返回：
+        `span.num` 的 HTML（None 时为「—」）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    total = 0
+    for row in rows:
+        value = row.get("profit_cents")
+        if value is None:
+            return _money_cell(None)
+        total += int(value)
+    return _signed_money(total)
 
 
 def _holdings_card(
@@ -576,6 +591,7 @@ def _holdings_card(
     total: str,
     market: str,
     cash: str,
+    profit: str,
     body_html: str,
     note: str = "",
 ) -> str:
@@ -587,8 +603,8 @@ def _holdings_card(
         account_id: 账户主键（写成 data-account）。
         title: 交易员显示名。
         badge_html: 来源徽标（快照/重算/不可用）；旧路径可为空串。
-        meta: 卡头右侧小字（只数 · 浮盈亏）。
-        total/market/cash: 三个 KPI 的已渲染值。
+        meta: 卡头右侧小字（只数）。
+        total/market/cash/profit: 四个 KPI 的已渲染值。
         body_html: 明细区 HTML（7 列表、空仓一行、或「该日数据不可用」）。
         note: 不可用原因等一行提示；空串表示不显示。
     返回：
@@ -602,7 +618,11 @@ def _holdings_card(
         '<header class="card__head">'
         f'<h3 class="trader-block__title">{esc(title)}</h3>'
         f'<span class="card__meta">{badge_html}{meta}</span>'
-        "</header>" + _kpis(total, market, cash) + warn + body_html + "</article>"
+        "</header>"
+        + _kpis(total, market, cash, profit)
+        + warn
+        + body_html
+        + "</article>"
     )
 
 
@@ -689,6 +709,7 @@ def _trader_block(
         total=total_cell,
         market=market_cell,
         cash=_money_cell(cash_cents),
+        profit=_profit_cell(rows),
         body_html=_grid_table(f"{title}持仓明细", [_grid_row(row) for row in rows]),
         note=note,
     )
@@ -765,8 +786,10 @@ def _holdings_section(snap: dict[str, Any]) -> str:
 
 
 # 来源标记：中文三态，页面上不出现字段名、函数名或英文状态值（W144）
+# W351（2027-01-02）：用户追加「快照那一行删除」——快照态不再画来源徽标，
+# 只保留重算 / 不可用两态标记（卡头只留「N 只」）。
 _PORTFOLIO_SOURCE_BADGES: dict[str, tuple[str, str]] = {
-    "snapshot": ("ok", "快照"),
+    "snapshot": ("ok", ""),
     "replay": ("running", "重算"),
     "unavailable": ("fail", "不可用"),
 }
@@ -786,7 +809,7 @@ def _portfolio_source_badge(source: Any) -> str:
     副作用：无（纯函数）。
     """
     kind_text = _PORTFOLIO_SOURCE_BADGES.get(str(source or ""))
-    if kind_text is None:
+    if kind_text is None or not kind_text[1]:
         return ""
     return _badge(kind_text[0], kind_text[1])
 
@@ -853,10 +876,12 @@ def _portfolio_trader_block(
         total_cell = _money_cell(account.get("total_asset_cents"))
         market_cell = _money_cell(account.get("market_value_cents"))
         cash_cell = _money_cell(account.get("cash_cents"))
+        profit_cell = _profit_cell(rows)
         body_html = _grid_table(f"{title}持仓明细", [_grid_row(row) for row in rows])
         meta = _card_meta(rows)
     else:
         total_cell = market_cell = cash_cell = _money_cell(None)
+        profit_cell = _money_cell(None)
         body_html = '<p class="card__empty">该日数据不可用</p>'
         meta = ""
     return _holdings_card(
@@ -867,6 +892,7 @@ def _portfolio_trader_block(
         total=total_cell,
         market=market_cell,
         cash=cash_cell,
+        profit=profit_cell,
         body_html=body_html,
         note="" if usable else str(account.get("reason") or ""),
     )
@@ -1001,7 +1027,7 @@ def _page_index(snap: dict[str, Any]) -> str:
     )
     return _shell(
         "/",
-        "首页",
+        "持仓情况",
         _topbar_tools(portfolio, selected, short_day),
         body,
         snap["as_of"],
@@ -1852,7 +1878,12 @@ def _portfolio_account_parts(
                 "usable": False,
                 "badge": badge,
                 "meta": "",
-                "kpis": _kpis(_money_cell(None), _money_cell(None), _money_cell(None)),
+                "kpis": _kpis(
+                    _money_cell(None),
+                    _money_cell(None),
+                    _money_cell(None),
+                    _money_cell(None),
+                ),
                 "rows": [],
                 "note": reason,
             }
@@ -1869,6 +1900,7 @@ def _portfolio_account_parts(
                 _money_cell(item.get("total_asset_cents")),
                 _money_cell(item.get("market_value_cents")),
                 _money_cell(item.get("cash_cents")),
+                _profit_cell(rows),
             ),
             "rows": rows,
             "note": "",
@@ -1903,7 +1935,12 @@ def _legacy_account_parts(ui: dict[str, Any], account_id: str) -> dict[str, Any]
             "usable": False,
             "badge": "",
             "meta": "",
-            "kpis": _kpis(_money_cell(None), _money_cell(None), _money_cell(None)),
+            "kpis": _kpis(
+                _money_cell(None),
+                _money_cell(None),
+                _money_cell(None),
+                _money_cell(None),
+            ),
             "rows": [],
             "note": "account 表无此账户",
         }
@@ -1926,7 +1963,7 @@ def _legacy_account_parts(ui: dict[str, Any], account_id: str) -> dict[str, Any]
         "usable": True,
         "badge": "",
         "meta": _card_meta(rows),
-        "kpis": _kpis(total_cell, market_cell, _money_cell(cash)),
+        "kpis": _kpis(total_cell, market_cell, _money_cell(cash), _profit_cell(rows)),
         "rows": rows,
         "note": note,
     }
@@ -2344,7 +2381,7 @@ def _page_trading(snap: dict[str, Any]) -> str:
     has_trades = bool(_trade_rows(ui))
     kind, label = ("full", "有成交数据") if has_trades else ("none", "暂无成交数据")
     meta_html = f'{_badge(kind, label)}<span class="num">数据日 {esc(as_of)}</span>'
-    return _shell("/trading", "交易情况", meta_html, body, as_of)
+    return _shell("/trading", "交易计划", meta_html, body, as_of)
 
 
 def _page_screen(snap: dict[str, Any]) -> str:
@@ -2369,7 +2406,7 @@ def _page_screen(snap: dict[str, Any]) -> str:
         f"{_badge('full', '选股产物已落盘') if ok else _badge('none', '选股产物未落盘')}"
         f'<span class="num">数据日 {esc(snap["as_of"])}</span>'
     )
-    return _shell("/screen", "选股", meta_html, body, snap["as_of"])
+    return _shell("/screen", "候选股票", meta_html, body, snap["as_of"])
 
 
 # ============ 异常与待办页 ============
@@ -2603,7 +2640,7 @@ def _page_issues(snap: dict[str, Any]) -> str:
         f"{_badge('lite', '存在口径断点') if has_break else _badge('none', '无断点')}"
         f'<span class="num">数据日 {esc(snap["as_of"])}</span>'
     )
-    return _shell("/issues", "异常与待办", meta_html, body, snap["as_of"])
+    return _shell("/issues", "异常情况", meta_html, body, snap["as_of"])
 
 
 # ============ 对外入口 ============

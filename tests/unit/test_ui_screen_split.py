@@ -300,12 +300,13 @@ def _main(page: str) -> str:
 
 
 def test_nav_items_are_four_in_required_order() -> None:
-    """A-01：导航常量恰好四项，顺序为 首页 / 交易情况 / 选股 / 异常与待办。"""
+    """导航常量恰好四项；文案按用户 2027-01-02 19:26 下令（持仓情况 / 交易计划 /
+    候选股票 / 异常情况），路由不变。"""
     assert render.NAV_ITEMS == (
-        ("01", "/", "首页"),
-        ("02", "/trading", "交易情况"),
-        ("03", "/screen", "选股"),
-        ("04", "/issues", "异常与待办"),
+        ("01", "/", "持仓情况"),
+        ("02", "/trading", "交易计划"),
+        ("03", "/screen", "候选股票"),
+        ("04", "/issues", "异常情况"),
     )
 
 
@@ -481,7 +482,7 @@ def test_two_pages_have_no_pagehead_or_footline() -> None:
         assert title in trading, f"/trading 缺区块标题 {title!r}"
     assert trading.count('class="trader-block"') == 9
     assert "数据日" in trading_page, "顶栏数据日短标签应保留"
-    assert "交易情况" in trading_page
+    assert "交易计划" in trading_page
 
     screen_page = render.render_page(_snap(), "/screen")
     screen = _main(screen_page)
@@ -499,4 +500,4 @@ def test_two_pages_have_no_pagehead_or_footline() -> None:
     assert screen.count('<section class="section"') == 4
     assert ">17<" in screen and ">4,315<" in screen
     assert "数据日" in screen_page, "顶栏数据日短标签应保留"
-    assert "选股" in screen_page
+    assert "候选股票" in screen_page

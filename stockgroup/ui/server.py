@@ -938,7 +938,7 @@ class _BoardHandler(BaseHTTPRequestHandler):
             self._send_text(
                 HTTPStatus.NOT_FOUND,
                 '<!doctype html><meta charset="utf-8"><title>404</title>'
-                '<p>没有这个页面。<a href="/">回到首页</a></p>',
+                '<p>没有这个页面。<a href="/">回到持仓情况</a></p>',
             )
         except _OriginRejected:
             self._send_json(

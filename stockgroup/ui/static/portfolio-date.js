@@ -5,8 +5,8 @@
  *   用户在工具条上选一个交易日，前端向只读端点 GET /api/portfolio?date=… 取
  *   当日三个账户的现金、持仓市值、总资产与持仓明细，然后**局部替换**
  *   `#holdingsBody` 里的三块内容——不整页刷新、不改地址栏、不发任何业务写入。
- *   每块标题右侧标出来源：`快照`（当日净值快照）/ `重算`（按流水回放）/
- *   `不可用`（算不出数，三项金额显示破折号，明细写「该日数据不可用」）。
+ *   每块标题右侧标出来源：`重算`（按流水回放）/`不可用`（算不出数，三项金额
+ *   显示破折号，明细写「该日数据不可用」）；快照态不画来源徽标（W351）。
  *
  * 边界：
  *   · 只读：本文件不发 POST，不写库、不写文件；
@@ -22,8 +22,10 @@
   "use strict";
 
   // 来源 → 徽标（中文三态；页面上不出现英文来源值）
+  // W351：快照态不画来源徽标（用户 2027-01-02 追加「快照那一行删除」），
+  // 只保留重算 / 不可用两态标记。
   var BADGES = {
-    snapshot: { kind: "ok", text: "快照" },
+    snapshot: null,
     replay: { kind: "running", text: "重算" },
     unavailable: { kind: "fail", text: "不可用" }
   };
@@ -134,46 +136,106 @@
   }
 
   /**
+   * 该账户的持仓浮盈亏合计（整数分）。
+   *
+   * 功能：与服务端 `_profit_cell` 同口径——任一行 profit_cents 为 null 时返回
+   *       null（浮盈亏显示「—」），不拿部分行的和或 0 顶替。
+   * 参数：
+   *   rows: 该账户明细数组。
+   * 返回：整数分合计，或 null。
+   * 异常：无。
+   * 副作用：无（纯函数）。
+   */
+  function profitSum(rows) {
+    var total = 0;
+    var list = rows || [];
+    for (var i = 0; i < list.length; i += 1) {
+      var value = list[i] && list[i].profit_cents;
+      if (value === null || value === undefined) {
+        return null;
+      }
+      total += Number(value);
+    }
+    return total;
+  }
+
+  /**
+   * 建浮盈亏 KPI 的数字节点（带符号与涨跌色）。
+   *
+   * 功能：正数带「+」走 .up（红）、负数带「−」走 .down（绿）、0 用正文色、
+   *       缺值「—」；与服务端 `_profit_cell`/`_signed_money` 一致。
+   * 参数：
+   *   rows: 该账户明细数组（usable=false 时传 null）。
+   * 返回：span.kpi-small 元素（内含 span.num）。
+   * 异常：无。
+   * 副作用：无（纯构造）。
+   */
+  function profitValue(rows) {
+    var cell = el("span", "kpi-small");
+    var sum = rows === null ? null : profitSum(rows);
+    var num = el("span", "num");
+    if (sum === null) {
+      num.textContent = "—";
+    } else if (sum > 0) {
+      num.className = "num up";
+      num.textContent = "+" + money(sum);
+    } else if (sum < 0) {
+      num.className = "num down";
+      num.textContent = "−" + money(-sum);
+    } else {
+      num.textContent = money(0);
+    }
+    cell.appendChild(num);
+    return cell;
+  }
+
+  /**
    * 建两段式 KPI。
    *
-   * 功能：结构对齐服务端 .kpis——主数字（资产总额）独占一行 28px，
-   *       持仓总额与现金并排 16px；不可用时三处都写破折号。
+   * 功能：结构对齐服务端 .kpis——主数字（资产总额（元））独占一行 28px，
+   *       下面一行持仓总额（元）/ 现金（元）/ 浮盈亏（元）三列 16px；
+   *       不可用时四处都写破折号。
    * 参数：
    *   account: 报表 accounts 里的一项。
    *   usable: 该日是否算得出数（snapshot/replay）。
+   *   rows: 该账户明细数组；不可用时传 null。
    * 返回：div.kpis 元素。
    * 异常：无。
    * 副作用：无（纯构造）。
    */
-  function kpis(account, usable) {
+  function kpis(account, usable, rows) {
     var box = el("div", "kpis");
     var lead = el("p", "kpi kpi--lead");
-    lead.appendChild(el("span", "kpi-label", "资产总额"));
+    lead.appendChild(el("span", "kpi-label", "资产总额（元）"));
     var leadValue = el("span", "kpi-lead");
     leadValue.textContent = money(usable ? account.total_asset_cents : null);
     lead.appendChild(leadValue);
     box.appendChild(lead);
 
-    var pair = el("div", "kpi-pair");
+    var row = el("div", "kpi-row");
     [
-      ["持仓总额", usable ? account.market_value_cents : null],
-      ["现金", usable ? account.cash_cents : null]
+      ["持仓总额（元）", usable ? account.market_value_cents : null],
+      ["现金（元）", usable ? account.cash_cents : null]
     ].forEach(function (item) {
       var cell = el("p", "kpi");
       cell.appendChild(el("span", "kpi-label", item[0]));
       var value = el("span", "kpi-small");
       value.textContent = money(item[1]);
       cell.appendChild(value);
-      pair.appendChild(cell);
+      row.appendChild(cell);
     });
-    box.appendChild(pair);
+    var profitCell = el("p", "kpi");
+    profitCell.appendChild(el("span", "kpi-label", "浮盈亏（元）"));
+    profitCell.appendChild(profitValue(usable ? rows || [] : null));
+    row.appendChild(profitCell);
+    box.appendChild(row);
     return box;
   }
 
   /**
-   * 建卡头右侧小字：只数 · 浮盈亏合计。
+   * 建卡头右侧小字：只数。
    *
-   * 功能：正数带「+」走 .up（红）、负数带「−」走 .down（绿）、0 用正文色；
+   * 功能：浮盈亏已挪进 KPI 区「浮盈亏（元）」，卡头只留「N 只」；
    *       与服务端 .card__meta-text 结构一致。
    * 参数：
    *   rows: 该账户明细数组。
@@ -183,23 +245,7 @@
    */
   function cardMeta(rows) {
     var count = rows ? rows.length : 0;
-    var profit = 0;
-    (rows || []).forEach(function (row) {
-      profit += Number(row && row.profit_cents) || 0;
-    });
-    var wrap = el("span", "card__meta-text", count + " 只 · 浮盈亏 ");
-    var amount = el("span", "num", "");
-    if (profit > 0) {
-      amount.className = "num up";
-      amount.textContent = "+" + money(profit);
-    } else if (profit < 0) {
-      amount.className = "num down";
-      amount.textContent = "−" + money(-profit);
-    } else {
-      amount.textContent = money(0);
-    }
-    wrap.appendChild(amount);
-    return wrap;
+    return el("span", "card__meta-text", count + " 只");
   }
 
 
@@ -330,7 +376,7 @@
     head.appendChild(meta);
     article.appendChild(head);
 
-    article.appendChild(kpis(account || {}, usable));
+    article.appendChild(kpis(account || {}, usable, usable ? rows || [] : null));
 
     if (!usable) {
       var reason = String((account && account.reason) || "").trim();

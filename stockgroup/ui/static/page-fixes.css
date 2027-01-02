@@ -551,7 +551,7 @@ table.data .is-num {
   border-top: 1px solid #dedbd3;
 }
 
-/* ---- §5.2 KPI：主数字独占一行，次数字两列 ---- */
+/* ---- §5.2 KPI：主数字独占一行，次数字三列（持仓总额 / 现金 / 浮盈亏） ---- */
 .kpis {
   display: flex;
   flex-direction: column;
@@ -583,9 +583,9 @@ table.data .is-num {
   overflow-wrap: anywhere;
 }
 
-.kpi-pair {
+.kpi-row {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   padding-top: 8px;
   border-top: 1px solid #efede7;
@@ -610,25 +610,25 @@ table.data .is-num {
 }
 
 .grid colgroup .c-code {
-  width: 45px;
+  width: 10%;
 }
 
 .grid colgroup .c-name {
-  width: 56px;
+  width: 16%;
 }
 
 .grid colgroup .c-qty,
 .grid colgroup .c-cost,
 .grid colgroup .c-last {
-  width: 45px;
+  width: 11%;
 }
 
 .grid colgroup .c-mv {
-  width: 67px;
+  width: 19%;
 }
 
 .grid colgroup .c-pl {
-  width: 76px;
+  width: 22%;
 }
 
 .grid thead th {
@@ -961,4 +961,153 @@ table.data .is-num {
   font-size: var(--text-sm);
   font-weight: var(--weight-bold);
   color: var(--fg-strong);
+}
+
+/* 交易情况页按交易员分组（W333）
+   W350（2027-01-02）：逐页微调卡片内部列宽与比例，只调 CSS，不改 HTML/数字。
+   旧版 .grid colgroup 固定 px 合计 379px，1066 宽下 687px 余量全灌给「名称」列；
+   现在七列按百分比铺满，名称列只占 16%（约 170px），不再吸收余量。
+   下面按 section 的 aria-labelledby 锚点给 /screen、/issues、/trading 的表格定
+   列宽比例（table-layout: fixed 时宽度由表头 th 的 width 决定）。 */
+
+/* /screen 01 分档计数：口径列 30%，A/B/C/D/合计 五列各 14% */
+section[aria-labelledby="screen-counts"] table.data {
+  table-layout: fixed;
+}
+
+section[aria-labelledby="screen-counts"] table.data th:nth-child(1) {
+  width: 30%;
+}
+
+section[aria-labelledby="screen-counts"] table.data th:nth-child(n + 2) {
+  width: 14%;
+}
+
+/* /screen 02 筛选漏斗：层与成因占主宽，进/出/剔除 窄且右对齐（成因 ≥ 40%） */
+section[aria-labelledby="screen-funnel"] table.data {
+  table-layout: fixed;
+}
+
+section[aria-labelledby="screen-funnel"] table.data th:nth-child(1) {
+  width: 18%;
+}
+
+section[aria-labelledby="screen-funnel"] table.data th:nth-child(2),
+section[aria-labelledby="screen-funnel"] table.data th:nth-child(3),
+section[aria-labelledby="screen-funnel"] table.data th:nth-child(4) {
+  width: 8%;
+}
+
+section[aria-labelledby="screen-funnel"] table.data th:nth-child(5) {
+  width: 58%;
+}
+
+/* /screen 03 A 档清单：标的 40% / 档位 20% / 结构线价（元） 40% */
+section[aria-labelledby="screen-a"] table.data {
+  table-layout: fixed;
+}
+
+section[aria-labelledby="screen-a"] table.data th:nth-child(1) {
+  width: 40%;
+}
+
+section[aria-labelledby="screen-a"] table.data th:nth-child(2) {
+  width: 20%;
+}
+
+section[aria-labelledby="screen-a"] table.data th:nth-child(3) {
+  width: 40%;
+}
+
+/* /issues 02 八项断言：说明列 59% 主导，项 22%、状态 10%、阻断下游 9% 收窄 */
+section[aria-labelledby="assert"] table.data {
+  table-layout: fixed;
+}
+
+section[aria-labelledby="assert"] table.data th:nth-child(1) {
+  width: 22%;
+}
+
+section[aria-labelledby="assert"] table.data th:nth-child(2) {
+  width: 10%;
+}
+
+section[aria-labelledby="assert"] table.data th:nth-child(3) {
+  width: 9%;
+}
+
+section[aria-labelledby="assert"] table.data th:nth-child(4) {
+  width: 59%;
+}
+
+/* /issues 03 m1_mode 只数表：段 70% / 只数 30% */
+section[aria-labelledby="mode"] table.data {
+  table-layout: fixed;
+}
+
+section[aria-labelledby="mode"] table.data th:nth-child(1) {
+  width: 70%;
+}
+
+section[aria-labelledby="mode"] table.data th:nth-child(2) {
+  width: 30%;
+}
+
+/* /issues 04 口径沿革时间线：正文限可读行宽（≤760px），日期行保持自然宽度 */
+.timeline .tl__body {
+  max-inline-size: 760px;
+}
+
+/* /trading 历史交易（及当日成交）8 列：日期/标的/方向/数量/成交价/净额/费用/操作类型
+   方向与操作类型不再被拉爆，净额保留足够宽度放两位小数金额 */
+section[aria-labelledby="trade-history"] table.data,
+article[data-block="today"] table.data {
+  table-layout: fixed;
+}
+
+section[aria-labelledby="trade-history"] table.data th:nth-child(1),
+article[data-block="today"] table.data th:nth-child(1) {
+  width: 12%;
+}
+
+section[aria-labelledby="trade-history"] table.data th:nth-child(2),
+article[data-block="today"] table.data th:nth-child(2) {
+  width: 14%;
+}
+
+section[aria-labelledby="trade-history"] table.data th:nth-child(3),
+article[data-block="today"] table.data th:nth-child(3) {
+  width: 9%;
+}
+
+section[aria-labelledby="trade-history"] table.data th:nth-child(4),
+article[data-block="today"] table.data th:nth-child(4) {
+  width: 10%;
+}
+
+section[aria-labelledby="trade-history"] table.data th:nth-child(5),
+article[data-block="today"] table.data th:nth-child(5) {
+  width: 11%;
+}
+
+section[aria-labelledby="trade-history"] table.data th:nth-child(6),
+article[data-block="today"] table.data th:nth-child(6) {
+  width: 16%;
+}
+
+section[aria-labelledby="trade-history"] table.data th:nth-child(7),
+article[data-block="today"] table.data th:nth-child(7) {
+  width: 11%;
+}
+
+section[aria-labelledby="trade-history"] table.data th:nth-child(8),
+article[data-block="today"] table.data th:nth-child(8) {
+  width: 17%;
+}
+
+/* /trading 交易员卡内空态框：一句提示不横跨 1066px，收窄到 420px 并居中 */
+.trader-block > .empty {
+  width: 420px;
+  max-inline-size: 100%;
+  margin-inline: auto;
 }

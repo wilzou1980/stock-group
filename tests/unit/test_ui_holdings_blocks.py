@@ -46,8 +46,13 @@ EXPECTED_HEAD: tuple[str, ...] = (
     "浮盈亏",
 )
 
-# 三个指标名（用户口径，逐字）
-METRIC_LABELS: tuple[str, ...] = ("资产总额", "持仓总额", "现金")
+# 四个指标名（用户 2027-01-02 19:26 口径，逐字，含（元）单位）
+METRIC_LABELS: tuple[str, ...] = (
+    "资产总额（元）",
+    "持仓总额（元）",
+    "现金（元）",
+    "浮盈亏（元）",
+)
 
 # 不许出现在明细表里的列（字段数据里有，但页面不展示）
 FORBIDDEN_HEAD: tuple[str, ...] = ("止损", "颈线", "买入日", "账户", "浮动盈亏")
@@ -221,7 +226,7 @@ def test_renders_one_block_per_trader(three_traders_html: str) -> None:
 
 
 def test_each_block_has_the_three_metrics(three_traders_html: str) -> None:
-    """每块里「资产总额 / 持仓总额 / 现金」各恰好出现一次。"""
+    """每块里「资产总额（元）/ 持仓总额（元）/ 现金（元）/ 浮盈亏（元）」各恰好出现一次。"""
     for account_id in ("leftlong", "right", "rightlong"):
         block = _block(three_traders_html, account_id)
         for label in METRIC_LABELS:
@@ -289,14 +294,14 @@ def test_missing_close_price_yields_dash_not_zero(
     assert "缺当日收盘价，资产总额与持仓总额暂不计算" in block, (
         f"缺少缺价提示：{block[:500]}"
     )
-    # 只看三个指标卡的数值：前两张必须「—」，且不得出现 0.00 顶替
+    # 只看四个指标卡的数值：前两项必须「—」，且不得出现 0.00 顶替
     values = [
         re.sub(r"<[^>]+>", "", cell).strip()
         for cell in re.findall(
             r'<span class="kpi-(?:lead|small)">(.*?)</span>', block, re.DOTALL
         )
     ]
-    assert len(values) == 3, f"应渲染三张指标卡：{values}"
+    assert len(values) == 4, f"应渲染四个指标值：{values}"
     assert values[0] == "—", f"资产总额应为「—」：{values}"
     assert values[1] == "—", f"持仓总额应为「—」：{values}"
     assert "0.00" not in values[0] and "0.00" not in values[1], (

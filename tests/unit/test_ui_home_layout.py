@@ -269,15 +269,34 @@ def test_detail_table_is_seven_fixed_columns(page_html: str, css_text: str) -> N
 
     cols = re.findall(r'<col class="(c-[a-z]+)">', block)
     assert cols == ["c-code", "c-name", "c-qty", "c-cost", "c-last", "c-mv", "c-pl"]
-    for width, name in (
-        ("45px", ".c-code"),
-        ("56px", ".c-name"),
-        ("67px", ".c-mv"),
-        ("76px", ".c-pl"),
+    # W350（2027-01-02）：旧口径按固定 px 定宽（45/56/45/45/45/67/76=379px），
+    # 在 1066 内容宽下 687px 余量全灌给「名称」列；现改为按百分比铺满，
+    # 名称列只占 16% 且不再吸收余量。这里按新口径断言七列百分比合计 100%。
+    widths = {}
+    for name, cls in (
+        ("c-code", ".c-code"),
+        ("c-name", ".c-name"),
+        ("c-qty", ".c-qty"),
+        ("c-cost", ".c-cost"),
+        ("c-last", ".c-last"),
+        ("c-mv", ".c-mv"),
+        ("c-pl", ".c-pl"),
     ):
-        assert re.search(
-            rf"\.grid colgroup {re.escape(name)} \{{\s*width: {width};", css_text
-        ), f"{name} 应定宽 {width}"
+        if name in ("c-qty", "c-cost", "c-last"):
+            match = re.search(
+                r"\.grid colgroup \.c-qty,\s*\.grid colgroup \.c-cost,\s*"
+                r"\.grid colgroup \.c-last \{\s*width: (\d+)%;",
+                css_text,
+            )
+        else:
+            match = re.search(
+                rf"\.grid colgroup {re.escape(cls)} \{{\s*width: (\d+)%;", css_text
+            )
+        assert match is not None, f"{name} 应按百分比定宽"
+        widths[name] = int(match.group(1))
+    assert sum(widths.values()) == 100, f"七列百分比应合计 100%，实际 {widths}"
+    assert widths["c-name"] == 16, "名称列应只占 16%，不再吸收余量"
+    assert widths["c-name"] >= 8, "名称列不得窄于 8%（约 90px，4 字名不截断）"
     assert "font-size: 13px" in css_text
     assert "height: 32px" in css_text
     assert "border-collapse: collapse" in css_text
@@ -292,9 +311,16 @@ def test_empty_account_is_one_colspan_row(page_html: str) -> None:
 
 
 def test_kpi_is_two_stage(page_html: str, css_text: str) -> None:
-    """§5.2：资产总额 28px 独占一行，持仓总额/现金 16px 两列，且不印字段名。"""
+    """资产总额（元）28px 独占一行；持仓总额（元）/ 现金（元）/ 浮盈亏（元）
+    16px 三列（用户 2027-01-02 19:26 下令），且不印字段名。"""
     assert page_html.count('class="kpi kpi--lead"') == 3, "每张卡一个主数字"
-    assert page_html.count('class="kpi-small"') == 6, "每张卡两个次数字"
+    assert page_html.count('class="kpi-small"') == 9, "每张卡三个次数字"
+    assert page_html.count('class="kpi-row"') == 3, "每张卡一行三列次数字"
+    for label in ("资产总额（元）", "持仓总额（元）", "现金（元）", "浮盈亏（元）"):
+        assert page_html.count(f">{label}<") == 3, f"{label} 应在三张卡各出现一次"
+    heads = re.findall(r'<span class="card__meta">(.*?)</span></header>', page_html)
+    assert len(heads) == 3, "每张卡应有一个卡头小字"
+    assert all("浮盈亏" not in head for head in heads), "卡头只留只数，不再放浮盈亏"
     assert ".kpi-lead" in css_text and "font-size: 28px" in css_text
     assert "font-size: 16px" in css_text
     assert "metric__" not in page_html, "旧的三列指标卡结构必须全部移除"

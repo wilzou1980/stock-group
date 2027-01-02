@@ -1079,10 +1079,10 @@ def test_redirect_outputs_isolates_db_tmp_and_collect(
 @pytest.mark.parametrize(
     ("path", "title_fragment"),
     [
-        ("/", "首页"),
-        ("/trading", "交易情况"),
-        ("/screen", "选股"),
-        ("/issues", "异常与待办"),
+        ("/", "持仓情况"),
+        ("/trading", "交易计划"),
+        ("/screen", "候选股票"),
+        ("/issues", "异常情况"),
     ],
 )
 def test_pages_render(

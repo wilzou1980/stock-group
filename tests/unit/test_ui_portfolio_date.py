@@ -269,13 +269,14 @@ def test_rejected_dates_return_400(
 
 
 def test_snapshot_day_blocks_match_api_numbers(portfolio_db: Path) -> None:
-    """快照日：三块数字与接口值逐一相等，且来源标记是「快照」。"""
+    """快照日：三块数字与接口值逐一相等，且卡头不再画「快照」来源徽标（W351）。"""
     payload = ui_sources.read_portfolio_on(SNAPSHOT_DATE)
     assert payload["ok"] is True
     html = render._portfolio_blocks(payload)
     left = {row["account_id"]: row for row in payload["accounts"]}["leftlong"]
     assert left["source"] == "snapshot"
-    assert '<span class="badge badge--ok">快照</span>' in html
+    assert "快照" not in html, "W351：快照态不再输出来源徽标"
+    assert render._portfolio_source_badge("snapshot") == "", "快照态徽标应为空串"
     assert render._money_cell(left["total_asset_cents"]).strip() in html
     assert render._money_cell(left["market_value_cents"]).strip() in html
 
@@ -315,8 +316,8 @@ def test_unavailable_day_shows_badge_and_dashes() -> None:
     assert '<span class="badge badge--fail">不可用</span>' in html
     assert "该日数据不可用" in html
     assert "缺当日收盘价" in html
-    # 三个指标卡必须是「—」，且页面里不许出现 0 或 0.00 顶替缺数
-    assert html.count("—") == 3, html
+    # 四个指标卡必须是「—」，且页面里不许出现 0 或 0.00 顶替缺数
+    assert html.count("—") == 4, html
     assert ">0<" not in html, "不可用日不许把缺失的金额写成 0"
     assert "0.00" not in html, "不可用日不许把缺失的金额写成 0.00"
 
