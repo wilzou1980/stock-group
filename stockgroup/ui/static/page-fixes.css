@@ -942,3 +942,14 @@ table.data .is-num {
   padding: 2px var(--space-2);
   border-radius: var(--radius-pill);
 }
+
+/* 交易情况页按交易员分组（W333）
+   三个主区块内每账户一张卡，卡内用小标题分隔「当日成交」「当前持仓」子块。
+   卡片外壳沿用首页 .trader-block（外层 .cards 单列），只补卡内小标题；
+   字号/字重/颜色一律取 tokens.css 变量，不写死色值。 */
+.group-label {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+  color: var(--fg-strong);
+}

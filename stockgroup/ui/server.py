@@ -1,6 +1,6 @@
 """本机看板 HTTP 服务：只绑回环、只读静态、唯一写入口。
 
-功能：用 Python 标准库 `http.server` 提供三页只读看板与两个只读 `/api` 端点；
+功能：用 Python 标准库 `http.server` 提供四页只读看板与两个只读 `/api` 端点；
       唯一的写入口 POST /api/run 以 `subprocess` 调用
       `python -m stockgroup run <最新交易日> --commit` 真跑流水线并落库，
       并发第二个请求返回 409，
@@ -79,7 +79,9 @@ _STATIC_CONTENT_TYPES: dict[str, str] = {
 }
 
 # 页面路由 → 渲染函数所用的路由键（渲染层内部再分派）
-PAGE_ROUTES: frozenset[str] = frozenset({"/", "/index", "/trading", "/issues"})
+PAGE_ROUTES: frozenset[str] = frozenset(
+    {"/", "/index", "/trading", "/screen", "/issues"}
+)
 
 # /api 只读端点
 API_STATUS_PATH: str = "/api/run-status"

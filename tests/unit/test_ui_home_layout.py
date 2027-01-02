@@ -216,7 +216,7 @@ def test_home_has_rail_and_no_topbar_nav(page_html: str) -> None:
     assert page_html.count('<header class="topbar">') == 1, "顶栏应恰好 1 个"
     assert 'class="app"' in page_html, "整页骨架应恢复 .app 两栏（竖栏 + 主区）"
     assert 'class="rail"' in page_html, "应恢复左侧竖栏 nav.rail"
-    assert page_html.count('class="rail__link"') == 3, "导航应恰好 3 条"
+    assert page_html.count('class="rail__link"') == 4, "导航应恰好 4 条"
     assert page_html.count('aria-current="page"') == 1, "当前页标记应恰好 1 处"
     assert 'class="rail__brand"' in page_html, "竖栏缺品牌"
     assert 'class="rail__foot"' in page_html, "竖栏缺底部脚注"

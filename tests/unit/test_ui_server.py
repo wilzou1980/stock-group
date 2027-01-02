@@ -1073,7 +1073,7 @@ def test_redirect_outputs_isolates_db_tmp_and_collect(
     _assert_db_not_real()
 
 
-# ============ 四、三页路由与空态 ============
+# ============ 四、四页路由与空态 ============
 
 
 @pytest.mark.parametrize(
@@ -1081,13 +1081,14 @@ def test_redirect_outputs_isolates_db_tmp_and_collect(
     [
         ("/", "首页"),
         ("/trading", "交易情况"),
+        ("/screen", "选股"),
         ("/issues", "异常与待办"),
     ],
 )
 def test_pages_render(
     running_server: tuple[str, int], path: str, title_fragment: str
 ) -> None:
-    """三页都能以 text/html 渲染，且页面标题含各自页名。"""
+    """四页都能以 text/html 渲染，且页面标题含各自页名。"""
     _host, port = running_server
     status, headers, payload = _request(port, "GET", path)
     assert status == 200, f"{path} 必须 200，实际 {status}"
@@ -1102,7 +1103,7 @@ def test_pages_render(
 def test_pages_carry_no_fabricated_values(running_server: tuple[str, int]) -> None:
     """页面不得出现原型里的排版示例值——没有真数据就只能空态。"""
     _host, port = running_server
-    for path in ("/", "/trading", "/issues"):
+    for path in ("/", "/trading", "/screen", "/issues"):
         _status, _headers, payload = _request(port, "GET", path)
         text = payload.decode("utf-8")
         for fake in PROTOTYPE_FAKE_VALUES:
@@ -1122,7 +1123,7 @@ def test_pages_declare_empty_state(running_server: tuple[str, int]) -> None:
     """
     _host, port = running_server
     markers = ("暂无", "空态", "未接入", "未落盘", "未生成", "0 行")
-    for path in ("/", "/trading", "/issues"):
+    for path in ("/", "/trading", "/screen", "/issues"):
         _status, _headers, payload = _request(port, "GET", path)
         text = payload.decode("utf-8")
         # W149：首页有真数据时不再写「0 行」这类空态话术，改由 KPI 主数字坐实，
@@ -1138,12 +1139,12 @@ def test_pages_declare_empty_state(running_server: tuple[str, int]) -> None:
 
 
 def test_nav_marks_current_page(running_server: tuple[str, int]) -> None:
-    """导航三项、当前页恰好一个 aria-current。"""
+    """导航四项、当前页恰好一个 aria-current。"""
     _host, port = running_server
-    for path in ("/", "/trading", "/issues"):
+    for path in ("/", "/trading", "/screen", "/issues"):
         _status, _headers, payload = _request(port, "GET", path)
         text = payload.decode("utf-8")
-        assert text.count('class="rail__link"') == 3, f"{path} 导航必须恰好 3 项"
+        assert text.count('class="rail__link"') == 4, f"{path} 导航必须恰好 4 项"
         assert text.count('aria-current="page"') == 1, f"{path} 当前页标记必须恰好 1 处"
 
 
@@ -1231,7 +1232,7 @@ def test_badges_used_by_pages_are_all_defined(running_server: tuple[str, int]) -
     # 判定必须锚到大括号，否则 `.badge--idleX` 会让 `.badge--idle` 子串误命中
     # （实测：改成 .badge--idleX 后，用 `in` 判定的版本仍然绿，是假通过）。
     # 允许种类名与大括号之间任意空白：app.css 里 `.badge--exit-stoploss   {` 是三空格。
-    for page in ("/", "/trading", "/issues"):
+    for page in ("/", "/trading", "/screen", "/issues"):
         status, _headers, payload = _request(port, "GET", page)
         assert status == 200, f"{page} 必须 200，实际 {status}"
         html = payload.decode("utf-8")
@@ -1363,7 +1364,7 @@ def test_page_marks_data_date_and_run_date(running_server: tuple[str, int]) -> N
     assert main is not None, "首页缺少正文容器"
     assert "数据日" not in main.group(1), "首页正文不应再写数据日"
 
-    for path in ("/trading", "/issues"):
+    for path in ("/trading", "/screen", "/issues"):
         _status, _headers, payload = _request(port, "GET", path)
         text = payload.decode("utf-8")
         assert "数据日" in text, f"{path} 缺「数据日」标注"

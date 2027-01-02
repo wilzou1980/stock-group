@@ -105,9 +105,9 @@ def test_static_serves_run_panel_js(running_server: tuple[str, int]) -> None:
 
 
 def test_three_pages_include_script_and_dialog(running_server: tuple[str, int]) -> None:
-    """三页都要引入外部脚本并带弹窗骨架，且不再出现「尚未引入前端脚本」。"""
+    """四页都要引入外部脚本并带弹窗骨架，且不再出现「尚未引入前端脚本」。"""
     _host, port = running_server
-    for path in ("/", "/trading", "/issues"):
+    for path in ("/", "/trading", "/screen", "/issues"):
         status, _headers, payload = _request(port, "GET", path)
         assert status == 200, f"{path} 必须 200，实际 {status}"
         text = payload.decode("utf-8")
@@ -301,8 +301,8 @@ def test_w184_dialog_html_has_no_stage_list_or_extra_copy(
     # 检查态节点保留
     assert 'id="runChecking"' in html, "弹窗缺检查态节点"
     assert "正在检查今天的数据是否已更新" in html, "检查态提示文案须保留"
-    # 三个页面共用同一弹窗骨架
-    for path in ("/trading", "/issues"):
+    # 四个页面共用同一弹窗骨架
+    for path in ("/trading", "/screen", "/issues"):
         s2, _h2, p2 = _request(port, "GET", path)
         assert s2 == 200
         t2 = p2.decode("utf-8")

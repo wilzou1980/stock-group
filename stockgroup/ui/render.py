@@ -1,4 +1,4 @@
-"""页面渲染：把只读快照渲染成三页 HTML（服务端拼接，无模板引擎）。
+"""页面渲染：把只读快照渲染成四页 HTML（服务端拼接，无模板引擎）。
 
 功能：提供 render_page(snapshot, route) 与 render_run_status(...)，
       输出整页 HTML 与 /api 的 JSON 文本。
@@ -11,7 +11,7 @@
   · 样式全部走 /static 下的既有设计资产（tokens.css / prototypes/app.css），
     页内不内联任何十六进制颜色，满足需求 C-03。
   · 所有数字来自 snapshot，拿不到就渲染空态；本模块不出现任何写死的业务数值。
-  · 三个页面的骨架照抄原型 v3.0 的 `.app > .rail + .main` 布局与区块编号。
+  · 四个页面的骨架照抄原型 v3.0 的 `.app > .rail + .main` 布局与区块编号。
 
 依据：`docs/设计/UI设计方案_20261205.md`；
       `docs/设计/prototypes/00-首页.html` / `01-交易情况.html` / `02-异常与待办.html`。
@@ -26,11 +26,12 @@ from typing import Any
 
 from stockgroup import config
 
-# 导航三项：顺序与原型一致，第四项「各 Bot 工作情况页」用户尚未要求落地，故只放三项
+# 导航四项：顺序按用户 2027-01-02 拍板（首页 / 交易情况 / 选股 / 异常与待办）
 NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("01", "/", "首页"),
     ("02", "/trading", "交易情况"),
-    ("03", "/issues", "异常与待办"),
+    ("03", "/screen", "选股"),
+    ("04", "/issues", "异常与待办"),
 )
 
 
@@ -137,22 +138,25 @@ def _empty_state(title: str, body: str, sql: str) -> str:
     )
 
 
-def _section_head(num: str, title: str, note: str) -> str:
+def _section_head(num: str, title: str, note: str, anchor: str = "") -> str:
     """渲染区块标题行。
 
-    功能：统一「编号 + 标题 + 右侧说明」三段结构。
+    功能：统一「编号 + 标题 + 右侧说明」三段结构；传 anchor 时给 h2 落 id，
+          供外层 section 的 aria-labelledby 指向（不传时输出与旧版一致）。
     参数：
         num: 区块编号，如 "01"。
         title: 区块标题。
         note: 右侧一行说明。
+        anchor: 可选的标题元素 id（与 section 的 aria-labelledby 对应）。
     返回：
         区块标题 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
+    id_attr = f' id="{esc(anchor)}"' if anchor else ""
     return (
         '<div class="section__head">'
-        f'<h2 class="section__title"><span class="section__num">{esc(num)}</span>{esc(title)}</h2>'
+        f'<h2 class="section__title"{id_attr}><span class="section__num">{esc(num)}</span>{esc(title)}</h2>'
         f'<span class="section__note">{esc(note)}</span>'
         "</div>"
     )
@@ -203,13 +207,13 @@ def _topbar(title: str, tools: str) -> str:
 
 
 def _rail(current: str) -> str:
-    """渲染左侧竖栏导航（三页共用）。
+    """渲染左侧竖栏导航（四页共用）。
 
-    功能：需求单 2026-12-21 §一.1 / 验收 A-01 要求菜单改回左侧列表：
-          品牌「stockgroup」、副标题「A 股每日复盘」、三条导航链接
-          （首页 / 交易情况 / 异常与待办）、当前页 `aria-current="page"`、
-          底部脚注「本机看板 · 默认只读 / 127.0.0.1」。外观直接复用
-          app.css 的 `.rail*` 规则，不在补丁里重写。
+    功能：需求单 2026-12-21 §一.1 要求菜单改回左侧列表；需求单 2027-01-02
+          把导航扩成四条（首页 / 交易情况 / 选股 / 异常与待办）：
+          品牌「stockgroup」、副标题「A 股每日复盘」、当前页
+          `aria-current="page"`、底部脚注「本机看板 · 默认只读 / 127.0.0.1」。
+          外观直接复用 app.css 的 `.rail*` 规则，不在补丁里重写。
     参数：
         current: 当前路由，决定 `aria-current="page"` 落在哪条链接上。
     返回：
@@ -345,9 +349,9 @@ def _shell(
 ) -> str:
     """套上整页骨架（跳过链接 + 左侧竖栏 + 顶栏 + 正文 + 数据更新弹窗）。
 
-    功能：三页共用的外层结构：左侧竖栏（`_rail`）+ 主区（顶栏工具区 +
+    功能：四页共用的外层结构：左侧竖栏（`_rail`）+ 主区（顶栏工具区 +
           正文）。需求单 2026-12-21 §一.1 把导航从顶栏横排改回左侧竖栏。
-          弹窗骨架三页都带，供右下角按钮与后续扩展复用。
+          弹窗骨架四页都带，供右下角按钮与后续扩展复用。
     参数：
         route: 当前路由，供导航高亮。
         title: 页面标题（用于 <title>）。
@@ -1336,25 +1340,27 @@ def _curve_card(ui: dict[str, Any]) -> str:
 
 
 def _trades_table(
-    ui: dict[str, Any], caption: str, only_as_of: str | None = None
+    ui: dict[str, Any],
+    caption: str,
+    only_as_of: str | None = None,
+    only_account: str | None = None,
 ) -> str:
     """渲染成交流水表（trade 表真实行）。
 
     功能：逐行给出日期、标的、方向、数量、成交价、净额/成本、费用、操作类型；
-          可按交易日过滤出「当日成交」。
+          可按交易日筛出「当日成交」、按账户筛出「该交易员的历史成交」。
     参数：
         ui: ui_data 字典。
         caption: 表格说明。
         only_as_of: 只保留该交易日的行；None 表示全部。
+        only_account: 只保留该账户的行；None 表示全部。
     返回：
         表格 HTML；无匹配行时返回空串。
     异常：无。
     副作用：无（纯函数）。
     """
     rows = []
-    for row in (ui.get("trades") or {}).get("rows") or []:
-        if only_as_of is not None and str(row.get("trade_date")) != only_as_of:
-            continue
+    for row in _trade_rows(ui, only_as_of=only_as_of, only_account=only_account):
         net = row.get("net_proceeds_cents")
         if net is None:
             net = row.get("cost_total_cents")
@@ -1458,67 +1464,6 @@ def _plans_as_of(ui: dict[str, Any]) -> str:
         if trader.get("as_of"):
             return str(trader["as_of"])
     return "—"
-
-
-def _order_row(
-    trader: dict[str, Any], order: dict[str, Any], side: str, kind: Any
-) -> str:
-    """拼一条挂单表格行。
-
-    功能：统一的卖出/买入行结构；价格与数量按数字列渲染，说明列给出 reason。
-    参数：
-        trader: 该笔所属的交易员条目。
-        order: 单条挂单字典。
-        side: "卖出" 或 "买入"。
-        kind: 卖出取 op_type/close_reason，买入取 plan。
-    返回：
-        <tr> 字符串。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    name = trader.get("trader") or trader.get("trader_id")
-    return (
-        "<tr>"
-        f'<td class="cell-strong">{esc(name)}</td>'
-        f"<td>{esc(side)}</td>"
-        + _symbol_cell(order.get("code"), order.get("name"))
-        + f"<td>{esc(kind)}</td>"
-        f'<td class="is-num">{_thousands(order.get("qty"))}</td>'
-        f'<td class="is-num">{money(order.get("price_cents"))}</td>'
-        f'<td class="is-mono">{esc(order.get("exec_date"))}</td>'
-        f"<td>{esc(order.get('reason'))}</td>"
-        "</tr>"
-    )
-
-
-def _plans_orders(ui: dict[str, Any]) -> str:
-    """渲染 04 次日挂单计划：三份 trader 产物的 orders。
-
-    功能：卖出单标 op_type 与 close_reason，买入单标 plan；deferred 单标注「顺延」。
-    参数：
-        ui: ui_data 字典。
-    返回：
-        表格 HTML；三份都无挂单时返回空串。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    rows = []
-    for trader in (ui.get("plans") or {}).get("traders") or []:
-        for order in trader.get("sell_orders") or []:
-            kind = str(order.get("op_type") or "")
-            reason = str(order.get("close_reason") or order.get("reason") or "")
-            rows.append(_order_row(trader, order, "卖出", f"{kind} {reason}".strip()))
-        for order in trader.get("buy_orders") or []:
-            plan = str(order.get("plan") or "")
-            if order.get("deferred"):
-                plan = f"{plan} · 顺延".strip()
-            rows.append(_order_row(trader, order, "买入", plan))
-    return _data_table(
-        "来源：三份 trader 产物的 orders · 卖单标 op_type/close_reason，买单标 plan",
-        ("交易员", "方向", "标的", "类型/计划", "数量", "价格", "执行日", "说明"),
-        rows,
-        numeric_cols=(4, 5),
-    )
 
 
 def _screen_row(label: str, counts: dict[str, Any]) -> str:
@@ -1740,93 +1685,6 @@ def _holdings_exit_block(ui: dict[str, Any]) -> str:
 # ============ 交易情况页 ============
 
 
-def _trading_sections_open(
-    ui: dict[str, Any],
-    as_of: str,
-    accounts_block: str,
-    accounts_note: str,
-) -> list[str]:
-    """拼交易情况页 01–04（结论 / 账户 / 当日操作 / 挂单） 区块。
-
-    功能：按原型信息架构逐区块给出「有真实来源就填、没有就空态并写明为什么空」。
-          分段只为单函数不超 60 行（代码规范 D-05 硬约束），顺序与文案须与拆分前逐字一致。
-    参数：
-        ui: server 注入的真实数据块。
-        as_of: 数据日（用于筛「当日成交」）。
-        accounts_block: 02 分账户区块 HTML。
-        accounts_note: 02 区块副标题。
-    返回：本段的区块 HTML 列表。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    return [
-        f'<section class="section" aria-labelledby="s1">{_section_head("01", "当日结论", "来源：三份 trader 产物摘要")}'
-        + (
-            _plans_conclusion(ui)
-            or _empty(
-                "交易员计划产物未落盘",
-                '三份 <span class="num">trader_&lt;id&gt;_&lt;日期&gt;.json</span> 都没读到，'
-                "故无当日结论。不展示任何示例金额。",
-            )
-        )
-        + "</section>",
-        f'<section class="section" aria-labelledby="s2">{_section_head("02", "分账户明细", accounts_note)}{accounts_block}</section>',
-        f'<section class="section" aria-labelledby="s3">{_section_head("03", "当日操作", "成交判定：买当日最低≤挂单价 / 卖当日最高≥挂单价")}'
-        + (
-            _trades_table(ui, f"来源：trade 表 · 本交易日 {as_of}", only_as_of=as_of)
-            or _empty(
-                "当日无成交记录",
-                f'<span class="num">trade</span> 表本交易日（{esc(as_of)}）0 行。',
-            )
-        )
-        + "</section>",
-        f'<section class="section" aria-labelledby="s4">{_section_head("04", "次日挂单计划", "挂单由交易员上报，Chief 事后核对")}'
-        + (
-            _plans_orders(ui)
-            or _empty(
-                "三份产物当日均无挂单",
-                '三份 trader 产物的 <span class="num">orders</span> 都是空数组，'
-                "即当日三位交易员没有新增卖出/买入挂单。",
-            )
-        )
-        + "</section>",
-    ]
-
-
-def _trading_sections_screen(
-    ui: dict[str, Any],
-) -> list[str]:
-    """拼交易情况页 05–08（选股结果 / 漏斗 / A 档 / 观察名单） 区块。
-
-    功能：按原型信息架构逐区块给出「有真实来源就填、没有就空态并写明为什么空」。
-          分段只为单函数不超 60 行（代码规范 D-05 硬约束），顺序与文案须与拆分前逐字一致。
-    参数：
-        ui: server 注入的真实数据块。
-    返回：本段的区块 HTML 列表。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    return [
-        f'<section class="section" aria-labelledby="s5">{_section_head("05", "选股结果 · 口径选择", "切换会改变下方全部数字")}'
-        + (
-            _screen_counts(ui)
-            or _empty_state(
-                "当日 screen 产物未落盘",
-                '<span class="num">screen_&lt;日期&gt;.json</span> 读不到，故不显示分档数字。'
-                "不拿旧日期数字顶替。",
-                "数据日 screen_<YYYYMMDD>.json → 未生成",
-            )
-        )
-        + "</section>",
-        f'<section class="section" aria-labelledby="s6">{_section_head("06", "筛选取舍漏斗", "每一层剔除数量必须闭合到 A+B+C+D")}'
-        + _funnel_block(ui)
-        + "</section>",
-        f'<section class="section" aria-labelledby="s7">{_section_head("07", "A 档清单（可买）", "按资金流强度降序")}'
-        + _screen_candidates(ui)
-        + "</section>",
-    ]
-
-
 def _watchlist_parts(
     ui: dict[str, Any],
 ) -> tuple[str, int, str | None, str | None]:
@@ -1898,199 +1756,639 @@ def _watchlist_block(ui: dict[str, Any]) -> str:
     )
 
 
-def _trading_sections_book(
-    ui: dict[str, Any],
-    blank_sql: str,
-) -> list[str]:
-    """拼交易情况页 08–13（观察名单 / 持仓离场线 / 禁买期 / 流水 / 分批 / 空态说明） 区块。
+# ============ 选股页 / 交易情况页 ============
 
-    功能：按原型信息架构逐区块给出「有真实来源就填、没有就空态并写明为什么空」。
-          分段只为单函数不超 60 行（代码规范 D-05 硬约束），顺序与文案须与拆分前逐字一致。
+
+def _trade_rows(
+    ui: dict[str, Any],
+    *,
+    only_as_of: str | None = None,
+    only_account: str | None = None,
+) -> list[dict[str, Any]]:
+    """筛出成交流水行（可按交易日、账户过滤）。
+
+    功能：统一 trade 表行过滤口径，供表格渲染与分组计数共用；
+          行不是字典时跳过，字段缺失按原值比较，不猜值。
     参数：
-        ui: server 注入的真实数据块。
-        blank_sql: 四表行数的一句话（空态脚注）。
-    返回：本段的区块 HTML 列表。
+        ui: ui_data 字典。
+        only_as_of: 只留该交易日；None 表示不过滤。
+        only_account: 只留该账户；None 表示不过滤。
+    返回：
+        命中的成交行列表（保持读取器给的倒序）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    rows: list[dict[str, Any]] = []
+    for row in (ui.get("trades") or {}).get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        if only_as_of is not None and str(row.get("trade_date")) != only_as_of:
+            continue
+        if only_account is not None and str(row.get("account_id")) != only_account:
+            continue
+        rows.append(row)
+    return rows
+
+
+def _trader_group(
+    account_id: str,
+    title: str,
+    meta_html: str,
+    body_html: str,
+    block: str,
+) -> str:
+    """渲染某一主区块内的一位交易员分组卡。
+
+    功能：交易情况页三块主内容都按三账户分组，组卡沿用首页 `.trader-block`
+          的卡片骨架（卡片头 + 正文），用 data-account / data-block 标明归属。
+    参数：
+        account_id: 账户主键（rightlong / leftlong / right）。
+        title: 交易员中文显示名。
+        meta_html: 卡头右侧已渲染的徽标/说明 HTML。
+        body_html: 卡内正文 HTML。
+        block: 所属主区块键（today / plan / history）。
+    返回：
+        `article.trader-block` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return (
+        f'<article class="trader-block" data-account="{esc(account_id)}" '
+        f'data-block="{esc(block)}">'
+        '<header class="card__head">'
+        f'<h3 class="trader-block__title">{esc(title)}</h3>'
+        f'<span class="card__meta">{meta_html}</span>'
+        "</header>"
+        f"{body_html}"
+        "</article>"
+    )
+
+
+def _portfolio_account_parts(
+    portfolio: dict[str, Any], account_id: str
+) -> dict[str, Any] | None:
+    """从「按交易日资产与持仓报表」里取某账户的资产三数与持仓明细。
+
+    功能：报表有该账户时优先用它（自带来源徽标与不可用原因）；来源可用时
+          三个资产数字原样取报表，不二次加总；不可用时三数留「—」并给原因。
+    参数：
+        portfolio: ui_data["portfolio"] 报表字典。
+        account_id: 账户主键。
+    返回：
+        分组素材字典（usable/badge/meta/kpis/rows/note）；报表没有该账户返回 None。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    for item in portfolio.get("accounts") or []:
+        if not isinstance(item, dict) or str(item.get("account_id")) != account_id:
+            continue
+        source = str(item.get("source") or "")
+        badge = _portfolio_source_badge(source)
+        if source not in ("snapshot", "replay"):
+            reason = str(item.get("reason") or "该日数据不可用")
+            return {
+                "usable": False,
+                "badge": badge,
+                "meta": "",
+                "kpis": _kpis(_money_cell(None), _money_cell(None), _money_cell(None)),
+                "rows": [],
+                "note": reason,
+            }
+        rows = [
+            row
+            for row in portfolio.get("holdings") or []
+            if isinstance(row, dict) and str(row.get("account_id")) == account_id
+        ]
+        return {
+            "usable": True,
+            "badge": badge,
+            "meta": _card_meta(rows),
+            "kpis": _kpis(
+                _money_cell(item.get("total_asset_cents")),
+                _money_cell(item.get("market_value_cents")),
+                _money_cell(item.get("cash_cents")),
+            ),
+            "rows": rows,
+            "note": "",
+        }
+    return None
+
+
+def _legacy_account_parts(ui: dict[str, Any], account_id: str) -> dict[str, Any]:
+    """报表不可用时，退回 account / holding 两表取某账户的资产三数与明细。
+
+    功能：现金取 account 表；持仓市值按 holding 明细求和，任一持仓缺收盘价
+          时资产总额与持仓总额一律「—」并写明原因（与首页旧路径同口径）。
+    参数：
+        ui: ui_data 字典。
+        account_id: 账户主键。
+    返回：
+        分组素材字典（usable/badge/meta/kpis/rows/note）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    accounts = (ui.get("accounts") or {}).get("rows") or []
+    account = next(
+        (
+            row
+            for row in accounts
+            if isinstance(row, dict) and str(row.get("id")) == account_id
+        ),
+        None,
+    )
+    if account is None:
+        return {
+            "usable": False,
+            "badge": "",
+            "meta": "",
+            "kpis": _kpis(_money_cell(None), _money_cell(None), _money_cell(None)),
+            "rows": [],
+            "note": "account 表无此账户",
+        }
+    rows = [
+        row
+        for row in (ui.get("holdings") or {}).get("rows") or []
+        if isinstance(row, dict) and str(row.get("account_id")) == account_id
+    ]
+    cash = account.get("cash_cents")
+    missing_price = any(row.get("last_cents") is None for row in rows)
+    market_sum = sum(int(row.get("market_value_cents") or 0) for row in rows)
+    market_cell = _money_cell(None) if missing_price else _money_cell(market_sum)
+    total_cell = (
+        _money_cell(None)
+        if missing_price or cash is None
+        else _money_cell(int(cash) + market_sum)
+    )
+    note = "缺当日收盘价，资产总额与持仓总额暂不计算" if missing_price else ""
+    return {
+        "usable": True,
+        "badge": "",
+        "meta": _card_meta(rows),
+        "kpis": _kpis(total_cell, market_cell, _money_cell(cash)),
+        "rows": rows,
+        "note": note,
+    }
+
+
+def _today_account_parts(ui: dict[str, Any], account_id: str) -> dict[str, Any]:
+    """取某账户在「当天交易情况」里要展示的资产三数、来源徽标与持仓明细。
+
+    功能：优先用按交易日资产报表；报表整体不可用或没有该账户时退回
+          account / holding 两表旧路径。
+    参数：
+        ui: ui_data 字典。
+        account_id: 账户主键。
+    返回：
+        分组素材字典（usable/badge/meta/kpis/rows/note）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    portfolio = ui.get("portfolio")
+    if isinstance(portfolio, dict) and portfolio.get("ok"):
+        parts = _portfolio_account_parts(portfolio, account_id)
+        if parts is not None:
+            return parts
+    return _legacy_account_parts(ui, account_id)
+
+
+def _plan_summary(ui: dict[str, Any], account_id: str) -> dict[str, Any] | None:
+    """取某账户交易员产物里的摘要（当日/累计盈亏来源）。
+
+    功能：只认读取成功（ok=True）的产物条目；找不到时返回 None，页面据此留空。
+    参数：
+        ui: ui_data 字典。
+        account_id: 账户主键，与 trader_id 对齐。
+    返回：
+        摘要字典；产物未落盘或读取失败时为 None。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    for trader in (ui.get("plans") or {}).get("traders") or []:
+        if not isinstance(trader, dict):
+            continue
+        if str(trader.get("trader_id")) != account_id or not trader.get("ok"):
+            continue
+        summary = trader.get("summary")
+        return summary if isinstance(summary, dict) else {}
+    return None
+
+
+def _signed_money(cents: Any) -> str:
+    """把盈亏金额渲染成带符号与涨跌色的数字片段。
+
+    功能：正数带「+」走 .up，负数带「−」走 .down（A 股红涨绿跌），
+          零用正文色，None 显示「—」；不出现 0 冒充缺数。
+    参数：
+        cents: 整数分金额或 None。
+    返回：
+        `span.num` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    if cents is None:
+        return '<span class="num">—</span>'
+    value = int(cents)
+    if value > 0:
+        return f'<span class="num up">+{money(value)}</span>'
+    if value < 0:
+        return f'<span class="num down">−{money(-value)}</span>'
+    return f'<span class="num">{money(0)}</span>'
+
+
+def _pnl_meta(ui: dict[str, Any], account_id: str) -> str:
+    """渲染卡头里的当日/累计盈亏一行小字。
+
+    功能：盈亏取交易员产物摘要；产物缺失时返回空串（不写示例金额）。
+    参数：
+        ui: ui_data 字典。
+        account_id: 账户主键。
+    返回：
+        `span.card__meta-text` 的 HTML 或空串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    summary = _plan_summary(ui, account_id)
+    if summary is None:
+        return ""
+    return (
+        '<span class="card__meta-text">'
+        f"当日盈亏 {_signed_money(summary.get('profit_day_cents'))} · "
+        f"累计盈亏 {_signed_money(summary.get('profit_cum_cents'))}</span>"
+    )
+
+
+def _plan_entry(ui: dict[str, Any], account_id: str) -> dict[str, Any] | None:
+    """在交易员计划产物里找某账户的条目。
+
+    功能：按 trader_id 匹配 ui["plans"]["traders"]；找不到返回 None。
+    参数：
+        ui: ui_data 字典。
+        account_id: 账户主键。
+    返回：
+        该交易员条目字典或 None。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    for trader in (ui.get("plans") or {}).get("traders") or []:
+        if isinstance(trader, dict) and str(trader.get("trader_id")) == account_id:
+            return trader
+    return None
+
+
+def _plan_order_row(order: dict[str, Any], side: str, kind: str) -> str:
+    """拼一条明日计划挂单行（交易员已在分组卡标题上，不再重复列）。
+
+    功能：卖出/买入统一行结构；数量与价格走数字列，说明列给 reason。
+    参数：
+        order: 单条挂单字典（code/name/qty/price_cents/exec_date/reason）。
+        side: "卖出" 或 "买入"。
+        kind: 卖出取 op_type + close_reason，买入取 plan（顺延已加注）。
+    返回：
+        `<tr>` 字符串。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    return (
+        "<tr>"
+        f"<td>{esc(side)}</td>"
+        + _symbol_cell(order.get("code"), order.get("name"))
+        + f"<td>{esc(kind)}</td>"
+        f'<td class="is-num">{_thousands(order.get("qty"))}</td>'
+        f'<td class="is-num">{money(order.get("price_cents"))}</td>'
+        f'<td class="is-mono">{esc(order.get("exec_date"))}</td>'
+        f"<td>{esc(order.get('reason'))}</td>"
+        "</tr>"
+    )
+
+
+def _plan_rows(entry: dict[str, Any]) -> list[str]:
+    """把一位交易员的卖出单与买入单拼成表格行列表。
+
+    功能：卖出单标 op_type/close_reason，买入单标 plan；deferred 单加「顺延」。
+    参数：
+        entry: 交易员条目（含 sell_orders / buy_orders）。
+    返回：
+        `<tr>` 字符串列表；无挂单时为空列表。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    rows: list[str] = []
+    for order in entry.get("sell_orders") or []:
+        if not isinstance(order, dict):
+            continue
+        kind = str(order.get("op_type") or "")
+        reason = str(order.get("close_reason") or order.get("reason") or "")
+        rows.append(_plan_order_row(order, "卖出", f"{kind} {reason}".strip()))
+    for order in entry.get("buy_orders") or []:
+        if not isinstance(order, dict):
+            continue
+        plan = str(order.get("plan") or "")
+        if order.get("deferred"):
+            plan = f"{plan} · 顺延".strip()
+        rows.append(_plan_order_row(order, "买入", plan))
+    return rows
+
+
+def _today_account_card(
+    ui: dict[str, Any], as_of: str, account_id: str, title: str
+) -> str:
+    """渲染「当天交易情况」里的一位交易员分组卡。
+
+    功能：卡内给资产三数、当日成交（按本交易日与该账户过滤）与当前持仓明细；
+          当日无成交、该日数据不可用时按空态写明原因，不补示例数字。
+    参数：
+        ui: ui_data 字典。
+        as_of: 数据日（用于筛「当日成交」）。
+        account_id: 账户主键。
+        title: 交易员中文显示名。
+    返回：
+        `article.trader-block` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    parts = _today_account_parts(ui, account_id)
+    trade_block = ui.get("trades") or {}
+    table = _trades_table(
+        ui,
+        f"trade 表 · {title} · 本交易日 {as_of}",
+        only_as_of=as_of,
+        only_account=account_id,
+    )
+    if table:
+        trades_html = table
+    else:
+        reason = str(
+            trade_block.get("error") or f"trade 表本交易日（{as_of}）无该账户成交。"
+        )
+        trades_html = _empty("当日无成交记录", f"原因：{esc(reason)}。")
+    if parts["usable"]:
+        holdings_html = _grid_table(
+            f"{title}持仓明细", [_grid_row(row) for row in parts["rows"]]
+        )
+    else:
+        holdings_html = '<p class="card__empty">该日数据不可用</p>'
+    warn = (
+        f'<p class="card__warn" role="status">{esc(parts["note"])}</p>'
+        if parts["note"]
+        else ""
+    )
+    body = (
+        parts["kpis"]
+        + warn
+        + f'<h4 class="group-label">当日成交</h4>{trades_html}'
+        + f'<h4 class="group-label">当前持仓</h4>{holdings_html}'
+    )
+    meta = parts["badge"] + parts["meta"] + _pnl_meta(ui, account_id)
+    return _trader_group(account_id, title, meta, body, "today")
+
+
+def _plan_account_card(ui: dict[str, Any], account_id: str, title: str) -> str:
+    """渲染「明日交易计划」里的一位交易员分组卡。
+
+    功能：只用该账户交易员产物的 sell_orders / buy_orders；产物未落盘、
+          读取失败或确实没有挂单时按空态写明原因。
+    参数：
+        ui: ui_data 字典。
+        account_id: 账户主键。
+        title: 交易员中文显示名。
+    返回：
+        `article.trader-block` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    entry = _plan_entry(ui, account_id)
+    if entry is None or not entry.get("ok"):
+        reason = str((entry or {}).get("error") or "交易员计划产物未落盘")
+        body = _empty("明日计划暂无来源", f"原因：{esc(reason)}。")
+        return _trader_group(account_id, title, "", body, "plan")
+    rows = _plan_rows(entry)
+    if rows:
+        body = _data_table(
+            f"来源：trader_{account_id}_{esc(entry.get('as_of'))}.json 的 orders",
+            ("方向", "标的", "类型/计划", "数量", "价格", "执行日", "说明"),
+            rows,
+            numeric_cols=(3, 4),
+        )
+    else:
+        body = _empty("明日无挂单", "该交易员产物 orders 为空：0 条卖出 / 0 条买入。")
+    meta = f'<span class="num">计划日 {esc(entry.get("as_of"))}</span>'
+    return _trader_group(account_id, title, meta, body, "plan")
+
+
+def _history_account_card(ui: dict[str, Any], account_id: str, title: str) -> str:
+    """渲染「历史交易数据」里的一位交易员分组卡。
+
+    功能：成交流水按账户过滤、保持读取器给的交易日倒序；无成交或读取失败
+          时按空态写明真实原因，不画示例行。
+    参数：
+        ui: ui_data 字典。
+        account_id: 账户主键。
+        title: 交易员中文显示名。
+    返回：
+        `article.trader-block` 的 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    trade_block = ui.get("trades") or {}
+    rows = _trade_rows(ui, only_account=account_id)
+    table = _trades_table(
+        ui, f"trade 表 · {title} · 按交易日倒序", only_account=account_id
+    )
+    if table:
+        body = table
+        meta = f'<span class="num">{len(rows)} 笔</span>'
+    else:
+        reason = str(trade_block.get("error") or "trade 表无该账户成交行")
+        body = _empty("暂无成交记录", f"原因：{esc(reason)}。")
+        meta = ""
+    return _trader_group(account_id, title, meta, body, "history")
+
+
+def _trading_block(
+    ui: dict[str, Any],
+    as_of: str,
+    *,
+    block: str,
+    num: str,
+    title: str,
+    note: str,
+) -> str:
+    """渲染交易情况页的一个主区块（标题 + 三账户分组卡）。
+
+    功能：三个主区块结构相同，只是标题/说明与取数口径不同；账户顺序固定
+          为 config.ACCOUNT_IDS（右长 / 左长 / 右交）。
+    参数：
+        ui: ui_data 字典。
+        as_of: 数据日。
+        block: 区块键（today / plan / history）。
+        num: 区块编号（01 / 02 / 03）。
+        title: 区块标题。
+        note: 区块右侧一行说明。
+    返回：
+        `<section class="section">` 的 HTML。
+    异常：
+        KeyError: block 不是三个键之一时抛出。
+    副作用：无（纯函数）。
+    """
+    cards = []
+    for account_id in config.ACCOUNT_IDS:
+        name = _trader_title(account_id, None)
+        if block == "today":
+            cards.append(_today_account_card(ui, as_of, account_id, name))
+        elif block == "plan":
+            cards.append(_plan_account_card(ui, account_id, name))
+        elif block == "history":
+            cards.append(_history_account_card(ui, account_id, name))
+        else:
+            raise KeyError(block)
+    anchor = f"trade-{block}"
+    return (
+        f'<section class="section" aria-labelledby="{esc(anchor)}">'
+        + _section_head(num, title, note, anchor=anchor)
+        + f'<div class="cards">{"".join(cards)}</div>'
+        + "</section>"
+    )
+
+
+def _screen_sections(ui: dict[str, Any]) -> list[str]:
+    """拼选股页四块主内容（分档计数 / 筛选漏斗 / A 档清单 / 观察名单）。
+
+    功能：原交易情况页 05–08 四块原样迁到选股页，数值全部来自 ui_data 的
+          screen / plans / watchlist；读不到就按空态写明原因。
+    参数：
+        ui: ui_data 字典。
+    返回：
+        四个 `<section>` 字符串的列表。
     异常：无。
     副作用：无（纯函数）。
     """
     return [
-        f'<section class="section" aria-labelledby="s8">{_section_head("08", "pct_watchlist 观察名单", "上限 40 为硬阈值")}'
+        '<section class="section" aria-labelledby="screen-counts">'
+        + _section_head(
+            "01",
+            "选股结果 · 口径选择",
+            "切换会改变下方全部数字",
+            anchor="screen-counts",
+        )
+        + (
+            _screen_counts(ui)
+            or _empty_state(
+                "当日 screen 产物未落盘",
+                '<span class="num">screen_&lt;日期&gt;.json</span> 读不到，故不显示分档数字。'
+                "不拿旧日期数字顶替。",
+                "数据日 screen_<YYYYMMDD>.json → 未生成",
+            )
+        )
+        + "</section>",
+        '<section class="section" aria-labelledby="screen-funnel">'
+        + _section_head(
+            "02",
+            "筛选取舍漏斗",
+            "每一层剔除数量必须闭合到 A+B+C+D",
+            anchor="screen-funnel",
+        )
+        + _funnel_block(ui)
+        + "</section>",
+        '<section class="section" aria-labelledby="screen-a">'
+        + _section_head("03", "A 档清单（可买）", "按资金流强度降序", anchor="screen-a")
+        + _screen_candidates(ui)
+        + "</section>",
+        '<section class="section" aria-labelledby="screen-watchlist">'
+        + _section_head(
+            "04",
+            "pct_watchlist 观察名单",
+            "上限 40 为硬阈值",
+            anchor="screen-watchlist",
+        )
         + _watchlist_block(ui)
         + "</section>",
-        f'<section class="section" aria-labelledby="s9">{_section_head("09", "当前持仓 · 离场线分组", "左长可计划内分批")}'
-        + (
-            _holdings_exit_block(ui)
-            or _empty_state(
-                "当前无持仓",
-                "止损价、颈线直接取 holding 表；该表 0 行时无可列标的。"
-                "ratchet / stopcount 参与吊灯线与止损计数，不在此推算。",
-                blank_sql,
-            )
-        )
-        + "</section>",
-        f'<section class="section" aria-labelledby="s10">{_section_head("10", "禁买期（丙）", "四类离场全记 op_type='止损'，全进 5 交易日禁买期")}'
-        + (
-            _ban_block(ui)
-            or _empty(
-                "当前无生效中的禁买标的",
-                '以最近 5 个交易日成交记录为窗口，<span class="num">trade</span> 表里'
-                "没有 <span class=\"num\">op_type='止损'</span> 的离场记录。",
-            )
-        )
-        + "</section>",
-        f'<section class="section" aria-labelledby="s11">{_section_head("11", "交易流水 · 清仓原因", "op_type 三值 ≠ 离场原因")}'
-        + (
-            _trades_table(ui, "来源：trade 表全部行 · 按交易日倒序")
-            or _empty_state(
-                "暂无成交流水",
-                '<span class="num">trade</span> 表当前零行，没有可列出的买卖记录。',
-                "trade → 0 行",
-            )
-        )
-        + "</section>",
     ]
-
-
-def _trading_sections_notes(
-    blank_sql: str,
-) -> list[str]:
-    """拼交易情况页 12–13 区块（计划内分批 / 空态说明）。
-
-    功能：与其它段同构，只为单函数不超 60 行（代码规范 D-05 硬约束）而分段；
-          顺序与文案须与拆分前逐字一致。
-    参数：
-        blank_sql: 四表行数的一句话（空态脚注）。
-    返回：12–13 共 2 个区块 HTML 的列表。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    return [
-        f'<section class="section" aria-labelledby="s12">{_section_head("12", "计划内分批（仅 leftlong）", "右长 / 右交维持一次性买入")}'
-        + '<div class="statuslist" role="table" aria-label="leftlong 分批规则">'
-        '<div class="statusrow statusrow--triple statusrow--head" role="row">'
-        '<span role="columnheader">批</span>'
-        '<span role="columnheader" style="text-align:right">金额上限</span>'
-        '<span role="columnheader">约束</span></div>'
-        '<div class="statusrow statusrow--triple" role="row">'
-        '<span class="statusrow__name" role="cell">第 1 批（首批）</span>'
-        '<span class="statusrow__num" role="cell">预算 40%</span>'
-        '<span role="cell">不受「每批 ≤ 预算 1/3」限制（条件④只约束第 2 批起）</span></div>'
-        '<div class="statusrow statusrow--triple" role="row">'
-        '<span class="statusrow__name" role="cell">第 2 批及以后</span>'
-        '<span class="statusrow__num" role="cell">≤ 前批实际成交 80%</span>'
-        '<span role="cell">批间距 ≥5 交易日；合计 ≤ 总资产 1/3；批数无硬上限（自然收敛）</span></div>'
-        "</div></section>",
-        f'<section class="section" aria-labelledby="s13">{_section_head("13", "空态：四张表现在都是空的", "这是当前真实状态，不是错误页")}'
-        + _empty_state(
-            "暂无持仓与成交记录",
-            '四张表的写入入口是 <span class="num">python -m stockgroup settle-buys '
-            "--commit</span>（已实现），当前库内零行，说明这些日子的买入计划未以 "
-            '<span class="num">--commit</span> 落库，不是因为「零写入代码」。'
-            "上方各表是数据接入后的设计稿，不是真实库读取结果。",
-            blank_sql,
-        )
-        + "</section>",
-    ]
-
-
-def _trading_accounts(snap: dict[str, Any]) -> tuple[str, str]:
-    """渲染 02 分账户明细：本金与现金取真实行，总资产不合并估算。
-
-    功能：总资产需要持仓市值，而 holding 零行，故留空并写明原因，不给替代数字。
-    参数：
-        snap: collect_snapshot() 的快照字典。
-    返回：
-        (账户卡片区块 HTML, 02 区块副标题)。
-    异常：无。
-    副作用：无（纯函数）。
-    """
-    if not (snap["account"]["ok"] and snap["account"]["rows"]):
-        return (
-            _empty(
-                "account 表读不到或无数据",
-                esc(snap["account"]["error"] or "account 表 0 行"),
-            ),
-            "无可用账户数据",
-        )
-    cards = []
-    for row in snap["account"]["rows"]:
-        cards.append(
-            '<article class="account">'
-            '<div class="account__head">'
-            f'<h3 class="account__name">{esc(row["trader"])}</h3>'
-            f'<span class="account__strat num">{esc(row["id"])}</span>'
-            "</div>"
-            f'<div class="account__total">{money(row["cash_cents"])}</div>'
-            '<div class="account__rows">'
-            '<div class="account__row"><span class="account__k">期初本金</span>'
-            f'<span class="account__v num">{money(row["principal_cents"])}</span></div>'
-            '<div class="account__row"><span class="account__k">现金余额</span>'
-            f'<span class="account__v num">{money(row["cash_cents"])}</span></div>'
-            '<div class="account__row"><span class="account__k">持仓市值</span>'
-            '<span class="account__v">— <span style="color:var(--fg-subtle);'
-            'font-size:var(--text-xs)">holding 零行</span></span></div>'
-            '<div class="account__row"><span class="account__k">总资产</span>'
-            '<span class="account__v">— <span style="color:var(--fg-subtle);'
-            'font-size:var(--text-xs)">缺持仓市值，不合并估算</span></span></div>'
-            "</div>"
-            "</article>"
-        )
-    return (
-        f'<div class="accounts">{"".join(cards)}</div>',
-        "本金与现金取自 account 表；总资产因缺持仓市值故留空，不估算。",
-    )
 
 
 def _page_trading(snap: dict[str, Any]) -> str:
-    """渲染交易情况页。
+    """渲染交易情况页：按交易员分组的当天交易、明日计划、历史成交三块。
 
-    功能：按原型 13 个区块的信息架构，只把有真实来源的区块填上数字，
-          其余一律空态并写明「为什么空」。
+    功能：用户 2027-01-02 拍板只留三块主内容（当天交易情况 / 明日交易计划 /
+          历史交易数据），每块按三账户分组；选股内容已迁到 /screen。
     参数：
-        snap: collect_snapshot() 的快照字典。
+        snap: collect_snapshot()+_attach_ui_data() 的快照字典。
     返回：
-        交易情况页正文 HTML。
+        交易情况页整页 HTML。
     异常：无。
     副作用：无（纯函数）。
     """
-    counts = snap["row_counts"]["counts"] if snap["row_counts"]["ok"] else {}
     ui = _ui_data(snap)
-    accounts_block, accounts_note = _trading_accounts(snap)
-    blank_sql = (
-        f"trade {counts.get('trade', 0)} 行 / holding {counts.get('holding', 0)} 行 / "
-        f"ratchet {counts.get('ratchet', 0)} 行 / stopcount {counts.get('stopcount', 0)} 行"
+    as_of = str(snap["as_of"])
+    blocks = (
+        ("today", "01", "当天交易情况", "按交易员分组：资产、当日成交与当前持仓"),
+        ("plan", "02", "明日交易计划", "按交易员分组：来自三份交易员产物的次日挂单"),
+        ("history", "03", "历史交易数据", "按交易员分组：成交流水按交易日倒序"),
     )
-    sections = _trading_sections_open(
-        ui, str(snap["as_of"]), accounts_block, accounts_note
+    sections = "".join(
+        _trading_block(ui, as_of, block=block, num=num, title=title, note=note)
+        for block, num, title, note in blocks
     )
-    sections += _trading_sections_screen(ui)
-    sections += _trading_sections_book(ui, blank_sql)
-    sections += _trading_sections_notes(blank_sql)
-
     body = (
         '<div class="pagehead">'
-        f'<span class="pagehead__kicker">数据日 {esc(snap["as_of"])} · 跑批日 {esc(snap["run_date"])}</span>'
-        '<div class="pagehead__row"><h1 class="pagehead__title">当天交易 · 明日计划 · 选股</h1></div>'
+        f'<span class="pagehead__kicker">数据日 {esc(as_of)} · 跑批日 {esc(snap["run_date"])}</span>'
+        '<div class="pagehead__row"><h1 class="pagehead__title">'
+        "当天交易 · 明日计划 · 历史成交</h1></div>"
         '<p class="pagehead__dek">'
-        "当天发生什么、明天怎么挂、可选的标的有哪些。每个数字可由明细独立重算；没有来源的区块一律空态。"
+        "按交易员分组：当天成交与持仓、明日挂单计划、历史成交流水。"
+        "没有来源的账户如实空态，不估算、不补示例。"
         "</p>"
         "</div>"
-        + "".join(sections)
+        + sections
         + _footline(
             (
-                f"数据源：trade {counts.get('trade', '—')} 行 · holding {counts.get('holding', '—')} 行 · "
-                + f"ratchet {counts.get('ratchet', '—')} 行 · stopcount {counts.get('stopcount', '—')} 行",
-                "离场语义：手册 7.4 / 7.3.8",
+                "数据来源：持仓快照 · 交易员计划产物 · trade 成交流水",
+                "缺失显示「—」；不估算总资产，不拿旧日期顶替",
             )
         )
     )
-    trade_open = counts.get("trade", 0) > 0
-    kind = "full" if trade_open else "none"
-    label = "有成交数据" if trade_open else "四表零行"
-    meta_html = (
-        f'{_badge(kind, label)}<span class="num">数据日 {esc(snap["as_of"])}</span>'
+    has_trades = bool(_trade_rows(ui))
+    kind, label = ("full", "有成交数据") if has_trades else ("none", "暂无成交数据")
+    meta_html = f'{_badge(kind, label)}<span class="num">数据日 {esc(as_of)}</span>'
+    return _shell("/trading", "交易情况", meta_html, body, as_of)
+
+
+def _page_screen(snap: dict[str, Any]) -> str:
+    """渲染选股页：分档计数、筛选漏斗、A 档清单、观察名单四块。
+
+    功能：用户 2027-01-02 拍板把选股内容从交易情况页单列成独立菜单页；
+          四块数值与 read_screen(as_of) / read_watchlist_summary() 一致。
+    参数：
+        snap: collect_snapshot()+_attach_ui_data() 的快照字典。
+    返回：
+        选股页整页 HTML。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    ui = _ui_data(snap)
+    screen = ui.get("screen") or {}
+    body = (
+        '<div class="pagehead">'
+        f'<span class="pagehead__kicker">数据日 {esc(snap["as_of"])} · 跑批日 {esc(snap["run_date"])}</span>'
+        '<div class="pagehead__row"><h1 class="pagehead__title">'
+        "选股结果 · 筛选漏斗 · 观察名单</h1></div>"
+        '<p class="pagehead__dek">'
+        "选股分档、逐层剔除、A 档清单与观察名单；数字全部来自当日产物，缺则空态。"
+        "</p>"
+        "</div>"
+        + "".join(_screen_sections(ui))
+        + _footline(
+            (
+                "数据来源：当日选股产物 · 观察名单摘要",
+                "两口径并列不可相加；空态不拿旧日期顶替",
+            )
+        )
     )
-    return _shell("/trading", "交易情况", meta_html, body, snap["as_of"])
+    ok = bool(screen.get("ok"))
+    meta_html = (
+        f"{_badge('full', '选股产物已落盘') if ok else _badge('none', '选股产物未落盘')}"
+        f'<span class="num">数据日 {esc(snap["as_of"])}</span>'
+    )
+    return _shell("/screen", "选股", meta_html, body, snap["as_of"])
 
 
 # ============ 异常与待办页 ============
@@ -2358,6 +2656,7 @@ _PAGE_BUILDERS = {
     "/": _page_index,
     "/index": _page_index,
     "/trading": _page_trading,
+    "/screen": _page_screen,
     "/issues": _page_issues,
 }
 
@@ -2365,14 +2664,14 @@ _PAGE_BUILDERS = {
 def render_page(snapshot: dict[str, Any], route: str) -> str:
     """按路由渲染整页 HTML。
 
-    功能：三页共用一套快照，分派到各自的构建函数。
+    功能：四页共用一套快照，分派到各自的构建函数。
     参数：
         snapshot: collect_snapshot() 的返回。
-        route: "/"、"/index"、"/trading" 或 "/issues"。
+        route: "/"、"/index"、"/trading"、"/screen" 或 "/issues"。
     返回：
         整页 HTML 字符串。
     异常：
-        KeyError: route 不在三页之内时抛出，由 HTTP 层转 404。
+        KeyError: route 不在四页之内时抛出，由 HTTP 层转 404。
     副作用：无（纯函数）。
     """
     builder = _PAGE_BUILDERS[route]
