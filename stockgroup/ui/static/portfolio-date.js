@@ -193,7 +193,7 @@
    * 建两段式 KPI。
    *
    * 功能：结构对齐服务端 .kpis——主数字（资产总额（元））独占一行 28px，
-   *       下面一行持仓总额（元）/ 现金（元）/ 浮盈亏（元）三列 16px；
+   *       下面一行持仓总额（元）/ 现金（元）/ 持仓浮盈亏（元）三列 16px；
    *       不可用时四处都写破折号。
    * 参数：
    *   account: 报表 accounts 里的一项。
@@ -225,7 +225,7 @@
       row.appendChild(cell);
     });
     var profitCell = el("p", "kpi");
-    profitCell.appendChild(el("span", "kpi-label", "浮盈亏（元）"));
+    profitCell.appendChild(el("span", "kpi-label", "持仓浮盈亏（元）"));
     profitCell.appendChild(profitValue(usable ? rows || [] : null));
     row.appendChild(profitCell);
     box.appendChild(row);
@@ -235,7 +235,7 @@
   /**
    * 建卡头右侧小字：只数。
    *
-   * 功能：浮盈亏已挪进 KPI 区「浮盈亏（元）」，卡头只留「N 只」；
+   * 功能：浮盈亏已挪进 KPI 区「持仓浮盈亏（元）」，卡头只留「N 只」；
    *       与服务端 .card__meta-text 结构一致。
    * 参数：
    *   rows: 该账户明细数组。

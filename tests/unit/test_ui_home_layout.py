@@ -311,12 +311,12 @@ def test_empty_account_is_one_colspan_row(page_html: str) -> None:
 
 
 def test_kpi_is_two_stage(page_html: str, css_text: str) -> None:
-    """资产总额（元）28px 独占一行；持仓总额（元）/ 现金（元）/ 浮盈亏（元）
+    """资产总额（元）28px 独占一行；持仓总额（元）/ 现金（元）/ 持仓浮盈亏（元）
     16px 三列（用户 2027-01-02 19:26 下令），且不印字段名。"""
     assert page_html.count('class="kpi kpi--lead"') == 3, "每张卡一个主数字"
     assert page_html.count('class="kpi-small"') == 9, "每张卡三个次数字"
     assert page_html.count('class="kpi-row"') == 3, "每张卡一行三列次数字"
-    for label in ("资产总额（元）", "持仓总额（元）", "现金（元）", "浮盈亏（元）"):
+    for label in ("资产总额（元）", "持仓总额（元）", "现金（元）", "持仓浮盈亏（元）"):
         assert page_html.count(f">{label}<") == 3, f"{label} 应在三张卡各出现一次"
     heads = re.findall(r'<span class="card__meta">(.*?)</span></header>', page_html)
     assert len(heads) == 3, "每张卡应有一个卡头小字"

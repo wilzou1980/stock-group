@@ -463,7 +463,7 @@ def _kpis(total: str, market: str, cash: str, profit: str) -> str:
     """渲染两段式 KPI：资产总额独占一行，持仓总额/现金/浮盈亏三列并排。
 
     功能：用户 2027-01-02 19:26 下令——资产总额（元）独立一行，下面一行
-          持仓总额（元）/ 现金（元）/ 浮盈亏（元）；主数字 28px、次数字 16px，
+          持仓总额（元）/ 现金（元）/ 持仓浮盈亏（元）；主数字 28px、次数字 16px，
           标签只写中文加单位，不出字段名。
     参数：
         total: 已渲染的资产总额（`_money_cell` 的输出）。
@@ -485,7 +485,7 @@ def _kpis(total: str, market: str, cash: str, profit: str) -> str:
         f'<span class="kpi-small">{market}</span></p>'
         '<p class="kpi"><span class="kpi-label">现金（元）</span>'
         f'<span class="kpi-small">{cash}</span></p>'
-        '<p class="kpi"><span class="kpi-label">浮盈亏（元）</span>'
+        '<p class="kpi"><span class="kpi-label">持仓浮盈亏（元）</span>'
         f'<span class="kpi-small">{profit}</span></p>'
         "</div></div>"
     )
@@ -548,7 +548,7 @@ def _grid_row(row: dict[str, Any]) -> str:
 def _card_meta(rows: Sequence[dict[str, Any]]) -> str:
     """生成卡头右侧小字：只数。
 
-    功能：用户 2027-01-02 19:26 下令后浮盈亏挪进 KPI 区「浮盈亏（元）」，
+    功能：用户 2027-01-02 19:26 下令后浮盈亏挪进 KPI 区「持仓浮盈亏（元）」，
           卡头只留「N 只」；不再显示金额，避免同一数字出现两遍。
     参数：
         rows: 该账户的明细行。

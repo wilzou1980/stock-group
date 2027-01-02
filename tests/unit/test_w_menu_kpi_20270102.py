@@ -4,7 +4,7 @@
       ① 导航四项文案改为 持仓情况 / 交易计划 / 候选股票 / 异常情况，
          四页顶栏标题同步，路由不变；
       ② 交易员持仓总览改为 资产总额（元）独立一行 + 持仓总额（元）/
-         现金（元）/ 浮盈亏（元）三列；浮盈亏从卡头小字挪进 KPI，
+         现金（元）/ 持仓浮盈亏（元）三列；持仓浮盈亏从卡头小字挪进 KPI，
          卡头只留只数；任一持仓缺浮盈亏时显示「—」，不拿 0 或部分和顶替。
 
 边界：
@@ -43,7 +43,7 @@ KPI_LABELS: tuple[str, ...] = (
     "资产总额（元）",
     "持仓总额（元）",
     "现金（元）",
-    "浮盈亏（元）",
+    "持仓浮盈亏（元）",
 )
 
 
@@ -100,7 +100,7 @@ def test_kpis_renders_four_labelled_values() -> None:
     lead = html.split("</p>")[0]
     assert "资产总额（元）" in lead
     row = html.split('class="kpi-row"')[1]
-    for label in ("持仓总额（元）", "现金（元）", "浮盈亏（元）"):
+    for label in ("持仓总额（元）", "现金（元）", "持仓浮盈亏（元）"):
         assert label in row, f"{label} 应在三列行内"
 
 
@@ -144,7 +144,7 @@ def test_card_header_has_no_profit_text() -> None:
     )
     head = html.split("</header>")[0]
     assert "浮盈亏" not in head, f"卡头不应再出现浮盈亏：{head}"
-    assert html.count("浮盈亏（元）") == 1
+    assert html.count("持仓浮盈亏（元）") == 1
 
 
 def test_css_kpi_row_is_three_columns() -> None:

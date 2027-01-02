@@ -51,7 +51,7 @@ METRIC_LABELS: tuple[str, ...] = (
     "资产总额（元）",
     "持仓总额（元）",
     "现金（元）",
-    "浮盈亏（元）",
+    "持仓浮盈亏（元）",
 )
 
 # 不许出现在明细表里的列（字段数据里有，但页面不展示）
@@ -226,7 +226,7 @@ def test_renders_one_block_per_trader(three_traders_html: str) -> None:
 
 
 def test_each_block_has_the_three_metrics(three_traders_html: str) -> None:
-    """每块里「资产总额（元）/ 持仓总额（元）/ 现金（元）/ 浮盈亏（元）」各恰好出现一次。"""
+    """每块里「资产总额（元）/ 持仓总额（元）/ 现金（元）/ 持仓浮盈亏（元）」各恰好出现一次。"""
     for account_id in ("leftlong", "right", "rightlong"):
         block = _block(three_traders_html, account_id)
         for label in METRIC_LABELS:
