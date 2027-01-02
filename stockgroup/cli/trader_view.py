@@ -182,12 +182,15 @@ def candidates_payload(items: list[Any]) -> list[dict[str, Any]]:
 
     功能：
         只给代码、名称、档位、理由与结构价——本批不下单，所以不算股数、不算金额
-        （那要现金与实际成交价，属流水线的下一阶段）。
+        （那要现金与实际成交价，属流水线的下一阶段）。另给 `structure_line_cents`
+        字段，值逐字镜像同对象的 `structure_cents`（需求 2027-01-02 选股页 A 类清单
+        结构线价）：不新增计算、不改 `structure_cents` 语义，仅把该价透出给前端
+        作「结构线价」列。
 
     参数：
         items: `Candidate` 列表。
 
-    返回：字典列表。
+    返回：字典列表，每项含 code/name/tier/reason/structure_cents/structure_line_cents。
 
     异常：无。
 
@@ -200,6 +203,8 @@ def candidates_payload(items: list[Any]) -> list[dict[str, Any]]:
             "tier": item.tier,
             "reason": item.reason,
             "structure_cents": item.structure_cents,
+            # 逐字镜像同对象 structure_cents，供选股页 A 档清单展示「结构线价」
+            "structure_line_cents": item.structure_cents,
         }
         for item in items
     ]

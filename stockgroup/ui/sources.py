@@ -1303,18 +1303,40 @@ _TRADER_SUMMARY_KEYS: tuple[str, ...] = (
 )
 
 
+def _structure_line_cents(item: dict[str, Any]) -> int | None:
+    """取候选的结构线价（整数分）：缺键或非整数一律 None，不补值、不重算。
+
+    功能：从交易员产物的 candidates 条目里原样取 structure_line_cents，
+          只接受真正的整数（bool 不算整数金额），其余一律 None；
+          旧产物没有该键时也返回 None，绝不从 structure_cents 反推。
+    参数：
+        item: trader 产物 candidates 数组里的一个字典条目。
+    返回：
+        整数分价格；缺键、None 或非整数时返回 None。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    value = item.get("structure_line_cents")
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
 def read_trader_plans(as_of: str) -> dict[str, Any]:
     """读三位交易员的当日结论与次日挂单：卖出按离场类型、买入按计划。
 
     功能：解析三份 `trader_<id>_<d>.json`（id 取 config.ACCOUNT_IDS），
           抽出当日结论摘要与次日挂单；卖出单保留 op_type/close_reason，
-          买入单保留完整 plan；某份缺失只在对应条目里记 error，不影响其余。
+          买入单保留完整 plan；候选裁到 code/name/tier/structure_line_cents
+          四列（结构线价缺键或非整数按 None，不补值、不重算）；
+          某份缺失只在对应条目里记 error，不影响其余。
     参数：
         as_of: 形如 "2026-12-11" 的带横线交易日。
     返回：
         {"ok": bool, "traders": [...], "error": str|None}；
         每个 trader 条目含 trader_id/ok/trader/as_of/summary/sell_orders/
-        buy_orders/candidates/error；candidates 只裁到 code/name/tier 三列；
+        buy_orders/candidates/error；candidates 只裁到
+        code/name/tier/structure_line_cents 四列；
         三份全缺时 ok=False。
     异常：无（文件读取内部消化）。
     副作用：只读三个 JSON 文件，不写盘。
@@ -1341,12 +1363,14 @@ def read_trader_plans(as_of: str) -> dict[str, Any]:
             continue
         any_ok = True
         sell_orders, buy_orders = [], []
-        # 候选只保留代码/名称/档位三列，供界面「A 档清单」按 tier 过滤，正文不进页面
+        # 候选只保留代码/名称/档位/结构线价四列，供界面「A 档清单」按 tier 过滤，
+        # 正文不进页面；结构线价缺键或非整数一律 None，不补值、不重算
         candidates = [
             {
                 "code": item.get("code"),
                 "name": item.get("name"),
                 "tier": item.get("tier"),
+                "structure_line_cents": _structure_line_cents(item),
             }
             for item in (payload.get("candidates") or [])
             if isinstance(item, dict)

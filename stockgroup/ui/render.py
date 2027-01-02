@@ -1569,10 +1569,30 @@ def _funnel_block(ui: dict[str, Any]) -> str:
     )
 
 
+def _structure_line_cell(item: dict[str, Any]) -> str:
+    """把候选的结构线价（整数分）渲染成单元格文本：两位小数元，缺/0 显示「—」。
+
+    功能：只读候选自带的 structure_line_cents；None、0、bool 或非整数一律
+          显示「—」，不写 0.00 顶替，也不从别的字段反推。
+    参数：
+        item: 候选字典（含 code/name/tier/structure_line_cents）。
+    返回：
+        两位小数元字符串（如 188.12），或占位符「—」。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    cents = item.get("structure_line_cents")
+    if isinstance(cents, bool) or not isinstance(cents, int) or cents == 0:
+        return "—"
+    return money(cents)
+
+
 def _screen_candidates(ui: dict[str, Any]) -> str:
     """渲染 07 A 档清单：三位交易员候选里 tier=A 的标的。
 
-    功能：逐交易员列出候选总数，再列 tier=A 的代码/名称；无 A 档时如实写无。
+    功能：逐交易员列出候选总数，再列 tier=A 的代码/名称/档位/结构线价；
+          结构线价取 structure_line_cents 转成两位小数元，None 或 0 显示「—」；
+          无 A 档时如实写无。页面不写「建议买入价」字样。
     参数：
         ui: ui_data 字典。
     返回：
@@ -1594,6 +1614,7 @@ def _screen_candidates(ui: dict[str, Any]) -> str:
                 f'<td class="cell-strong">{esc(name)}</td>'
                 + _symbol_cell(item.get("code"), item.get("name"))
                 + '<td><span class="badge badge--a">A 档</span></td>'
+                + f'<td class="is-num">{_structure_line_cell(item)}</td>'
                 "</tr>"
             )
     if not rows:
@@ -1605,10 +1626,12 @@ def _screen_candidates(ui: dict[str, Any]) -> str:
             "trader 产物 candidates 中 tier='A' → 0 行",
         )
     return _data_table(
-        "来源：trader 产物 candidates · 仅列 tier=A · 其余候选：" + "；".join(counts),
-        ("交易员", "标的", "档位"),
+        "来源：trader 产物 candidates · 仅列 tier=A · 其余候选："
+        + "；".join(counts)
+        + " · 结构线价取自候选 structure_line_cents，缺失显示「—」",
+        ("交易员", "标的", "档位", "结构线价（元）"),
         rows,
-        numeric_cols=(),
+        numeric_cols=(3,),
     )
 
 
