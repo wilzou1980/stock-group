@@ -1339,11 +1339,13 @@ def test_as_of_and_run_date_are_separate_fields() -> None:
 
 
 def test_page_marks_data_date_and_run_date(running_server: tuple[str, int]) -> None:
-    """数据日只在首页顶栏短标签出现 1 处；另两页仍标数据日与跑批日。
+    """数据日只在首页顶栏短标签出现 1 处；交易/选股页只留顶栏数据日，异常页仍标两日期。
 
     W149 口径经 W184 修订（经理 21:14 裁定）：弹窗数据日行已随「多余文字一律不要」
     删除，首页整页「数据日」计数由 2 改为 1（仅顶栏 #dataChip），且弹窗内不得再含
-    .modal__dateline；`/trading`、`/issues` 另两页的「数据日」「跑批日」断言保留。
+    .modal__dateline；W338（用户 2027-01-02 15:02/15:04）删掉 `/trading` 与
+    `/screen` 正文顶部 .pagehead 与页脚说明后，这两页不再出现「跑批日」，
+    只保留顶栏「数据日」短标签；`/issues` 的「数据日」「跑批日」断言保留。
     """
     _host, port = running_server
 
@@ -1364,11 +1366,20 @@ def test_page_marks_data_date_and_run_date(running_server: tuple[str, int]) -> N
     assert main is not None, "首页缺少正文容器"
     assert "数据日" not in main.group(1), "首页正文不应再写数据日"
 
-    for path in ("/trading", "/screen", "/issues"):
+    for path in ("/issues",):
         _status, _headers, payload = _request(port, "GET", path)
         text = payload.decode("utf-8")
         assert "数据日" in text, f"{path} 缺「数据日」标注"
         assert "跑批日" in text, f"{path} 缺「跑批日」标注"
+        assert "as_of 20" not in text, f"{path} 仍在用旧文案 as_of，应改为「数据日」"
+
+    # W338：/trading 与 /screen 正文顶部 .pagehead 与页脚说明已删，只留顶栏数据日
+    for path in ("/trading", "/screen"):
+        _status, _headers, payload = _request(port, "GET", path)
+        text = payload.decode("utf-8")
+        assert "数据日" in text, f"{path} 顶栏缺「数据日」短标签"
+        assert "跑批日" not in text, f"{path} 不应再出现「跑批日」"
+        assert "pagehead__kicker" not in text, f"{path} 不应再出现 .pagehead__kicker"
         assert "as_of 20" not in text, f"{path} 仍在用旧文案 as_of，应改为「数据日」"
 
 

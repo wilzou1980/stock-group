@@ -449,3 +449,52 @@ def test_screen_excludes_trading_blocks_and_shows_empty_states() -> None:
     assert "当日 screen 产物未落盘" in empty
     assert "观察名单暂无来源" in empty
     assert "暂无" in empty or "未落盘" in empty
+
+
+def test_two_pages_have_no_pagehead_or_footline() -> None:
+    """W338：/trading 与 /screen 正文顶部 .pagehead 与页脚说明整块删除。
+
+    功能：用户 2027-01-02 15:02/15:04 要求删掉两页正文顶部的三行说明
+          （kicker / h1 / dek）与页脚说明；只留区块内容，顶栏的数据日短标签
+          与页面标题保留。断言两页主内容不含 pagehead、不含对话框外的
+          说明原文，同时三块 / 四块与 9 张 trader-block 仍在。
+    参数：无。
+    返回：无。
+    异常：不符即 AssertionError。
+    副作用：无（只用内存构造 ui_data 渲染）。
+    """
+    trading_page = render.render_page(_snap(), "/trading")
+    trading = _main(trading_page)
+    for gone in (
+        "pagehead",
+        "跑批日",
+        "当天交易 · 明日计划 · 历史成交",
+        "按交易员分组：当天成交与持仓",
+        "没有来源的账户如实空态",
+        "数据来源：持仓快照",
+        "缺失显示「—」",
+    ):
+        assert gone not in trading, f"/trading 正文仍出现已删文字 {gone!r}"
+    for title in TRADING_BLOCKS:
+        assert title in trading, f"/trading 缺区块标题 {title!r}"
+    assert trading.count('class="trader-block"') == 9
+    assert "数据日" in trading_page, "顶栏数据日短标签应保留"
+    assert "交易情况" in trading_page
+
+    screen_page = render.render_page(_snap(), "/screen")
+    screen = _main(screen_page)
+    for gone in (
+        "pagehead",
+        "跑批日",
+        "选股结果 · 筛选漏斗 · 观察名单",
+        "选股分档、逐层剔除",
+        "数据来源：当日选股产物",
+        "两口径并列不可相加",
+    ):
+        assert gone not in screen, f"/screen 正文仍出现已删文字 {gone!r}"
+    for title in SCREEN_BLOCKS:
+        assert title in screen, f"/screen 缺区块标题 {title!r}"
+    assert screen.count('<section class="section"') == 4
+    assert ">17<" in screen and ">4,315<" in screen
+    assert "数据日" in screen_page, "顶栏数据日短标签应保留"
+    assert "选股" in screen_page

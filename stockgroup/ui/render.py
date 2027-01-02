@@ -2328,24 +2328,9 @@ def _page_trading(snap: dict[str, Any]) -> str:
         _trading_block(ui, as_of, block=block, num=num, title=title, note=note)
         for block, num, title, note in blocks
     )
-    body = (
-        '<div class="pagehead">'
-        f'<span class="pagehead__kicker">数据日 {esc(as_of)} · 跑批日 {esc(snap["run_date"])}</span>'
-        '<div class="pagehead__row"><h1 class="pagehead__title">'
-        "当天交易 · 明日计划 · 历史成交</h1></div>"
-        '<p class="pagehead__dek">'
-        "按交易员分组：当天成交与持仓、明日挂单计划、历史成交流水。"
-        "没有来源的账户如实空态，不估算、不补示例。"
-        "</p>"
-        "</div>"
-        + sections
-        + _footline(
-            (
-                "数据来源：持仓快照 · 交易员计划产物 · trade 成交流水",
-                "缺失显示「—」；不估算总资产，不拿旧日期顶替",
-            )
-        )
-    )
+    # 用户 2027-01-02 15:02 要求删除正文顶部三行说明与页脚说明，
+    # 只留三个区块；数据日短标签由顶栏 meta_html 保留。
+    body = sections
     has_trades = bool(_trade_rows(ui))
     kind, label = ("full", "有成交数据") if has_trades else ("none", "暂无成交数据")
     meta_html = f'{_badge(kind, label)}<span class="num">数据日 {esc(as_of)}</span>'
@@ -2366,23 +2351,9 @@ def _page_screen(snap: dict[str, Any]) -> str:
     """
     ui = _ui_data(snap)
     screen = ui.get("screen") or {}
-    body = (
-        '<div class="pagehead">'
-        f'<span class="pagehead__kicker">数据日 {esc(snap["as_of"])} · 跑批日 {esc(snap["run_date"])}</span>'
-        '<div class="pagehead__row"><h1 class="pagehead__title">'
-        "选股结果 · 筛选漏斗 · 观察名单</h1></div>"
-        '<p class="pagehead__dek">'
-        "选股分档、逐层剔除、A 档清单与观察名单；数字全部来自当日产物，缺则空态。"
-        "</p>"
-        "</div>"
-        + "".join(_screen_sections(ui))
-        + _footline(
-            (
-                "数据来源：当日选股产物 · 观察名单摘要",
-                "两口径并列不可相加；空态不拿旧日期顶替",
-            )
-        )
-    )
+    # 用户 2027-01-02 15:04 要求选股页同样删除正文顶部说明与页脚说明，
+    # 只留四个区块；数据日短标签由顶栏 meta_html 保留。
+    body = "".join(_screen_sections(ui))
     ok = bool(screen.get("ok"))
     meta_html = (
         f"{_badge('full', '选股产物已落盘') if ok else _badge('none', '选股产物未落盘')}"
