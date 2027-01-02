@@ -63,6 +63,12 @@ AUDIT_SUBDIR: str = "事件"
 # 历史 audit CSV 文件名模式（只认 8 位日的当日份，排除 audit_latest.csv）
 _HISTORY_PATTERN = re.compile(r"^audit_(\d{8})\.csv$")
 
+# universe 当日份所在子目录（名称表的兜底来源之一）
+_UNIVERSE_NAME_SUBDIR: str = "标的池"
+
+# universe 当日份文件名模式（只认 8 位日的当日份，排除 universe_latest.csv）
+_UNIVERSE_NAME_PATTERN = re.compile(r"^universe_(\d{8})\.csv$")
+
 # Wind 补取的单批只数（BOT 既有实测：6 只/批）
 WIND_AUDIT_BATCH: int = 6
 
@@ -71,6 +77,9 @@ _QUOTA_MARKERS: tuple[str, ...] = ("额度", "quota", "exhaust", "套餐", "用�
 
 # Wind 审计问句模板（必须显式问年份，问「最新年报」会返回空）
 AUDIT_QUESTION: str = "查询 {codes} 2025年审计意见类别与审计机构名称"
+
+# filled/empty 与逐只缺口判空只看的三列（name 只是名称，取不到按 code 兜底，不参与判空）
+AUDIT_CHECK_COLUMNS: tuple[str, ...] = ("audit_type", "audit_firm", "report_date")
 
 # 逐只仍缺缺口的字段串
 _MISSING_FIELDS: str = "audit_type/audit_firm"
@@ -310,6 +319,64 @@ def _load_history(
     return covered, names
 
 
+def _load_universe_names(out_root: Path, day: date) -> dict[str, str]:
+    """读当日及以前最近的 universe 当日份，建「code → 名称」兜底表。
+
+    功能：audit 行的 `name` 为空时，除历史 audit 行外还可由 universe 名称表按
+        code 补齐（需求 2027-01-02 §1 第二条）。日期不晚于目标日的
+        `标的池/universe_<YYYYMMDD>.csv` 按日期倒序读，新的份优先，只收非空
+        name，已收录的 code 不再被更早份覆盖。
+    参数：
+        out_root: build-hub 输出根。
+        day: 目标交易日。
+    返回：
+        code → 名称的字典；无 universe 份或坏文件时为空字典。
+    异常：无（缺文件/坏文件跳过）。
+    副作用：只读既有 universe CSV。
+    """
+    pool_dir = out_root / _UNIVERSE_NAME_SUBDIR
+    names: dict[str, str] = {}
+    candidates: list[tuple[str, Path]] = []
+    if pool_dir.is_dir():
+        for entry in pool_dir.iterdir():
+            matched = _UNIVERSE_NAME_PATTERN.match(entry.name)
+            if matched is None or not entry.is_file():
+                continue
+            if matched.group(1) > day.strftime("%Y%m%d"):
+                continue
+            candidates.append((matched.group(1), entry))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _date_text, path in candidates:
+        try:
+            rows = csvio.read_csv(path, list(contracts.UNIVERSE_DAILY_COLUMNS))
+        except (OSError, ContractError):
+            continue
+        for row in rows:
+            code = (row.get("code") or "").strip()
+            if code and not names.get(code) and (row.get("name") or "").strip():
+                names[code] = (row.get("name") or "").strip()
+    return names
+
+
+def _audit_name(
+    code: str, history: dict[str, str] | None, names: dict[str, str]
+) -> str:
+    """取一只个股的名称，取不到按 code 兜底。
+
+    功能：历史行名称优先 → 名称表 → 仍为空用 `code`（event_audit.name 非空约束）。
+    参数：
+        code: 6 位代码。
+        history: 历史行；None 表示未覆盖。
+        names: 名称兜底表（含历史行名称）。
+    返回：
+        非空的名称文本。
+    异常：无。
+    副作用：无。
+    """
+    raw_name = (history.get("name") or "").strip() if history is not None else ""
+    return raw_name or names.get(code, "").strip() or code
+
+
 def _audit_row(
     code: str,
     history: dict[str, str] | None,
@@ -318,8 +385,9 @@ def _audit_row(
 ) -> dict[str, str]:
     """组装一只名单内个股的审计 5 列行。
 
-    功能：历史行优先（沿用不重取）；无历史则用 Wind 补取值；两者都无 → 4 列留空只留
-        code；`report_date` 沿用历史值、缺失补年报口径固定日期。
+    功能：历史行优先（沿用不重取）；无历史则用 Wind 补取值；两者都无 → 审计三列留空
+        只留 code；`report_date` 沿用历史值、缺失补年报口径固定日期；`name` 依次取
+        历史行、名称表，仍取不到按 `code` 兜底（event_audit.name 非空约束，不阻断入库）。
     参数：
         code: 6 位代码。
         history: 历史行；None 表示未覆盖。
@@ -330,10 +398,11 @@ def _audit_row(
     异常：无。
     副作用：无。
     """
+    name = _audit_name(code, history, names)
     if history is not None:
         return {
             "code": code,
-            "name": (history.get("name") or names.get(code) or "").strip(),
+            "name": name,
             "audit_type": (history.get("audit_type") or "").strip(),
             "audit_firm": (history.get("audit_firm") or "").strip(),
             "report_date": (history.get("report_date") or AUDIT_REPORT_DATE).strip(),
@@ -341,14 +410,14 @@ def _audit_row(
     if wind is not None:
         return {
             "code": code,
-            "name": names.get(code, ""),
+            "name": name,
             "audit_type": wind[0],
             "audit_firm": wind[1],
             "report_date": AUDIT_REPORT_DATE,
         }
     return {
         "code": code,
-        "name": names.get(code, ""),
+        "name": name,
         "audit_type": "",
         "audit_firm": "",
         "report_date": "",
@@ -382,7 +451,7 @@ def _build_audit_checks(
     empty_codes = [
         row["code"]
         for row in rows
-        if not all(str(row.get(column) or "").strip() for column in AUDIT_OUT_COLUMNS)
+        if not all(str(row.get(column) or "").strip() for column in AUDIT_CHECK_COLUMNS)
     ]
     filled = list_rows - len(empty_codes)
     return {
@@ -482,6 +551,9 @@ def load_audit(
         checks = _build_audit_checks(request, [], 0, 0, stop_reason, False)
         return [], checks, gaps
     covered, names = _load_history(out_root, day)
+    for code, name in _load_universe_names(out_root, day).items():
+        if not names.get(code):
+            names[code] = name
     uncovered = [code for code in request.codes if code not in covered]
     fetched = _WindAuditFetch({}, None, True, "")
     if uncovered:
@@ -527,8 +599,9 @@ def _append_audit_missing_gaps(
 ) -> None:
     """给审计意见仍缺的个股逐只登记缺口（整源失败时不重复点名）。
 
-    功能：5 列不全非空的行各补 1 条缺口；`stop_reason` 非 None 时已有 1 条聚缺口，
-        不再逐只重复。
+    功能：审计三列（`audit_type`/`audit_firm`/`report_date`）不全非空的行各补 1 条
+        缺口（`name` 按 code 兜底，不参与判空）；`stop_reason` 非 None 时已有 1 条聚
+        缺口，不再逐只重复。
     参数：
         rows: 已组装的行。
         gaps: 缺口列表（就地追加）。
@@ -541,7 +614,7 @@ def _append_audit_missing_gaps(
         return
     for row in rows:
         covered = all(
-            str(row.get(column) or "").strip() for column in AUDIT_OUT_COLUMNS
+            str(row.get(column) or "").strip() for column in AUDIT_CHECK_COLUMNS
         )
         if covered:
             continue

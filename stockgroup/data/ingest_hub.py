@@ -183,7 +183,7 @@ class HubDatasetSpec:
     header_extra: tuple[str, ...] = ()
     # 显式的插入列清单（不含 created_at/updated_at）；为空则按 key_cols + mapping 推
     columns: tuple[str, ...] = ()
-    # 特例构建器标记：'' = 通用映射；'universe'/'pool'/'snapshot'/'f10' = 专用
+    # 特例构建器标记：'' = 通用映射；'universe'/'pool'/'snapshot'/'audit'/'f10' = 专用
     special: str = ""
 
     @property
@@ -603,7 +603,10 @@ _TRADING_SPECS: tuple[HubDatasetSpec, ...] = (
             ("audit_firm", "audit_firm", _KIND_TEXT),
             ("report_date", "report_date", _KIND_DAY),
         ),
-        required=("code", "name"),
+        # audit 只校验 code：name 由 audit_a 按 code 兜底、入库层再兜一次，
+        # 审计三列可空（缺了记 gap）
+        special="audit",
+        required=("code",),
     ),
     HubDatasetSpec(
         short="bank",
@@ -1704,6 +1707,48 @@ def _build_f10(
     return main_row, board_rows
 
 
+def _build_audit(
+    row: dict[str, str],
+    key_text: str,
+    now: str,
+    path: Path,
+) -> tuple[object, ...]:
+    """构建 `event_audit` 表的一行，`name` 为空时按 `code` 兜底。
+
+    功能：
+        `event_audit.name` 是 NOT NULL，而上游 audit CSV 允许 `name` 为空（由
+        `audit_a` 按 universe/历史表补名称，仍补不到的行 name 可能缺失）。这里
+        对 `name` 单独兜底：去空白后为空就用 `code`，绝不把 NULL 送进 NOT NULL
+        列；其余四列仍走通用转换（审计三列可空，缺了有 gap 记录）。
+
+    参数：
+        row: 一行源数据。
+        key_text: 本份日期。
+        now: UTC 时间文本。
+        path: 源文件路径，仅用于异常消息。
+
+    返回：
+        插入参数元组，列序与 `audit` 的 mapping 一致。
+
+    异常：
+        `ContractError`: `code` 为空或取值无法转换。
+
+    副作用：无。
+    """
+    code = _required(row, "code", path)
+    name = _clean(row.get("name")) or code
+    return (
+        key_text,
+        code,
+        name,
+        _convert(row.get("audit_type"), _KIND_TEXT),
+        _convert(row.get("audit_firm"), _KIND_TEXT),
+        _convert(row.get("report_date"), _KIND_DAY),
+        now,
+        now,
+    )
+
+
 def _build_row(
     spec: HubDatasetSpec,
     row: dict[str, str],
@@ -1739,6 +1784,8 @@ def _build_row(
         return _build_pool(row, key_text, now, path)
     if spec.special == "snapshot":
         return _build_snapshot(row, key_text, now, path)
+    if spec.special == "audit":
+        return _build_audit(row, key_text, now, path)
     return _build_generic(spec, row, key_text, now, path)
 
 
