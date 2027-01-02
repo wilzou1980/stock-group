@@ -127,6 +127,9 @@ SNAPSHOT_OUTER_INNER_TOLERANCE_SHARES: int = 100
 # 2027-01-04 收盘快照换新形态时，当日份允许比前一份多出的列数（= 外盘/内盘两列）
 SNAPSHOT_ALLOWED_COLUMN_COUNT_STEP: int = len(SNAPSHOT_OUTER_INNER_COLUMNS)
 
+# 收盘快照外盘/内盘两列提前回填的生效份（需求 20270102 U-2：只回填 2026-12-31 这一天）
+SNAPSHOT_OUTER_INNER_BACKFILL_DAY: str = "2026-12-31"
+
 # 财务表列数：由契约现算，不写字面量（规范 §3.6 判据型数字不许写死）
 INDICATORS_COLUMN_COUNT: int = len(contracts.INDICATORS_COLUMNS)
 
@@ -951,14 +954,33 @@ def _check_column_drift(result: CheckResult, hub_root: Path) -> None:
         checked += 1
         if day_columns != previous_columns:
             previous_day = _DATED_CSV_RE.match(previous.name)  # 前一份的日期段
-            allowed_switch = (
+            day_text = matched.group("day")  # 当日日期段（八位紧凑）
+            effective_text = contracts.SNAPSHOT_OUTER_INNER_EFFECTIVE_DATE.replace(
+                "-", ""
+            )  # 2027-01-04 的八位形态
+            switch_at_effective = (
                 prefix in SNAPSHOT_OUTER_INNER_PREFIXES
                 and previous_day is not None
-                and previous_day.group("day")
-                < contracts.SNAPSHOT_OUTER_INNER_EFFECTIVE_DATE.replace("-", "")
+                and day_text == effective_text
+                and previous_day.group("day") < effective_text
                 and day_columns == previous_columns + SNAPSHOT_ALLOWED_COLUMN_COUNT_STEP
             )  # 2027-01-04 这一次 16→18 / 18→20 的显式放行
-            if allowed_switch:
+            backfill_text = SNAPSHOT_OUTER_INNER_BACKFILL_DAY.replace(
+                "-", ""
+            )  # 回填份八位形态
+            switch_at_backfill = (
+                prefix in SNAPSHOT_OUTER_INNER_PREFIXES
+                and previous_day is not None
+                and day_text == backfill_text
+                and previous_day.group("day") < backfill_text
+                and day_columns == previous_columns + SNAPSHOT_ALLOWED_COLUMN_COUNT_STEP
+            )  # 2026-12-31 回填提前生效份的显式放行（只这一份）
+            if switch_at_backfill:
+                result.notes.append(
+                    f"{day_path.name} 收盘快照外盘/内盘两列回填提前生效：{previous_columns}→"
+                    f"{day_columns} 列（2026-12-31 回填提前生效份的显式放行）"
+                )
+            elif switch_at_effective:
                 result.notes.append(
                     f"{day_path.name} 收盘快照加外盘/内盘两列：{previous_columns}→"
                     f"{day_columns} 列（2027-01-04 生效的显式放行）"
