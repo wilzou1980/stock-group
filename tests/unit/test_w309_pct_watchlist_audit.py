@@ -393,15 +393,15 @@ def test_render_watchlist_three_states() -> None:
     assert "未建对应表" not in ok_html and "表不存在" not in ok_html
     assert "观察名单暂无数据" in empty_html and "0 行" in empty_html
     assert "未建对应表" not in empty_html
-    assert "观察名单暂无来源" in missing_html
+    assert "观察名单暂无数据" in missing_html
     assert "no such table" in missing_html
-    assert "pct_watchlist → 表不存在" in missing_html
+    assert "表不存在" not in missing_html
 
 
 def test_render_watchlist_missing_has_single_legacy_phrase() -> None:
-    """A-08 验收③：`当前库里未建对应表` 在 render.py 仅 missing 分支一处。"""
+    """W344 翻面：`当前库里未建对应表` 这类来源解释语已从 render.py 整块删除（旧值 1 → 现 0）。"""
     text = (REPO_ROOT / "stockgroup" / "ui" / "render.py").read_text(encoding="utf-8")
-    assert text.count("当前库里未建对应表") == 1
+    assert text.count("当前库里未建对应表") == 0
     block = render._watchlist_block(
         {"watchlist": {"ok": True, "state": "ok", "rows": 5, "as_of": "2026-12-24"}}
     )

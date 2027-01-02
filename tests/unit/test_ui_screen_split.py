@@ -408,7 +408,7 @@ def test_today_block_fills_real_data_and_empty_states() -> None:
 def test_plan_block_uses_orders_and_reports_missing_source() -> None:
     """A-03：明日计划按账户取挂单；产物未落盘的账户写原因。"""
     trading = render.render_page(_snap(), "/trading")
-    assert "明日计划暂无来源" in trading
+    assert "明日计划暂无数据" in trading
     assert "trader_right_产物未落盘" in trading
     assert "明日无挂单" in trading
 
@@ -447,7 +447,7 @@ def test_screen_excludes_trading_blocks_and_shows_empty_states() -> None:
     empty = _main(render.render_page(_snap({"portfolio": _portfolio()}), "/screen"))
     assert empty.count('<section class="section"') == 4
     assert "当日 screen 产物未落盘" in empty
-    assert "观察名单暂无来源" in empty
+    assert "观察名单暂无数据" in empty
     assert "暂无" in empty or "未落盘" in empty
 
 

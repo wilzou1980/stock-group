@@ -76,7 +76,8 @@ def test_holdings_table_cents_to_yuan_and_sign_color() -> None:
     assert "3,447.60" in html  # 浮盈 344,760 分
     assert '<td class="is-num up">3,447.60</td>' in html
     assert '<td class="is-num down">-123.45</td>' in html
-    assert f"价格日 {PRICE_DATE}" in html
+    assert f"价格日 {PRICE_DATE}" not in html
+    assert "来源：" not in html
 
 
 def test_holdings_table_empty_returns_empty_string() -> None:
@@ -180,7 +181,7 @@ def test_gates_block_three_status_colors() -> None:
     assert 'badge--full">通过' in html
     assert 'badge--fail">失败' in html
     assert 'badge--none">未复核' in html
-    assert "不代表失败" in html
+    assert "不代表失败" not in html
     assert "差 3 只" in html
 
 
@@ -195,7 +196,7 @@ def test_gates_block_missing_shows_error() -> None:
     """
     html = _gates_block({"gates": {"ok": False, "error": "当日门禁明细未落盘"}})
     assert "当日门禁明细未落盘" in html
-    assert "未生成" in html
+    assert "未落盘" in html
 
 
 def test_mode_block_renders_five_rows() -> None:
@@ -222,7 +223,7 @@ def test_mode_block_renders_five_rows() -> None:
     }
     html = _mode_block(ui)
     assert "3,965" in html and "35" in html and "422" in html
-    assert "跨段数字不可拼接比较" in html
+    assert "跨段数字不可拼接比较" not in html
 
 
 def test_trades_table_filters_by_trade_date() -> None:
@@ -411,7 +412,7 @@ def test_screen_counts_lists_two_calibers() -> None:
     html = _screen_counts(ui)
     assert "4,422" in html
     assert "main（主口径）" in html and "east（东财口径）" in html
-    assert "不可相加" in html
+    assert "不可相加" not in html
 
 
 def test_funnel_block_renders_layers_and_reasons() -> None:
@@ -471,5 +472,5 @@ def test_funnel_block_without_key_keeps_empty_state() -> None:
     ui = {"screen": {"ok": True, "as_of": PRICE_DATE, "funnel": None}}
     html = _funnel_block(ui)
     assert "不含逐层剔除明细" in html
-    assert "无 funnel 键" in html
+    assert "无 funnel 键" not in html
     assert "<table" not in html

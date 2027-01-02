@@ -113,6 +113,10 @@ def _empty(strong: str, body: str) -> str:
     异常：无。
     副作用：无（纯函数）。
     """
+    if not body:
+        return f'<div class="empty"><strong>{esc(strong)}</strong></div>'
+    if not body.endswith(("。", "！", "？")):
+        body = body + "。"
     return f'<div class="empty"><strong>{esc(strong)}</strong>\n{body}</div>'
 
 
@@ -129,11 +133,12 @@ def _empty_state(title: str, body: str, sql: str) -> str:
     异常：无。
     副作用：无（纯函数）。
     """
+    sql_html = f'<p class="empty-state__sql">{esc(sql)}</p>' if sql else ""
     return (
         '<div class="empty-state">'
         f'<div class="empty-state__title">{esc(title)}</div>'
         f'<p class="empty-state__body">{body}</p>'
-        f'<p class="empty-state__sql">{esc(sql)}</p>'
+        f"{sql_html}"
         "</div>"
     )
 
@@ -154,10 +159,11 @@ def _section_head(num: str, title: str, note: str, anchor: str = "") -> str:
     副作用：无（纯函数）。
     """
     id_attr = f' id="{esc(anchor)}"' if anchor else ""
+    note_html = f'<span class="section__note">{esc(note)}</span>' if note else ""
     return (
         '<div class="section__head">'
         f'<h2 class="section__title"{id_attr}><span class="section__num">{esc(num)}</span>{esc(title)}</h2>'
-        f'<span class="section__note">{esc(note)}</span>'
+        f"{note_html}"
         "</div>"
     )
 
@@ -176,10 +182,11 @@ def _sec_head(title: str, note: str, anchor: str) -> str:
     异常：无。
     副作用：无（纯函数）。
     """
+    note_html = f'<p class="sec-head__note">{esc(note)}</p>' if note else ""
     return (
         '<div class="sec-head">'
         f'<h2 class="sec-head__title" id="{esc(anchor)}">{esc(title)}</h2>'
-        f'<p class="sec-head__note">{esc(note)}</p>'
+        f"{note_html}"
         "</div>"
     )
 
@@ -505,10 +512,7 @@ def _grid_table(caption: str, body_rows: Sequence[str]) -> str:
         if body_rows
         else '<tbody><tr><td class="empty" colspan="7">当前空仓</td></tr></tbody>'
     )
-    return (
-        f'<table class="grid"><caption class="sr-only">{esc(caption)}</caption>'
-        f"<colgroup>{cols}</colgroup>{head}{body}</table>"
-    )
+    return f'<table class="grid"><colgroup>{cols}</colgroup>{head}{body}</table>'
 
 
 def _grid_row(row: dict[str, Any]) -> str:
@@ -724,9 +728,8 @@ def _holdings_section(snap: dict[str, Any]) -> str:
     if not accounts:
         return _empty_state(
             "数据未接入 · 持仓为空",
-            '<span class="num">account</span> / <span class="num">holding</span> 两张表'
-            "当前没有可用的账户行，按空态呈现，不画示例持仓。",
-            "account → 0 行",
+            "当前没有可用的账户行。",
+            "",
         )
 
     grouped: dict[str, list[dict[str, Any]]] = {}
@@ -890,8 +893,8 @@ def _portfolio_blocks(payload: dict[str, Any]) -> str:
     if not accounts:
         return _empty_state(
             "数据未接入 · 持仓为空",
-            "该交易日的资产与持仓报表没有账户行，按空态呈现，不画示例持仓。",
-            "报表账户数 → 0",
+            "该交易日没有账户行。",
+            "",
         )
     grouped: dict[str, list[dict[str, Any]]] = {}
     for row in payload.get("holdings") or []:
@@ -985,11 +988,10 @@ def _page_index(snap: dict[str, Any]) -> str:
     portfolio = ui.get("portfolio") or {}
     selected = str(portfolio.get("date") or snap.get("as_of") or "")
     short_day = selected[5:] if len(selected) >= 10 else selected
-    price_note = f"收盘价取 {selected}" if selected else "收盘价取最新交易日"
     body = (
         '<h1 class="sr-only">投资看板 · 持仓与资金</h1>'
         '<section class="section" aria-labelledby="holdingsTitle">'
-        + _sec_head("持仓情况", price_note, "holdingsTitle")
+        + _sec_head("持仓情况", "", "holdingsTitle")
         + '<div class="cards" id="holdingsBody" aria-busy="false">'
         + _holdings_section(snap)
         + "</div></section>"
@@ -1075,7 +1077,7 @@ def _data_table(
         for index, text in enumerate(head)
     )
     return (
-        f'<div class="tablewrap"><table class="data"><caption>{esc(caption)}</caption>'
+        f'<div class="tablewrap"><table class="data">'
         f"<thead><tr>{ths}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
     )
 
@@ -1126,12 +1128,8 @@ def _holdings_table(ui: dict[str, Any]) -> str:
             f'<td class="is-mono">{esc(row.get("buy_date"))}</td>'
             "</tr>"
         )
-    caption = (
-        f"来源：account/holding/bar 联读 · 价格日 {esc(block.get('price_date'))} · "
-        "浮盈亏＝(最新价−成本价)×数量"
-    )
     return _data_table(
-        caption,
+        "",
         (
             "账户",
             "标的",
@@ -1178,21 +1176,13 @@ def _curve_block(
             "</tr>"
             for point in shown
         ]
-        table_caption = (
-            caption or "来源：equity_curve 表逐日净值 · 分母为三账户本金合计"
-        )
-        if caption is None and limit is not None and 0 < limit < len(points):
-            table_caption = f"最近 {limit} 个交易日 · " + table_caption
-        return _data_table(
-            table_caption, ("日期", "总资产", "净值%"), rows, numeric_cols=(1, 2)
-        )
+        return _data_table("", ("日期", "总资产", "净值%"), rows, numeric_cols=(1, 2))
     reason = equity.get("error") or "净值序列尚未落库"
     return (
         '<div class="curve-empty">'
         '<div class="curve-empty__title">数据未接入 · 曲线为空</div>'
         '<p class="curve-empty__body">'
-        f'{esc(reason)}。<span class="num">account</span> 表只有期初本金与当前现金，'
-        "没有逐日净值历史；此处空态，不画任何点。"
+        f"{esc(reason)}。此处空态，不画任何点。"
         "</p>"
         "</div>"
     )
@@ -1331,7 +1321,7 @@ def _curve_card(ui: dict[str, Any]) -> str:
         for point in points
     ]
     table = (
-        '<table class="sr-only"><caption>资金曲线数据（与上图同源）</caption>'
+        '<table class="sr-only">'
         '<thead><tr><th scope="col">日期</th><th scope="col">总资产</th>'
         '<th scope="col">净值</th></tr></thead>'
         f"<tbody>{''.join(rows)}</tbody></table>"
@@ -1433,7 +1423,7 @@ def _plans_conclusion(ui: dict[str, Any]) -> str:
             "</tr>"
         )
     return _data_table(
-        f"来源：trader_<id>_<日期>.json · 三账户合计 · 数据日 {_plans_as_of(ui)}",
+        "",
         (
             "交易员",
             "总资产",
@@ -1502,12 +1492,8 @@ def _screen_counts(ui: dict[str, Any]) -> str:
     rows = [_screen_row("main（主口径）", screen.get("main") or {})]
     if screen.get("east"):
         rows.append(_screen_row("east（东财口径）", screen.get("east") or {}))
-    caption = (
-        f"来源：screen_{esc(screen.get('as_of'))}.json · 可交易池 "
-        f"{_thousands(screen.get('pool'))} 只 · 两口径不可相加"
-    )
     return _data_table(
-        caption,
+        "",
         ("口径", "A", "B", "C", "D", "合计"),
         rows,
         numeric_cols=(1, 2, 3, 4, 5),
@@ -1530,18 +1516,15 @@ def _funnel_block(ui: dict[str, Any]) -> str:
     if not screen.get("ok"):
         return _empty_state(
             "当日 screen 产物未落盘",
-            '<span class="num">screen_&lt;日期&gt;.json</span> 读不到，故不显示漏斗。'
-            "不拿旧日期数字顶替。",
-            "数据日 screen_<YYYYMMDD>.json → 未生成",
+            "当日无逐层剔除明细。",
+            "",
         )
     layers = screen.get("funnel")
     if not layers:
         return _empty_state(
-            "screen 产物不含逐层剔除明细",
-            '本日 <span class="num">screen_&lt;日期&gt;.json</span> 没有 '
-            '<span class="num">funnel</span> 键，故不显示漏斗；'
-            "要出漏斗须先重跑 screen 落盘分层明细。",
-            "screen_<YYYYMMDD>.json → 无 funnel 键",
+            "当日筛选不含逐层剔除明细",
+            "当日无逐层剔除明细。",
+            "",
         )
     rows = []
     for layer in layers:
@@ -1560,12 +1543,8 @@ def _funnel_block(ui: dict[str, Any]) -> str:
             f"<td>{reason_html}</td>"
             "</tr>"
         )
-    caption = (
-        f"来源：screen_{esc(screen.get('as_of'))}.json · funnel 键 · "
-        "每层 in 即上层 out · 成因只给有计数的层"
-    )
     return _data_table(
-        caption, ("层", "进", "出", "剔除", "成因"), rows, numeric_cols=(1, 2, 3)
+        "", ("层", "进", "出", "剔除", "成因"), rows, numeric_cols=(1, 2, 3)
     )
 
 
@@ -1620,15 +1599,11 @@ def _screen_candidates(ui: dict[str, Any]) -> str:
     if not rows:
         return _empty_state(
             "产物中没有 tier=A 的候选",
-            "候选来自三份 trader 产物："
-            + "；".join(esc(text) for text in counts)
-            + "。这些候选的 tier 字段为空或非 A，按原样不升级为 A 档清单。",
-            "trader 产物 candidates 中 tier='A' → 0 行",
+            "；".join(esc(text) for text in counts) + "。",
+            "",
         )
     return _data_table(
-        "来源：trader 产物 candidates · 仅列 tier=A · 其余候选："
-        + "；".join(counts)
-        + " · 结构线价取自候选 structure_line_cents，缺失显示「—」",
+        "",
         ("交易员", "标的", "档位", "结构线价（元）"),
         rows,
         numeric_cols=(3,),
@@ -1666,7 +1641,7 @@ def _ban_block(ui: dict[str, Any]) -> str:
             "</tr>"
         )
     return _data_table(
-        "来源：trade 表 op_type='止损' · 窗口＝最近 5 个交易日（取库内实际成交日）",
+        "",
         ("标的", "离场日", "离场原因"),
         rows,
         numeric_cols=(),
@@ -1698,7 +1673,7 @@ def _holdings_exit_block(ui: dict[str, Any]) -> str:
             "</tr>"
         )
     return _data_table(
-        "来源：holding 表 · 止损价与颈线原样引用，不推算",
+        "",
         ("标的", "账户", "止损价", "颈线", "最新价", "买入日"),
         rows,
         numeric_cols=(2, 3, 4),
@@ -1763,19 +1738,13 @@ def _watchlist_block(ui: dict[str, Any]) -> str:
     if state == "empty":
         return _empty_state(
             "观察名单暂无数据",
-            "valuation_watchlist 表存在但 0 行（灌库尚未写入）。",
-            "valuation_watchlist → 0 行",
+            "观察名单 0 行。",
+            "",
         )
-    footer = (
-        "库不存在"
-        if (error or "").startswith("库不存在")
-        else "pct_watchlist → 表不存在"
-    )
     return _empty_state(
-        "观察名单暂无来源",
-        '<span class="num">pct_watchlist</span> 依赖估值三套表与分位数据，'
-        f"当前库里未建对应表。<br>原因：{esc(error or '读取失败')}",
-        footer,
+        "观察名单暂无数据",
+        f"原因：{esc(error or '读取失败')}",
+        "",
     )
 
 
@@ -2112,6 +2081,22 @@ def _plan_rows(entry: dict[str, Any]) -> list[str]:
     return rows
 
 
+def _reason(error: Any) -> str:
+    """把读取器给出的失败原因拼成空态一行说明，不带句号。
+
+    功能：读取器 error 原样展示；有 error 时写「原因：…」，没有时返回空串，
+          空态只留简短事实标题。句号由 _empty 统一补，避免叠成「。。」。
+    参数：
+        error: 读取器返回的 error 文本（可能为 None 或空串）。
+    返回：
+        「原因：xxx」或空串（已转义）。
+    异常：无。
+    副作用：无（纯函数）。
+    """
+    text = str(error or "").strip().rstrip("。")
+    return f"原因：{esc(text)}" if text else ""
+
+
 def _today_account_card(
     ui: dict[str, Any], as_of: str, account_id: str, title: str
 ) -> str:
@@ -2133,17 +2118,14 @@ def _today_account_card(
     trade_block = ui.get("trades") or {}
     table = _trades_table(
         ui,
-        f"trade 表 · {title} · 本交易日 {as_of}",
+        "",
         only_as_of=as_of,
         only_account=account_id,
     )
     if table:
         trades_html = table
     else:
-        reason = str(
-            trade_block.get("error") or f"trade 表本交易日（{as_of}）无该账户成交。"
-        )
-        trades_html = _empty("当日无成交记录", f"原因：{esc(reason)}。")
+        trades_html = _empty("当日无成交记录", _reason(trade_block.get("error")))
     if parts["usable"]:
         holdings_html = _grid_table(
             f"{title}持仓明细", [_grid_row(row) for row in parts["rows"]]
@@ -2181,19 +2163,18 @@ def _plan_account_card(ui: dict[str, Any], account_id: str, title: str) -> str:
     """
     entry = _plan_entry(ui, account_id)
     if entry is None or not entry.get("ok"):
-        reason = str((entry or {}).get("error") or "交易员计划产物未落盘")
-        body = _empty("明日计划暂无来源", f"原因：{esc(reason)}。")
+        body = _empty("明日计划暂无数据", _reason((entry or {}).get("error")))
         return _trader_group(account_id, title, "", body, "plan")
     rows = _plan_rows(entry)
     if rows:
         body = _data_table(
-            f"来源：trader_{account_id}_{esc(entry.get('as_of'))}.json 的 orders",
+            "",
             ("方向", "标的", "类型/计划", "数量", "价格", "执行日", "说明"),
             rows,
             numeric_cols=(3, 4),
         )
     else:
-        body = _empty("明日无挂单", "该交易员产物 orders 为空：0 条卖出 / 0 条买入。")
+        body = _empty("明日无挂单", "0 条卖出 / 0 条买入。")
     meta = f'<span class="num">计划日 {esc(entry.get("as_of"))}</span>'
     return _trader_group(account_id, title, meta, body, "plan")
 
@@ -2214,15 +2195,12 @@ def _history_account_card(ui: dict[str, Any], account_id: str, title: str) -> st
     """
     trade_block = ui.get("trades") or {}
     rows = _trade_rows(ui, only_account=account_id)
-    table = _trades_table(
-        ui, f"trade 表 · {title} · 按交易日倒序", only_account=account_id
-    )
+    table = _trades_table(ui, "", only_account=account_id)
     if table:
         body = table
         meta = f'<span class="num">{len(rows)} 笔</span>'
     else:
-        reason = str(trade_block.get("error") or "trade 表无该账户成交行")
-        body = _empty("暂无成交记录", f"原因：{esc(reason)}。")
+        body = _empty("暂无成交记录", _reason(trade_block.get("error")))
         meta = ""
     return _trader_group(account_id, title, meta, body, "history")
 
@@ -2290,16 +2268,15 @@ def _screen_sections(ui: dict[str, Any]) -> list[str]:
         + _section_head(
             "01",
             "选股结果 · 口径选择",
-            "切换会改变下方全部数字",
+            "",
             anchor="screen-counts",
         )
         + (
             _screen_counts(ui)
             or _empty_state(
                 "当日 screen 产物未落盘",
-                '<span class="num">screen_&lt;日期&gt;.json</span> 读不到，故不显示分档数字。'
-                "不拿旧日期数字顶替。",
-                "数据日 screen_<YYYYMMDD>.json → 未生成",
+                "当日无分档计数。",
+                "",
             )
         )
         + "</section>",
@@ -2307,20 +2284,20 @@ def _screen_sections(ui: dict[str, Any]) -> list[str]:
         + _section_head(
             "02",
             "筛选取舍漏斗",
-            "每一层剔除数量必须闭合到 A+B+C+D",
+            "",
             anchor="screen-funnel",
         )
         + _funnel_block(ui)
         + "</section>",
         '<section class="section" aria-labelledby="screen-a">'
-        + _section_head("03", "A 档清单（可买）", "按资金流强度降序", anchor="screen-a")
+        + _section_head("03", "A 档清单（可买）", "", anchor="screen-a")
         + _screen_candidates(ui)
         + "</section>",
         '<section class="section" aria-labelledby="screen-watchlist">'
         + _section_head(
             "04",
             "pct_watchlist 观察名单",
-            "上限 40 为硬阈值",
+            "",
             anchor="screen-watchlist",
         )
         + _watchlist_block(ui)
@@ -2343,9 +2320,9 @@ def _page_trading(snap: dict[str, Any]) -> str:
     ui = _ui_data(snap)
     as_of = str(snap["as_of"])
     blocks = (
-        ("today", "01", "当天交易情况", "按交易员分组：资产、当日成交与当前持仓"),
-        ("plan", "02", "明日交易计划", "按交易员分组：来自三份交易员产物的次日挂单"),
-        ("history", "03", "历史交易数据", "按交易员分组：成交流水按交易日倒序"),
+        ("today", "01", "当天交易情况", "资产、当日成交与当前持仓"),
+        ("plan", "02", "明日交易计划", "次日挂单"),
+        ("history", "03", "历史交易数据", "按交易日倒序"),
     )
     sections = "".join(
         _trading_block(ui, as_of, block=block, num=num, title=title, note=note)
@@ -2402,9 +2379,7 @@ def _caliber_block(snap: dict[str, Any]) -> tuple[str, str]:
     """
     cal = snap["caliber"]
     if not (cal["ok"] and cal["rows"]):
-        return _empty(
-            "口径沿革读不到", esc(cal["error"] or "caliber 表 0 行")
-        ), "caliber 表无数据"
+        return _empty("口径沿革读不到", esc(cal["error"] or "数据不可读")), ""
 
     rows = sorted(cal["rows"], key=lambda r: r["effective_date"], reverse=True)
     prev_value_by_item: dict[str, str] = {}
@@ -2439,7 +2414,7 @@ def _caliber_block(snap: dict[str, Any]) -> tuple[str, str]:
         )
     return (
         f'<div class="timeline">{"".join(tl_items)}</div>',
-        f"caliber 表实读 {len(rows)} 行",
+        "",
     )
 
 
@@ -2456,23 +2431,19 @@ def _gaps_block(snap: dict[str, Any]) -> tuple[str, str]:
     """
     gaps = snap["gaps"]
     if not gaps["ok"]:
-        return _empty("gaps 目录读不到", esc(gaps["error"])), "外部目录不可读"
+        return _empty("gaps 目录读不到", esc(gaps["error"])), ""
     if not gaps["dates"]:
-        return _empty(
-            "当前无缺口文件", "data_hub 目录下没有 gaps_*.json。"
-        ), "gaps_*.json 0 份"
+        return _empty("当前无缺口文件", ""), ""
     dates = gaps["dates"]
     span = f"{dates[0]} ~ {dates[-1]}" if len(dates) > 1 else dates[0]
     block = (
-        f'<p>数据整理层在 <code>data_hub/</code> 留下 <span class="num">{len(dates)}</span> '
-        f'份缺口记录文件，日期跨度 <span class="num">{esc(span)}</span>。</p>'
+        f'<p>共 <span class="num">{len(dates)}</span> '
+        f'份缺口记录，日期跨度 <span class="num">{esc(span)}</span>。</p>'
         '<p class="num" style="font-size:var(--text-xs);line-height:1.7">'
         + esc("、".join(dates))
         + "</p>"
-        '<p style="font-size:var(--text-xs);color:var(--ink-3);margin-top:var(--space-3)">'
-        "本区块只列出文件清单，不解析其中缺口明细，也不补零；缺口语义以文件内容为准。</p>"
     )
-    return block, f"gaps_*.json 共 {len(dates)} 份"
+    return block, ""
 
 
 def _gates_block(ui: dict[str, Any]) -> str:
@@ -2511,16 +2482,10 @@ def _gates_block(ui: dict[str, Any]) -> str:
     if not rows:
         return _empty_state(
             "当日门禁明细未落盘",
-            esc(gates.get("error") or "当日没有 gates 产物"),
-            "gates_<YYYYMMDD>.json → 未生成",
+            esc(gates.get("error") or "当日无门禁明细"),
+            "",
         )
-    caption = (
-        f"来源：gates_{esc(gates.get('as_of'))}.json · 生于 {esc(gates.get('generated_at'))} · "
-        "DEFERRED＝该阶段未跑到，不代表失败"
-    )
-    return _data_table(
-        caption, ("项", "状态", "阻断下游", "说明"), rows, numeric_cols=(2,)
-    )
+    return _data_table("", ("项", "状态", "阻断下游", "说明"), rows, numeric_cols=(2,))
 
 
 def _mode_block(ui: dict[str, Any]) -> str:
@@ -2553,7 +2518,7 @@ def _mode_block(ui: dict[str, Any]) -> str:
         for key, text in labels
     ]
     return _data_table(
-        f"来源：screen_{esc(screen.get('as_of'))}.json · m1_mode · 跨段数字不可拼接比较",
+        "",
         ("段", "只数"),
         rows,
         numeric_cols=(1,),
@@ -2590,10 +2555,8 @@ def _issues_status_blocks(snap: dict[str, Any]) -> tuple[str, str, str]:
     assert_block = _gates_block(ui)
     mode_block = _mode_block(ui) or _empty_state(
         "当日 screen 产物未落盘",
-        '三段划分写在 <span class="num">screen_&lt;日期&gt;.json</span> 的 '
-        '<span class="num">m1_mode</span> 里；该文件当日读不到，故不列只数。'
-        "跨段数字不可拼接比较。",
-        "screen_<YYYYMMDD>.json → 未生成",
+        "当日无三段只数。",
+        "",
     )
     return block_block, assert_block, mode_block
 
@@ -2611,29 +2574,19 @@ def _page_issues(snap: dict[str, Any]) -> str:
     副作用：无（纯函数）。
     """
     block_block, assert_block, mode_block = _issues_status_blocks(snap)
-    caliber_block, caliber_note = _caliber_block(snap)
-    gap_block, gaps_note = _gaps_block(snap)
+    caliber_block, _caliber_note = _caliber_block(snap)
+    gap_block, _gaps_note = _gaps_block(snap)
 
     body = (
         '<div class="pagehead">'
         f'<span class="pagehead__kicker">数据日 {esc(snap["as_of"])} · 跑批日 {esc(snap["run_date"])}</span>'
         '<div class="pagehead__row"><h1 class="pagehead__title">数据能不能信 · 还欠什么动作</h1></div>'
-        '<p class="pagehead__dek">'
-        "先看阻断项与数据断言，再看口径沿革与断点，最后看缺口。"
-        "严重度顺序：阻断 → 数据状态 → 口径断点 → 缺口。"
-        "</p>"
         "</div>"
         f'<section class="section" aria-labelledby="block">{_section_head("01", "阻断项", "不处理就不出报告")}{block_block}</section>'
         f'<section class="section" aria-labelledby="assert">{_section_head("02", "数据层八项断言", "任一 FAIL 即停，不生成报告")}{assert_block}</section>'
-        f'<section class="section" aria-labelledby="mode">{_section_head("03", "m1_mode 三段划分", "跨段数字不可拼接比较")}{mode_block}</section>'
-        f'<section class="section" aria-labelledby="tl">{_section_head("04", "口径沿革与断点", caliber_note + " · 红点＝断点两侧禁止互比")}{caliber_block}</section>'
-        f'<section class="section" aria-labelledby="gap">{_section_head("05", "数据缺口（gaps）", gaps_note)}{gap_block}</section>'
-        + _footline(
-            (
-                "口径数据源：caliber 表（真实读库）· 缺口语义：gaps 只记录不设上限",
-                "跨日比较：口径换血后的数字禁止环比",
-            )
-        )
+        f'<section class="section" aria-labelledby="mode">{_section_head("03", "m1_mode 三段划分", "")}{mode_block}</section>'
+        f'<section class="section" aria-labelledby="tl">{_section_head("04", "口径沿革与断点", "")}{caliber_block}</section>'
+        f'<section class="section" aria-labelledby="gap">{_section_head("05", "数据缺口（gaps）", "")}{gap_block}</section>'
     )
     has_break = "tl--break" in caliber_block
     meta_html = (
